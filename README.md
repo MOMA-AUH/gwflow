@@ -24,7 +24,8 @@ gwflow --version
 apptainer --version
 ```
 
-For release details, see the [release notes](docs/history.md).
+See the [latest release notes](https://github.com/MOMA-AUH/gwflow/releases/latest)
+or the [historical notes through v0.5.3](docs/history.md).
 For development from source, use the [validation guide](docs/validation/README.md).
 
 ## Run the example
