@@ -93,15 +93,39 @@ def _display_index(scheduler_dir, name, attempt, jobs, declared, unavailable=Non
 
 
 def _job_names(store, workflow):
-    names = {f"{name}__{local}": ("declared public job", name)
-             for name, task in workflow._task_declarations.items() for local in lifecycle_jobs(task.targets)}
+    declared = {f"{name}__{local}": name for name, task in workflow._task_declarations.items()
+                for local in lifecycle_jobs(task.targets)}
+    recorded = {}
+    submissions = {}
     for attempt in store.recorded_attempts():
+        owner = attempt["task"]
         for local in lifecycle_jobs(attempt["structure"]["targets"]):
-            names.setdefault(f"{attempt['task']}__{local}",
-                             (f"recorded public job in Task {attempt['task']!r}", attempt["task"]))
+            recorded.setdefault(f"{owner}__{local}", set()).add(owner)
         for intent in admission.recorded_intents(store, attempt):
-            names[intent["submission"]] = (f"recorded submission in Task {attempt['task']!r}", attempt["task"])
-    return names
+            public = intent["job"].rsplit("__", 1)[0]
+            submissions[intent["submission"]] = (owner, public)
+    return declared, recorded, submissions
+
+
+def _individual_job(target, declared, recorded, submissions, scheduler_dir, stderr):
+    if target in submissions:
+        return submissions[target][0], target
+    if target in declared:
+        return declared[target], None
+
+    # A removed public name can have several historical owners. Use a surviving
+    # alias only when the selected store identifies its exact submission and job.
+    path = get_log_paths(scheduler_dir, target)[stderr]
+    try:
+        previous = path.readlink().name.removesuffix(path.suffix)
+    except OSError:
+        previous = None
+    if previous in submissions and submissions[previous][1] == target:
+        return submissions[previous][0], previous
+    owners = recorded[target]
+    if len(owners) == 1:
+        return next(iter(owners)), None
+    raise click.UsageError(f"Ambiguous recorded public job {target!r}. Select an exact submission from the Task history.")
 
 
 @click.command()
@@ -125,23 +149,12 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
             store = Store.for_workflow(workflow)
             attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
             names = set(workflow._task_declarations) | set(attempts)
-            job_names = _job_names(store, workflow)
+            declared, recorded_jobs, submissions = _job_names(store, workflow)
+            job_names = declared.keys() | recorded_jobs.keys() | submissions.keys()
             if len(selectors) == 1 and selectors[0] in job_names and selectors[0] not in names:
                 target = selectors[0]
+                owner, submission = _individual_job(target, declared, recorded_jobs, submissions, ctx.working_dir, stderr)
                 if details:
-                    owner = job_names[target][1]
-                    if target not in workflow.targets:
-                        # A removed public name may have belonged to several Tasks;
-                        # its surviving stream alias identifies the recorded owner.
-                        suffix = ".stderr" if stderr else ".stdout"
-                        path = get_log_paths(ctx.working_dir, target)[stderr]
-                        try:
-                            submission = path.readlink().name.removesuffix(suffix)
-                        except OSError:
-                            pass
-                        else:
-                            if submission in job_names:
-                                owner = job_names[submission][1]
                     options = ["--stderr"] if stderr else []
                     if no_pager:
                         options.append("--no-pager")
@@ -153,13 +166,27 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
                                            f"Read the stream with {stream_command}")
                 if history:
                     raise click.UsageError("--history requires a Task index, not an individual job or submission stream.")
-                # Public aliases move on retry. Pin the submission while other
-                # frontends are excluded, before any slow log I/O or display.
-                log_path = os.path.realpath(get_log_paths(ctx.working_dir, target)[stderr], strict=True)
+                if target not in submissions:
+                    attempt = attempts.get(owner)
+                    local = target.removeprefix(owner + "__")
+                    if attempt and local in attempt["jobs"]:
+                        intent = admission.read_intent(store, attempt, local)
+                        submission = intent["submission"] if intent else None
+                if submission is None:
+                    stream = "stderr" if stderr else "stdout"
+                    raise click.ClickException(f"{stream} unavailable for {target!r}: no current submission.")
+                # Pin the exact stream under the guard. Slow reads and display follow outside it.
+                log_path = os.path.realpath(get_log_paths(ctx.working_dir, submission)[stderr], strict=True)
             else:
                 selected = task_selection(names, selectors)
-                for name in sorted(selected & job_names.keys()):
-                    raise click.UsageError(f"Ambiguous log name {name!r}: both a Task and a {job_names[name][0]}.")
+                for name in sorted(selected & job_names):
+                    if name in submissions:
+                        kind = f"recorded submission in Task {submissions[name][0]!r}"
+                    elif name in declared:
+                        kind = "declared public job"
+                    else:
+                        kind = "recorded public job in " + ", ".join(f"Task {owner!r}" for owner in sorted(recorded_jobs[name]))
+                    raise click.UsageError(f"Ambiguous log name {name!r}: both a Task and a {kind}.")
                 if stderr:
                     raise click.UsageError("--stderr requires one exact individual job or submission name; Task indexes show both streams.")
                 observations = {}

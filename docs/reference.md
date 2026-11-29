@@ -1053,8 +1053,10 @@ a selected Task name is also a retained public job or historical submission name
 including names from previous attempts.
 
 One exact public job or submission name reads an individual stream: stdout by
-default, stderr with `-e`/`--stderr`, and direct output with `--no-pager`. Public
-names follow the current submission, whereas exact submission names keep pointing
+default, stderr with `-e`/`--stderr`, and direct output with `--no-pager`. A public
+job name follows its current submission in the selected workflow, including when
+several workflow files share a scheduler directory. Until that workflow submits
+the job, its streams are unavailable. An exact submission name keeps pointing
 to the same log after a retry. Multiple selectors always select
 Task indexes. `--stderr` on an index is a usage error because indexes already show
 both streams. Missing streams are marked in indexes and are errors when requested
