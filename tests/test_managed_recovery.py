@@ -184,7 +184,7 @@ class ManagedCoordinationTests(LocalBackendTestCase):
     def test_pinned_slurm_dependency_contract_and_expired_history_reuse(self):
         # Retired local ownership settings must not affect a Slurm frontend.
         self.configure(**{"backend.local.host": "unused.invalid", "backend.local.port": 9})
-        env = self.slurm_environment()
+        env = {**self.slurm_environment(), "GWFLOW_TEST_SLURM_TRACE_LOGS": "1"}
         self.cli("-b", "slurm", "run", env=env)
         self.finish()
         submitted = [json.loads(line) for line in (self.work / "slurm-submitted.jsonl").read_text().splitlines()]
@@ -197,15 +197,18 @@ class ManagedCoordinationTests(LocalBackendTestCase):
         self.assertEqual(compute["args"], ["--parsable", "--dependency=afterok:" + prep["id"]])
         self.assertEqual(completion["args"], ["--parsable", "--dependency=afterok:" + compute["id"]])
         self.assertIn("#SBATCH --job-name=" + compute["name"], compute["script"])
+        index = self.cli("-b", "slurm", "logs", "sample", "--details", env=env)
         for item in submitted:
             stdout, stderr = get_log_paths(self.work, item["name"])
             # This is Slurm's existing default; it is independent of the new
             # local worker walltime policy.
             self.assertIn("#SBATCH -t 01:00:00", item["script"])
-            self.assertIn(f"#SBATCH --output={stdout}", item["script"])
-            self.assertIn(f"#SBATCH --error={stderr}", item["script"])
-            self.assertTrue(os.path.isfile(stdout))
-            self.assertTrue(os.path.isfile(stderr))
+            self.assertEqual(item["log_paths"], {"--output": str(stdout), "--error": str(stderr)})
+            self.assertIn(f"submission {item['name']}", index)
+            for path, flags in ((stdout, ()), (stderr, ("--stderr",))):
+                self.assertIn(f"Path: {path}", index)
+                content = self.cli_result("-b", "slurm", "logs", item["name"], "--no-pager", *flags, env=env)
+                self.assertIn(f"{item['name']} {path.suffix[1:]}\n", content.stdout)
         store = Store(self.work)
         self.assertTrue(store.compaction_succeeded(store.recorded_current("sample")))
         self.assertEqual((self.work / "results/sample/report.txt").read_text(), "hello")
@@ -403,3 +406,14 @@ class ManagedCoordinationTests(LocalBackendTestCase):
         write_record(archive, {})
         self.assertIn("unresolved submission", self.cli("run", success=False))
         self.assertEqual((self.work / "results/sample/report.txt").read_text(), "hello")
+
+
+class SpaceFreeSlurmSubmissionTests(LocalBackendTestCase):
+    """Exercise the same installed submission and log contract in an ordinary path."""
+
+    configure_workflow = ManagedCoordinationTests.configure_workflow
+    slurm_environment = ManagedCoordinationTests.slurm_environment
+    test_submission_and_logs = ManagedCoordinationTests.test_pinned_slurm_dependency_contract_and_expired_history_reuse
+
+    def make_workdir(self):
+        return super().make_workdir(prefix="gwflow-slurm-")

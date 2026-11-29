@@ -37,7 +37,21 @@ def local_id(slurm_id):
 
 if command == "sbatch":
     script = sys.stdin.read()
+    log_paths = {}
+    for line in script.partition("\n\n")[0].splitlines():
+        if line.startswith(("#SBATCH --output=", "#SBATCH --error=")):
+            # sbatch groups quoted whitespace and rejects leftover arguments.
+            # Only the generated long-form log options are modeled here.
+            arguments = shlex.split(line.removeprefix("#SBATCH "), comments=True)
+            if len(arguments) != 1:
+                raise SystemExit(f"Invalid Slurm log directive: {arguments!r}")
+            option, path = arguments[0].split("=", 1)
+            log_paths[option] = path
     target = deserialize(io.StringIO(script))
+    if os.environ.get("GWFLOW_TEST_SLURM_TRACE_LOGS"):
+        # A scheduler prologue makes even quiet lifecycle jobs distinguishable.
+        name = shlex.quote(target.name)
+        target.spec = f"echo {name} stdout\necho {name} stderr >&2\n" + target.spec
     fault_job = os.environ.get("GWFLOW_TEST_SLURM_JOB_FAULT")
     if fault_job and target.name.startswith(fault_job + "__"):
         original = shlex.split(target.spec.removeprefix("exec "))
@@ -54,7 +68,7 @@ if command == "sbatch":
     mapping_path.write_text(json.dumps(mapping))
     with (work / "slurm-submitted.jsonl").open("a") as stream:
         stream.write(json.dumps({"id": str(job_id), "name": target.name,
-                                 "args": sys.argv[1:], "script": script}) + "\n")
+                                 "args": sys.argv[1:], "script": script, "log_paths": log_paths}) + "\n")
     lost_ack = os.environ.get("GWFLOW_TEST_SLURM_LOSE_ACK")
     if lost_ack and target.name.startswith(lost_ack + "__"):
         raise SystemExit("Controlled lost Slurm acknowledgement")

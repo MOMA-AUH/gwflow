@@ -49,8 +49,8 @@ class LocalBackendTestCase(unittest.TestCase):
         self.configure()
         self.worker = self.start_worker()
 
-    def make_workdir(self):
-        temporary = tempfile.TemporaryDirectory(prefix="gwflow reuse ")
+    def make_workdir(self, prefix="gwflow reuse "):
+        temporary = tempfile.TemporaryDirectory(prefix=prefix)
         self.addCleanup(temporary.cleanup)
         return Path(temporary.name)
 
