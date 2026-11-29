@@ -9,8 +9,12 @@ import re
 
 from gwf.backends import BackendStatus
 from gwf.backends.exceptions import BackendError
-from gwf.backends.slurm import SlurmOps, SLURM_LONG_STATES, SLURM_JOB_STATES, TARGET_DEFAULTS
+from gwf.backends.slurm import (
+    OPTION_FLAGS, SLURM_JOB_STATES, SLURM_LONG_STATES, SUBMISSION_ARGS_OPTION, TARGET_DEFAULTS, SlurmOps,
+)
 from gwf.backends.utils import call
+from gwf.executors import render_exec_script
+from gwf.log_storage import get_log_paths
 
 from .backends import ManagedTrackingBackend
 from .inspection_errors import InspectionBlocker
@@ -21,6 +25,15 @@ class SlurmIdentityUnresolved(InspectionBlocker):
         super().__init__("submission_unresolved", "Slurm Submission identity unresolved: " + detail +
                          ". No inactivity is established; inspect the exact Submission and "
                          "establish whole-Task inactivity before using gwflow recover.")
+
+
+def _slurm_log_argument(path):
+    # sbatch reads directive lines itself. Inside double quotes it consumes
+    # a backslash before the next character, including another backslash.
+    value = os.fspath(path)
+    if "\n" in value:
+        raise BackendError("Slurm log destinations must fit on one batch directive line")
+    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
 class ManagedSlurmOps(SlurmOps):
@@ -34,6 +47,22 @@ class ManagedSlurmOps(SlurmOps):
         self.query_error = None
         self.cancel_capable = False
         self.verified = {}
+
+    def compile_script(self, target):
+        with render_exec_script(target) as script:
+            print(f"#SBATCH --job-name={target.name}", file=script)
+            for name, value in target.options.items():
+                if name != SUBMISSION_ARGS_OPTION:
+                    print(f"#SBATCH {OPTION_FLAGS[name]}{value}", file=script)
+
+            stdout, stderr = get_log_paths(self.working_dir, target.name)
+            if self.log_mode in ("full", "merged"):
+                print(f"#SBATCH --output={_slurm_log_argument(stdout)}", file=script)
+            if self.log_mode == "full":
+                print(f"#SBATCH --error={_slurm_log_argument(stderr)}", file=script)
+            if self.log_mode == "none":
+                print("#SBATCH --output=/dev/null", file=script)
+        return script.getvalue()
 
     def get_job_states(self, tracked_jobs):
         # TrackingBackend eagerly loads states without knowing Submission names.
