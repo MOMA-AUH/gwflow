@@ -75,7 +75,11 @@ class ManagedSlurmOps(SlurmOps):
             return
         try:
             if self.queue is None:
-                self.queue = self._records(call("squeue", "--noheader", "--format=%i|%t|%j", "--all", "--local"))
+                # Operator display preferences must not narrow the activity snapshot.
+                environment = {key: value for key, value in os.environ.items()
+                               if not key.startswith("SQUEUE_") and key != "SLURM_CLUSTERS"}
+                self.queue = self._records(call("squeue", "--noheader", "--format=%i|%t|%j", "--all", "--local",
+                                                environ=environment))
                 # Retain positive activity even if another row or accounting
                 # prevents verification of the numeric cancellation identity.
                 self.active_queue_names = {
