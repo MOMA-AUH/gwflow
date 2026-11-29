@@ -1053,13 +1053,17 @@ a selected Task name is also a retained public job or historical submission name
 including names from previous attempts.
 
 One exact public job or submission name reads an individual stream: stdout by
-default, stderr with `-e`/`--stderr`, and direct output with `--no-pager`. Public
-names follow the current submission, whereas exact submission names keep pointing
+default, stderr with `-e`/`--stderr`, and direct output with `--no-pager`. A public
+job name follows its current submission in the selected workflow, including when
+several workflow files share a scheduler directory. Until that workflow submits
+the job, its streams are unavailable. An exact submission name keeps pointing
 to the same log after a retry. Multiple selectors always select
 Task indexes. `--stderr` on an index is a usage error because indexes already show
 both streams. Missing streams are marked in indexes and are errors when requested
 individually. Logs remain in `.gwf/logs/` after work cleanup; exact earlier submission
 names continue to read their logs directly.
+If a removed public name belonged to several Tasks and its recorded owner is
+ambiguous, use an exact submission name from `gwflow logs TASK --history --details`.
 `--history` and `--details` are only for Task indexes; combining either with an
 individual job or submission request is a usage error. For example,
 `gwflow logs hello__write --details` points to `gwflow logs hello --details` for

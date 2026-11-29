@@ -41,8 +41,8 @@ def _job(store, attempt, local, workflow, intent):
 
 
 def _log_aliases(working_dir, public_name, job_name):
-    # gwflow logs continues to accept the public Task/local-target name. Actual
-    # execution logs stay under their generation names independently of work.
+    # Keep the scheduler-directory aliases for direct filesystem access.
+    # Each workflow resolves CLI log requests from its own submission records.
     for alias_path, job_path in zip(get_log_paths(working_dir, public_name),
                                     get_log_paths(working_dir, job_name)):
         with _files.directory(alias_path.parent, create=True) as logs:

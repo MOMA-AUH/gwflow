@@ -55,6 +55,47 @@ class TaskLogTests(LocalBackendTestCase):
                 if submission == current:
                     self.assertIn(f"Log {stream}: {path}", preview)
 
+    def test_public_streams_follow_each_workflows_current_submission(self):
+        fail = self.work / "fail-first"
+        fail.touch()
+        for name, command in (
+                ("first", f"if test -f {shlex.quote(str(fail))}; then "
+                          "echo first-out; echo first-err >&2; exit 1; fi; "
+                          "echo retry-out; echo retry-err >&2; printf right > same.txt"),
+                ("second", "echo second-out; echo second-err >&2; printf right > same.txt")):
+            store = self.work / name
+            store.mkdir()
+            self.configure_workflow(working_dir=store, right_command=command)
+            (self.work / "workflow.py").rename(self.work / f"{name}.py")
+
+        public = "sample__right"
+
+        def assert_streams(workflow, selector, marker):
+            for options, suffix in (((), "out"), (("--stderr",), "err")):
+                with self.subTest(workflow=workflow, selector=selector, stream=suffix):
+                    output = self.cli_result("--file", workflow, "logs", selector, *options, "--no-pager").stdout
+                    self.assertIn(f"{marker}-{suffix}", output.splitlines())
+
+        self.cli("--file", "first.py", "run")
+        self.settle()
+        first = self.cli("--file", "first.py", "logs", "sample", "--details")
+        original = re.search(r"sample__right: failed; submission (\S+)", first).group(1)
+        for stream, options in (("stdout", ()), ("stderr", ("--stderr",))):
+            missing = self.cli_result("--file", "second.py", "logs", public, *options, "--no-pager", success=False)
+            self.assertEqual(missing.stdout, "")
+            self.assertIn(f"{stream} unavailable", missing.stderr)
+
+        self.cli("--file", "second.py", "run")
+        self.settle()
+        assert_streams("first.py", public, "first")
+        assert_streams("second.py", public, "second")
+        fail.unlink()
+        self.cli("--file", "first.py", "run")
+        self.settle()
+        assert_streams("first.py", public, "retry")
+        assert_streams("first.py", original, "first")
+        assert_streams("second.py", public, "second")
+
     def test_long_alias_refuses_the_entire_plan_before_replacing_results(self):
         self.run_complete()
         before = self.snapshot()
@@ -219,7 +260,7 @@ class TaskLogTests(LocalBackendTestCase):
                 release.touch()
                 output, errors = process.communicate(timeout=30)
         self.assertNotEqual(process.returncode, 0, output + errors)
-        self.assertIn("No such file", errors)
+        self.assertIn("stdout unavailable", errors)
         self.assertNotIn("Traceback", errors)
 
     def test_current_index_orders_failures_and_provides_readable_stream_commands(self):
@@ -401,6 +442,12 @@ class TaskLogTests(LocalBackendTestCase):
                     error = self.cli("logs", selector, "--details", success=False)
                     self.assertIn(f"Use gwflow logs {owner} --details", error)
                     self.assertIn(content, self.cli("logs", selector, "--no-pager"))
+
+        get_log_paths(self.work, "a__b__left")[0].unlink()
+        ambiguous = self.cli("logs", "a__b__left", "--no-pager", success=False)
+        command = "gwflow logs a a__b --history --details"
+        self.assertIn(command, ambiguous)
+        self.assertIn(submission, self.cli(*shlex.split(command)[1:]))
 
     def test_combined_index_flags_keep_owner_and_raw_stream_guidance(self):
         self.run_complete()
