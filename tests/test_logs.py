@@ -204,7 +204,43 @@ class TaskLogTests(LocalBackendTestCase):
             finally:
                 output, errors = process.communicate(timeout=30)
         self.assertEqual(process.returncode, 0, errors.decode())
-        self.assertEqual(output.decode(), contents + "\n")
+        self.assertEqual(output.decode(), contents)
+
+    def test_nonpaged_output_preserves_selected_log_bytes(self):
+        self.run_complete()
+        paths = get_log_paths(self.work, "sample__left")
+        for options, path in zip(((), ("--stderr",)), paths, strict=True):
+            for contents in (b"", b"last line", b"line\n", b"one\r\ntwo\r\n",
+                             b"\x1b[31mred\x1b[0m", b"\xff\x00"):
+                with self.subTest(options=options, contents=contents):
+                    path.write_bytes(contents)
+                    result = subprocess.run([self.executable, "logs", "sample__left", *options, "--no-pager"],
+                                            cwd=self.work, capture_output=True, timeout=20)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, contents)
+
+    def test_nonpaged_log_memory_stays_bounded_as_file_grows(self):
+        self.run_complete()
+        # Measure a single CLI child's peak RSS (KiB on Linux) in each fresh parent.
+        measure = (
+            "import resource, subprocess, sys\n"
+            "with open('saved.log', 'wb') as saved:\n"
+            "    subprocess.run(sys.argv[1:], stdout=saved, check=True)\n"
+            "print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)\n"
+        )
+        peaks = []
+        for size_mib in (1, 64):
+            size = size_mib * 1024 * 1024
+            with get_log_paths(self.work, "sample__left")[0].open("wb") as stream:
+                stream.truncate(size)
+            result = subprocess.run([sys.executable, "-c", measure, self.executable, "logs",
+                                     "sample__left", "--no-pager"], cwd=self.work,
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((self.work / "saved.log").stat().st_size, size)
+            peaks.append(int(result.stdout))
+        self.assertGreater(min(peaks), 0)
+        self.assertLess(peaks[1] - peaks[0], 16 * 1024, peaks)
 
     def test_slow_log_open_keeps_public_and_exact_submissions_pinned_across_retry(self):
         label = self.work / "label"
@@ -481,8 +517,9 @@ class TaskLogTests(LocalBackendTestCase):
                          "print('PAGER_FINISHED')\n")
         environment = {"PAGER": shlex.join([sys.executable, str(pager)])}
         capture = self.work / "paged-stream.txt"
-        for stream in ((), ("--stderr",)):
-            raw = self.cli_result("logs", "sample__left", *stream, "--no-pager").stdout
+        paths = get_log_paths(self.work, "sample__left")
+        for stream, path in zip(((), ("--stderr",)), paths, strict=True):
+            contents = path.read_text()
             for no_pager in (False, True):
                 with self.subTest(stream=stream, no_pager=no_pager):
                     capture.unlink(missing_ok=True)
@@ -495,7 +532,7 @@ class TaskLogTests(LocalBackendTestCase):
                             self.assertFalse(capture.exists())
                             self.assertIn("pager-error" if stream else "pager-output", session.text)
                         else:
-                            self.assertEqual(capture.read_text(), raw)
+                            self.assertEqual(capture.read_text(), contents + "\n")
                             self.assertIn("PAGER_FINISHED", session.text)
                         self.assertNotIn("Task sample:", session.text)
                     finally:
