@@ -134,6 +134,51 @@ class SlurmIdentityTests(LocalBackendTestCase):
                 self.assertIn("Cleanup refused", self.cli("-b", "slurm", "clean", "--attempt", attempt,
                               "--delete", env=self.environment, success=False))
 
+    def test_checked_completion_with_live_submission_protects_work_and_results(self):
+        env = self.slurm_environment()
+        run = self.cli("-b", "slurm", "run", success=False,
+                       env={**env, "GWFLOW_TEST_SLURM_LOSE_ACK": "sample__gwflow_complete"})
+        self.assertIn("lost Slurm acknowledgement", run)
+        self.finish()
+        jobs = self.submissions()
+        completion = next(job for job in jobs if "__gwflow_complete__" in job["name"])
+        self.overrides(completion, completion["name"], "COMPLETING")
+
+        preview = self.cli("-b", "slurm", "clean", "sample", env=env)
+        self.assertIn("unresolved submission: " + completion["name"], preview)
+        task = json.loads(self.cli_result("-b", "slurm", "status", "sample", "--json", env=env).stdout)["tasks"][0]
+        workspace = self.work / "work/sample" / task["attempt_id"]
+        result = self.work / "results/sample/result.txt"
+        self.assertEqual(result.read_bytes(), b"leftright")
+        self.assertTrue(workspace.is_dir())
+
+        deletion = self.cli("-b", "slurm", "clean", "sample", "--delete", env=env, success=False)
+        self.assertIn("unresolved submission: " + completion["name"], deletion)
+        for options in (["--dry-run"], []):
+            forced = self.cli("-b", "slurm", "run", "sample", "--force", *options, env=env, success=False)
+            self.assertIn(completion["name"], forced)
+            self.assertNoSubmissions(forced)
+        self.assert_recovery_veto(env, completion)
+        current = json.loads(self.cli_result("-b", "slurm", "status", "sample", "--json", env=env).stdout)["tasks"][0]
+        self.assertEqual(current["attempt_id"], task["attempt_id"])
+        self.assertEqual(self.submissions(), jobs)
+        self.assertTrue(workspace.is_dir())
+        self.assertEqual(result.read_bytes(), b"leftright")
+
+        # The initial inspection sees an idle queue. The exact Submission is
+        # present in the independent scheduler snapshot taken before deletion.
+        overrides = self.work / "slurm-observations.json"
+        overrides.rename(self.work / "slurm-observations-after-squeue.json")
+        recheck = self.cli("-b", "slurm", "clean", "sample", "--delete", env=env, success=False)
+        self.assertIn("after rechecking", recheck)
+        self.assertIn(completion["name"], recheck)
+        self.assertTrue(workspace.is_dir())
+
+        overrides.unlink()
+        self.cli("-b", "slurm", "clean", "sample", "--delete", env=env)
+        self.assertFalse(workspace.exists())
+        self.assertEqual(result.read_bytes(), b"leftright")
+
     def test_foreign_job_does_not_override_checked_completion(self):
         self.environment = self.slurm_environment()
         self.cli("-b", "slurm", "run", env=self.environment)
@@ -149,6 +194,9 @@ class SlurmIdentityTests(LocalBackendTestCase):
                 self.cli("-b", "slurm", "cancel", "sample", env=self.environment)
                 self.assertFalse(self.requests())
                 self.assertEqual(result.read_bytes(), before)
+
+        self.overrides(job, "unrelated-job", "RUNNING")
+        self.assertIn("1 eligible", self.cli("-b", "slurm", "clean", "sample", env=self.environment))
 
     def test_contradictory_truncated_and_missing_names_refuse_cancellation(self):
         job = self.held_submission()
