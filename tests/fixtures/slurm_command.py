@@ -60,6 +60,10 @@ if command == "sbatch":
         raise SystemExit("Controlled lost Slurm acknowledgement")
     print(job_id)
 elif command in ("squeue", "sacct"):
+    next_snapshot = work / "slurm-observations-after-squeue.json"
+    if command == "squeue" and next_snapshot.exists():
+        # This call uses the overrides already read under the fixture lock.
+        next_snapshot.replace(override_path)
     selected = mapping
     if command == "sacct" and "--jobs" in sys.argv:
         requested = sys.argv[sys.argv.index("--jobs") + 1].split(",")

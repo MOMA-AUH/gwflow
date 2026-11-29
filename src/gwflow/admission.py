@@ -488,14 +488,14 @@ def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=Fa
             status = "uncertain"
         elif state in (BackendStatus.SUBMITTED, BackendStatus.RUNNING):
             status = "active"
+        elif same_backend and isinstance(ops, ManagedSlurmOps) and intent["submission"] in ops.active_queue_names:
+            # Checked work can be on disk while Slurm is still finishing the
+            # Submission. Its exact name protects it even without a verified ID.
+            status = "uncertain"
         elif local == "gwflow_complete" and state in (BackendStatus.FAILED, BackendStatus.CANCELLED):
             status = "cancelled" if state == BackendStatus.CANCELLED else "failed"
         elif checked:
             status = "complete"
-        elif same_backend and isinstance(ops, ManagedSlurmOps) and intent["submission"] in ops.active_queue_names:
-            # A name alone cannot supply a dependency or cancellation ID.
-            # It still prevents retry, including after an operator recovery.
-            status = "uncertain"
         elif rejection is not None:
             status = "pending"
         elif outcome and outcome.get("state") == "failed":
