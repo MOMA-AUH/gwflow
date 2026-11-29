@@ -517,8 +517,9 @@ class TaskLogTests(LocalBackendTestCase):
                          "print('PAGER_FINISHED')\n")
         environment = {"PAGER": shlex.join([sys.executable, str(pager)])}
         capture = self.work / "paged-stream.txt"
-        for stream in ((), ("--stderr",)):
-            contents = get_log_paths(self.work, "sample__left")[bool(stream)].read_text()
+        paths = get_log_paths(self.work, "sample__left")
+        for stream, path in zip(((), ("--stderr",)), paths, strict=True):
+            contents = path.read_text()
             for no_pager in (False, True):
                 with self.subTest(stream=stream, no_pager=no_pager):
                     capture.unlink(missing_ok=True)
