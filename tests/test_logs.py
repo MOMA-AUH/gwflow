@@ -443,6 +443,12 @@ class TaskLogTests(LocalBackendTestCase):
                     self.assertIn(f"Use gwflow logs {owner} --details", error)
                     self.assertIn(content, self.cli("logs", selector, "--no-pager"))
 
+        get_log_paths(self.work, "a__b__left")[0].unlink()
+        ambiguous = self.cli("logs", "a__b__left", "--no-pager", success=False)
+        command = "gwflow logs a a__b --history --details"
+        self.assertIn(command, ambiguous)
+        self.assertIn(submission, self.cli(*shlex.split(command)[1:]))
+
     def test_combined_index_flags_keep_owner_and_raw_stream_guidance(self):
         self.run_complete()
         result = self.cli_result("logs", "sample__left", "--history", "--details", "--stderr",

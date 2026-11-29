@@ -1063,7 +1063,7 @@ both streams. Missing streams are marked in indexes and are errors when requeste
 individually. Logs remain in `.gwf/logs/` after work cleanup; exact earlier submission
 names continue to read their logs directly.
 If a removed public name belonged to several Tasks and its recorded owner is
-ambiguous, use an exact submission name from `gwflow logs TASK --history`.
+ambiguous, use an exact submission name from `gwflow logs TASK --history --details`.
 `--history` and `--details` are only for Task indexes; combining either with an
 individual job or submission request is a usage error. For example,
 `gwflow logs hello__write --details` points to `gwflow logs hello --details` for

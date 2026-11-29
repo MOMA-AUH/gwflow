@@ -125,7 +125,8 @@ def _individual_job(target, declared, recorded, submissions, scheduler_dir, stde
     owners = recorded[target]
     if len(owners) == 1:
         return next(iter(owners)), None
-    raise click.UsageError(f"Ambiguous recorded public job {target!r}. Select an exact submission from the Task history.")
+    history = shlex.join(inspection_command("logs", *sorted(owners), "--history", "--details"))
+    raise click.UsageError(f"Ambiguous recorded public job {target!r}. Select an exact submission from {history}.")
 
 
 @click.command()
