@@ -98,6 +98,8 @@ identify the original Submission. A truncated name or Public job name does not
 establish identity either.
 
 Observations use `squeue` and batched `sacct` queries on the local cluster.
+The internal queue query ignores the operator's `SQUEUE_*` display settings
+and `SLURM_CLUSTERS` selection.
 gwflow shares these results within each inspection. Verified states carry the
 exact Submission identity in memory. The numeric-only gwf terminal cache is
 ignored, including entries written by earlier frontends. No cache migration is

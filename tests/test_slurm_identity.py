@@ -70,17 +70,23 @@ class SlurmIdentityTests(LocalBackendTestCase):
         self.assert_recovery_veto(self.environment, running, pending)
 
     def test_live_computation_vetoes_recovery_after_lost_acknowledgement(self):
-        release = self.work / "release"
+        held, release = self.work / "held", self.work / "release"
         self.addCleanup(release.touch)
         self.configure_workflow(right_command=(
+            f"touch {shlex.quote(str(held))}; "
             f"while [ ! -e {shlex.quote(str(release))} ]; do sleep 0.025; done; printf right > same.txt"))
         env = self.slurm_environment()
+        env.pop("SQUEUE_STATES", None)
+        env.pop("SQUEUE_PARTITION", None)
         output = self.cli("-b", "slurm", "run", success=False,
                           env={**env, "GWFLOW_TEST_SLURM_LOSE_ACK": "sample__right"})
         self.assertIn("lost Slurm acknowledgement", output)
         job = next(job for job in self.submissions() if "__right__" in job["name"])
-        self.overrides(job, job["name"], "RUNNING")
-        self.assert_recovery_veto(env, job)
+        self.wait_for(held.exists)
+        for filters in ({}, {"SQUEUE_STATES": "PENDING"}, {"SQUEUE_PARTITION": "other"}):
+            with self.subTest(filters=filters):
+                self.assert_recovery_veto({**env, **filters}, job)
+                self.assertFalse(list(self.work.rglob("recovery.json")))
         # An earlier operator assertion cannot suppress a reappearing Submission.
         forgotten = self.work / "forgotten-slurm-history"
         forgotten.touch()

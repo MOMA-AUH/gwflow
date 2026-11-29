@@ -85,6 +85,13 @@ elif command in ("squeue", "sacct"):
             state_name = override.get("state", 'PENDING' if state == LocalStatus.SUBMITTED else 'TIMEOUT' if state == LocalStatus.KILLED else state.name)
             if override.get("missing"):
                 continue
+            if command == "squeue":
+                states_filter = os.environ.get("SQUEUE_STATES")
+                partitions_filter = os.environ.get("SQUEUE_PARTITION")
+                if states_filter and state_name not in states_filter.upper().split(","):
+                    continue
+                if partitions_filter and "default" not in partitions_filter.split(","):
+                    continue
             fields = any("jobname" in arg.lower() or "%j" in arg for arg in sys.argv)
             if fields:
                 active_states = {"PENDING": "PD", "RUNNING": "R", "COMPLETING": "CG",
