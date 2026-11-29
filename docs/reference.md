@@ -1053,7 +1053,9 @@ a selected Task name is also a retained public job or historical submission name
 including names from previous attempts.
 
 One exact public job or submission name reads an individual stream: stdout by
-default, stderr with `-e`/`--stderr`, and direct output with `--no-pager`. A public
+default or stderr with `-e`/`--stderr`. Use `--no-pager` to pipe or save the
+selected log byte-for-byte. It copies the file in chunks, preserving line
+endings, escape sequences, and binary data. A public
 job name follows its current submission in the selected workflow, including when
 several workflow files share a scheduler directory. Until that workflow submits
 the job, its streams are unavailable. An exact submission name keeps pointing

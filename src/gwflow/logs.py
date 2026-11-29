@@ -3,6 +3,7 @@
 import json
 import os.path
 import shlex
+import shutil
 from contextlib import ExitStack
 
 import click
@@ -221,9 +222,12 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
                 if not selected:
                     click.echo("No Tasks selected")
                 return
-        with open(log_path) as stream:
-            contents = stream.read()
-        echo = click.echo if no_pager else click.echo_via_pager
-        echo(contents)
+        if no_pager:
+            with open(log_path, "rb") as stream:
+                shutil.copyfileobj(stream, click.get_binary_stream("stdout"))
+        else:
+            with open(log_path) as stream:
+                contents = stream.read()
+            click.echo_via_pager(contents)
     except OSError as error:
         raise click.ClickException(str(error)) from error
