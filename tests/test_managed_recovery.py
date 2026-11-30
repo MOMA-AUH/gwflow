@@ -201,6 +201,7 @@ class ManagedCoordinationTests(LocalBackendTestCase):
         # Retired local ownership settings must not affect a Slurm frontend.
         self.configure(**{"backend.local.host": "unused.invalid", "backend.local.port": 9})
         env = self.slurm_environment()
+        env.pop("SBATCH_JOB_NAME", None)
         submitted = self.submit_and_check_slurm_logs(env)
         prep, compute, completion = submitted
         self.assertEqual(len({item["id"] for item in submitted}), 3)
@@ -208,10 +209,9 @@ class ManagedCoordinationTests(LocalBackendTestCase):
             self.assertRegex(item["id"], r"^[1-9][0-9]*$")
             # Slurm's existing default is independent of the local worker walltime policy.
             self.assertIn("#SBATCH -t 01:00:00", item["script"])
-        self.assertEqual(prep["args"], ["--parsable"])
-        self.assertEqual(compute["args"], ["--parsable", "--dependency=afterok:" + prep["id"]])
-        self.assertEqual(completion["args"], ["--parsable", "--dependency=afterok:" + compute["id"]])
-        self.assertIn("#SBATCH --job-name=" + compute["name"], compute["script"])
+        for job, parent in ((prep, None), (compute, prep), (completion, compute)):
+            dependency = ["--dependency=afterok:" + parent["id"]] if parent else []
+            self.assertEqual(job["args"], ["--parsable", *dependency, "--job-name=" + job["name"]])
         store = Store(self.work)
         self.assertTrue(store.compaction_succeeded(store.recorded_current("sample")))
         self.assertEqual((self.work / "results/sample/report.txt").read_text(), "hello")

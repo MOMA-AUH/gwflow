@@ -1,5 +1,6 @@
 """Controlled Slurm command-line contract, executing jobs on real local workers."""
 
+import argparse
 import io
 import fcntl
 import json
@@ -37,16 +38,27 @@ def local_id(slurm_id):
 
 if command == "sbatch":
     script = sys.stdin.read()
+    directives = []
     log_paths = {}
     for line in script.partition("\n\n")[0].splitlines():
+        if not line.startswith("#SBATCH "):
+            continue
+        arguments = shlex.split(line.removeprefix("#SBATCH "), comments=True)
+        directives.extend(arguments)
         if line.startswith(("#SBATCH --output=", "#SBATCH --error=")):
             # sbatch groups quoted whitespace and rejects leftover arguments.
-            # Only the generated long-form log options are modeled here.
-            arguments = shlex.split(line.removeprefix("#SBATCH "), comments=True)
             if len(arguments) != 1:
                 raise SystemExit(f"Invalid Slurm log directive: {arguments!r}")
             option, path = arguments[0].split("=", 1)
             log_paths[option] = path
+    # sbatch applies directives, then environment settings, then command options.
+    options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    options.add_argument("-J", "--job-name", default="sbatch")
+    options.add_argument("-p", "--partition")
+    site_options = [f"{option}={os.environ[key]}" for option, key in
+                    (("--job-name", "SBATCH_JOB_NAME"), ("--partition", "SBATCH_PARTITION"))
+                    if key in os.environ]
+    effective, _ = options.parse_known_args([*directives, *site_options, *sys.argv[1:]])
     target = deserialize(io.StringIO(script))
     if os.environ.get("GWFLOW_TEST_SLURM_TRACE_LOGS"):
         # A scheduler prologue makes even quiet lifecycle jobs distinguishable.
@@ -67,7 +79,7 @@ if command == "sbatch":
     mapping[job_id] = execution_id
     mapping_path.write_text(json.dumps(mapping))
     with (work / "slurm-submitted.jsonl").open("a") as stream:
-        stream.write(json.dumps({"id": str(job_id), "name": target.name,
+        stream.write(json.dumps({"id": str(job_id), "name": effective.job_name, "partition": effective.partition,
                                  "args": sys.argv[1:], "script": script, "log_paths": log_paths}) + "\n")
     lost_ack = os.environ.get("GWFLOW_TEST_SLURM_LOSE_ACK")
     if lost_ack and target.name.startswith(lost_ack + "__"):
