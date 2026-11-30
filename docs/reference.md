@@ -1619,8 +1619,11 @@ by its old attempt for later cleanup.
 
 Initialization records the selected attempt and previous result ownership before
 removal, then records readiness before admission. An ordinary invocation resumes
-an interrupted initialization under that same identity. A changed pending
-definition requires new initialization. Failure after removal leaves the previous
+an interrupted initialization under that same identity. Preview checks ordinary
+external inputs and the selected files for logical inputs. Run checks them
+again before removal. If a file is missing, restore it and rerun to continue
+with the selected attempt. A changed pending definition requires new
+initialization. Failure after removal leaves the previous
 results absent; there is no rollback. Invalid ownership evidence or substituted
 managed links block removal.
 

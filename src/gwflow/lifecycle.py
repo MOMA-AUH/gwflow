@@ -991,7 +991,7 @@ class Store:
             return attempt
         if self.exists(attempt, "admissions"):
             raise WorkflowError("Unready Task has submission evidence; initialization cannot remove results")
-        inputs.check_representation_files(attempt["structure"], self.locations, refresh=True)
+        inputs.check_fresh_inputs(attempt["structure"], self.locations, refresh=True)
         destination = self.result_dir(attempt)
         if _files.exists(destination):
             if record["result_identity"] is None:

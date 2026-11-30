@@ -130,29 +130,37 @@ class LogicalInputTests(LocalBackendTestCase):
         self.assertNotEqual(original, changed_identity)
 
     def test_selected_replacement_rechecks_sources_before_removing_results(self):
+        self.check_source_disappearing_before_removal("extra.txt")
+
+    def test_selected_replacement_rechecks_ordinary_input_before_removing_results(self):
+        self.check_source_disappearing_before_removal("decode.py")
+
+    def check_source_disappearing_before_removal(self, filename):
         self.run_complete()
-        source = self.work / "extra.txt"
+        source = self.work / filename
+        offline = self.work / "offline"
         result = self.work / "results/sample/result"
         command = [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work),
                    "gate_before_removal", "sample", "run", "sample", "--force"]
         with subprocess.Popen(command, cwd=self.work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as run:
             try:
                 self.wait_for(lambda: (self.work / "frontend-held").exists())
-                source.unlink()
+                source.rename(offline)
             finally:
                 (self.work / "frontend-release").touch()
             output, _ = run.communicate(timeout=30)
         self.assertNotEqual(run.returncode, 0, output)
-        self.assertIn("extra.txt", output)
+        self.assertIn(str(source), output)
         self.assertNoSubmissions(output)
         self.assertEqual(result.read_text(), "sample-1\nhello:extra\n")
         evidence = self.snapshot()
         status = json.loads(self.cli_result("status", "--json").stdout)["tasks"][0]
         self.assertEqual((status["next_action"], status["reason"]["code"]), ("blocked", "input_unavailable"))
-        self.assertIn("extra.txt", self.cli("run", "--dry-run", success=False))
-        self.assertIn("extra.txt", self.cli("run", success=False))
+        self.assertIn(str(source), self.cli("run", "--dry-run", success=False))
+        self.assertIn(str(source), self.cli("run", success=False))
         self.assertEqual(self.snapshot(), evidence)
-        source.write_text("restored\n")
+        offline.rename(source)
+        (self.work / "extra.txt").write_text("restored\n")
         self.run_complete()
         self.assertEqual(result.read_text(), "sample-1\nhello:restored\n")
 

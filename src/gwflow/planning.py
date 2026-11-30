@@ -138,7 +138,7 @@ def fresh_observation(store, observation, reason, *, code="prior_work_unusable",
         blocker = ("submission_unresolved" if any(item.state == "uncertain" for item in observation.submissions.values())
                    else "activity_conflict")
         raise InspectionBlocker(blocker, "Unresolved or active work blocks replacement: " + ", ".join(active) + f" ({reason})")
-    inputs.observe(inputs.external_paths(observation.structure), store.locations)
+    inputs.check_fresh_inputs(observation.structure, store.locations)
     observation.removal = store.result_removal(observation.attempt) if observation.attempt else None
     observation.action, observation.reason = "fresh", reason + "; fresh attempt required"
     observation.reason_code = code
@@ -401,7 +401,7 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, for_submission=Fa
                             code, reason = change
                             fresh_observation(store, observation, reason, code=code)
                         elif initializing:
-                            inputs.check_representation_files(structure, store.locations)
+                            inputs.check_fresh_inputs(structure, store.locations)
                             observation.restart_required = True
                             observation.removal = store.result_removal(attempt)
                             observation.action, observation.reason = "initialize", "resume selected initialization; remove previous results before submission"

@@ -33,6 +33,10 @@ def external_paths(structure, *, include_logical=True):
     return paths
 
 
+def check_fresh_inputs(structure, locations, *, refresh=False):
+    observe(external_paths(structure), locations, refresh=refresh)
+
+
 def validate_location(path, resolved, locations):
     for candidate in (path, resolved):
         if any(candidate == root or root in candidate.parents for root in locations.values()):
