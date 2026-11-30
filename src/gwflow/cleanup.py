@@ -29,14 +29,14 @@ class CleanupObservation:
         return self.action
 
 
-def observe(store, attempt, backend, backend_name, *, explicit=False):
+def observe(store, attempt, backend, ctx, *, explicit=False):
     observation = CleanupObservation(attempt, "keep", "incomplete computation or results", explicit=explicit)
     try:
         store.validate_roots()
         if not explicit and store.recorded_current(attempt["task"])["attempt"] != attempt["attempt"]:
             observation.reason = "superseded attempt; default cleanup keeps older work"
             return observation
-        jobs = admission.activity(store, attempt, backend, backend_name)
+        jobs = admission.activity(store, attempt, backend, ctx)
         uncertain = [job.submission for job in jobs if job.state == "uncertain"]
         active = [job.submission for job in jobs if job.state == "active"]
         if uncertain:
@@ -86,10 +86,10 @@ def observe(store, attempt, backend, backend_name, *, explicit=False):
     return observation
 
 
-def remove(store, observation, backend, backend_name):
+def remove(store, observation, backend, ctx):
     """Keep invocation receipts visible even when removal cannot finish."""
     try:
-        checked = observe(store, observation.attempt, backend, backend_name, explicit=observation.explicit)
+        checked = observe(store, observation.attempt, backend, ctx, explicit=observation.explicit)
         observation.action, observation.reason = checked.action, checked.reason
         observation.directories, observation.paths_error = checked.directories, checked.paths_error
         if observation.action in ("eligible", "removed"):
@@ -112,7 +112,7 @@ def remove(store, observation, backend, backend_name):
         for path, identity in observation.directories.items():
             store.validate_roots()
             if _files.exists(path):
-                rechecked = observe(store, attempt, backend, backend_name, explicit=observation.explicit)
+                rechecked = observe(store, attempt, backend, ctx, explicit=observation.explicit)
                 if rechecked.action != "eligible":
                     observation.action, observation.reason = rechecked.action, rechecked.reason
                     observation.paths_error = rechecked.paths_error

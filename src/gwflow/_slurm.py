@@ -44,6 +44,7 @@ class ManagedSlurmOps(SlurmOps):
         self.accounting = {}
         self.queue = None
         self.active_queue_names = set()
+        self.unfinished_queue_names = set()
         self.query_error = None
         self.cancel_capable = False
         self.verified = {}
@@ -109,11 +110,14 @@ class ManagedSlurmOps(SlurmOps):
                                if not key.startswith("SQUEUE_") and key != "SLURM_CLUSTERS"}
                 self.queue = self._records(call("squeue", "--noheader", "--format=%i|%t|%j", "--all", "--local",
                                                 environ=environment))
-                # Retain positive activity even if another row or accounting
-                # prevents verification of the numeric cancellation identity.
-                self.active_queue_names = {
-                    name for records in self.queue.values() for name, state in records
-                    if state in (BackendStatus.SUBMITTED, BackendStatus.RUNNING)}
+                for records in self.queue.values():
+                    for name, state in records:
+                        if state in (BackendStatus.SUBMITTED, BackendStatus.RUNNING):
+                            self.active_queue_names.add(name)
+                        # Unknown live states block removal; only positive
+                        # activity can veto an operator's recovery assertion.
+                        if not state.is_final():
+                            self.unfinished_queue_names.add(name)
                 if self.query_error is not None:
                     return
             missing = sorted(self.tracked_ids - self.queried_ids)

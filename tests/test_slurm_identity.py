@@ -4,6 +4,8 @@ import json
 import re
 import shlex
 
+from gwf.backends.local import Client, get_socket_path
+
 from support import LocalBackendTestCase
 import test_graphs
 
@@ -184,6 +186,76 @@ class SlurmIdentityTests(LocalBackendTestCase):
         self.cli("-b", "slurm", "clean", "sample", "--delete", env=env)
         self.assertFalse(workspace.exists())
         self.assertEqual(result.read_bytes(), b"leftright")
+
+    def test_local_frontend_preserves_checked_work_until_slurm_completion_stops(self):
+        env = self.slurm_environment()
+        self.cli("-b", "slurm", "run", env=env)
+        self.finish()
+        jobs = self.submissions()
+        completion = next(job for job in jobs if "__gwflow_complete__" in job["name"])
+        attempt = self.task_attempts()["sample"]
+        workspace = self.work / "work/sample" / attempt
+        staging = list((self.work / ".gwf/gwflow/staging" / attempt).iterdir())
+        self.assertTrue(staging)
+        result = self.work / "results/sample/result.txt"
+        with Client.connect(get_socket_path(self.work)) as client:
+            original_jobs = client.status()
+        self.overrides(completion, completion["name"], "COMPLETING")
+        for flags in ((), ("--delete",)):
+            report = self.cli("-b", "local", "clean", "sample", *flags, env=env)
+            self.assertIn(completion["name"], report)
+            self.assertTrue(workspace.is_dir())
+            self.assertTrue(all(path.is_dir() for path in staging))
+        for flags in (("--dry-run",), ()):
+            report = self.cli("-b", "local", "run", "--force", "sample", *flags, env=env, success=False)
+            self.assertIn(completion["name"], report)
+            self.assertNoSubmissions(report)
+            self.assertEqual(result.read_bytes(), b"leftright")
+        self.assertEqual(self.task_attempts()["sample"], attempt)
+        self.assertEqual(self.submissions(), jobs)
+        with Client.connect(get_socket_path(self.work)) as client:
+            self.assertEqual(client.status(), original_jobs)
+
+        overrides = self.work / "slurm-observations.json"
+        overrides.write_text(json.dumps({"squeue": {
+            completion["id"]: {"state": "COMPLETING", "reported_state": ""}}}))
+        report = self.cli("-b", "local", "clean", "sample", "--delete", env=env, success=False)
+        self.assertIn("unresolved submission: " + completion["name"], report)
+        self.assertTrue(workspace.is_dir())
+        self.overrides(completion, completion["name"], "COMPLETING")
+        overrides.rename(self.work / "slurm-observations-after-squeue.json")
+        report = self.cli("-b", "local", "clean", "sample", "--delete", env=env)
+        self.assertIn(completion["name"], report)
+        self.assertTrue(workspace.is_dir())
+        self.assertTrue(all(path.is_dir() for path in staging))
+        overrides.rename(self.work / "slurm-observations-after-squeue.json")
+        report = self.cli("-b", "local", "run", "--force", "sample", env=env, success=False)
+        self.assertIn(completion["name"], report)
+        self.assertEqual(result.read_bytes(), b"leftright")
+        self.assertEqual(self.task_attempts()["sample"], attempt)
+        with Client.connect(get_socket_path(self.work)) as client:
+            self.assertEqual(client.status(), original_jobs)
+        overrides.unlink()
+        self.assertIn("1 removed", self.cli("-b", "local", "clean", "sample", "--delete", env=env))
+        self.assertFalse(workspace.exists())
+        self.assertFalse(any(path.exists() for path in staging))
+        self.assertEqual(result.read_bytes(), b"leftright")
+
+    def test_local_frontend_preserves_work_when_slurm_queue_is_unavailable(self):
+        env = self.slurm_environment()
+        self.cli("-b", "slurm", "run", env=env)
+        self.finish()
+        attempt = self.task_attempts()["sample"]
+        (self.work / "squeue-error").touch()
+        for command, succeeds in ((("clean",), True), (("clean", "--delete"), False),
+                                  (("run", "--force", "--dry-run"), False), (("run", "--force"), False)):
+            report = self.cli("-b", "local", *command, "sample", env=env, success=succeeds)
+            self.assertIn("admitting Slurm backend", report)
+            self.assertIn("Controlled scheduler query failure", report)
+            self.assertIn("retry", report)
+            self.assertNoSubmissions(report)
+        self.assertTrue((self.work / "work/sample" / attempt).is_dir())
+        self.assertEqual((self.work / "results/sample/result.txt").read_bytes(), b"leftright")
 
     def test_foreign_job_does_not_override_checked_completion(self):
         self.environment = self.slurm_environment()

@@ -16,6 +16,7 @@ from uuid import uuid4
 from gwf import Target
 from gwf.backends import BackendStatus
 from gwf.backends.base import TrackingBackend
+from gwf.backends.exceptions import BackendError
 from gwf.backends.local import LocalOps
 from gwf.backends.slurm import SlurmOps
 from gwf.exceptions import WorkflowError
@@ -360,9 +361,8 @@ def cancellation_diagnostic_identity(store, attempt, candidate):
 
 
 @_observations.observation()
-def superseded_activity(store, attempt, backend, name):
+def _superseded_observations(store, attempt, backend, name):
     """Recovery never overrides later activity, including after a retry."""
-    active = []
     previous = []
     for token in store.records(attempt).names("recoveries"):
         intent = _archived_intent(store, attempt, token)
@@ -371,17 +371,40 @@ def superseded_activity(store, attempt, backend, name):
             continue
         previous.append((local, intent))
     prepare_slurm_observations(store, attempt, (intent for _, intent in previous), backend)
-    for local, intent in previous:
-        item = _observe(store, attempt, backend, name, {local: intent})[local]
-        if item.state in ("active", "uncertain"):
-            active.append(item)
-    return active
+    return [_observe(store, attempt, backend, name, {local: intent})[local] for local, intent in previous]
 
 
-def activity(store, attempt, backend, name):
-    current = [item for item in observe(store, attempt, backend, name).values()
-               if item.state in ("active", "uncertain")]
-    return current + superseded_activity(store, attempt, backend, name)
+def superseded_activity(store, attempt, backend, name):
+    return [item for item in _superseded_observations(store, attempt, backend, name)
+            if item.state in ("active", "uncertain")]
+
+
+@_observations.observation()
+def activity(store, attempt, backend, ctx):
+    observations = [*observe(store, attempt, backend, ctx.backend).values(),
+                    *_superseded_observations(store, attempt, backend, ctx.backend)]
+    if not isinstance(getattr(backend, "ops", None), ManagedSlurmOps):
+        _refresh_slurm_observations(store, attempt, observations, ctx)
+    return [item for item in observations if item.state in ("active", "uncertain")]
+
+
+def _refresh_slurm_observations(store, attempt, observations, ctx):
+    # Checked output can exist while Slurm is still finishing the Submission.
+    jobs = [(index, item) for index, item in enumerate(observations)
+            if item.intent and item.intent["backend"] == {"name": "slurm"}]
+    if not jobs:
+        return
+    try:
+        slurm = _observations.resource(("slurm-activity", ctx.working_dir),
+                                       lambda: create_backend("slurm", ctx.working_dir, ctx.config))
+        prepare_slurm_observations(store, attempt, (item.intent for _, item in jobs), slurm)
+        if slurm.ops.query_error is not None:
+            raise BackendError(slurm.ops.query_error)
+        for index, item in jobs:
+            observations[index] = _observe(store, attempt, slurm, "slurm", {item.local: item.intent})[item.local]
+    except (BackendError, OSError) as error:
+        raise InspectionBlocker("submission_unresolved", f"Cannot establish activity on the admitting Slurm "
+                                f"backend: {error}. Restore scheduler access and retry.") from error
 
 
 def prepare_slurm_observations(store, attempt, intents, backend):
@@ -488,7 +511,7 @@ def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=Fa
             status = "uncertain"
         elif state in (BackendStatus.SUBMITTED, BackendStatus.RUNNING):
             status = "active"
-        elif same_backend and isinstance(ops, ManagedSlurmOps) and intent["submission"] in ops.active_queue_names:
+        elif same_backend and isinstance(ops, ManagedSlurmOps) and intent["submission"] in ops.unfinished_queue_names:
             # Checked work can be on disk while Slurm is still finishing the
             # Submission. Its exact name protects it even without a verified ID.
             status = "uncertain"
@@ -521,7 +544,7 @@ def acknowledge(store, attempt, intent, job_id):
                   **identity(intent), job_id=job_id)
 
 
-def consumer_activity(store, backend, name, *, producers=None, attempts=None):
+def consumer_activity(store, backend, ctx, *, producers=None, attempts=None):
     """Recorded bindings protect producers even when a consumer is not loaded."""
     consumers = {}
     for attempt in store.recorded_tasks() if attempts is None else attempts:
@@ -529,7 +552,7 @@ def consumer_activity(store, backend, name, *, producers=None, attempts=None):
                     if producers is None or producer in producers}
         if not bindings:
             continue
-        active = activity(store, attempt, backend, name)
+        active = activity(store, attempt, backend, ctx)
         if active:
             for producer, expected in bindings.items():
                 consumers.setdefault((producer, expected), {})[attempt["task"]] = active
@@ -556,7 +579,7 @@ class ReplacementActivity:
         return None
 
 
-def replacement_activity(store, attempt, backend, name, consumers):
+def replacement_activity(store, attempt, backend, ctx, consumers):
     """Observe the attempt and any previous results protected by initialization."""
     observed = ReplacementActivity([], {})
     checked = set()
@@ -564,7 +587,7 @@ def replacement_activity(store, attempt, backend, name, consumers):
         if attempt["attempt"] in checked:
             raise WorkflowError("Cyclic previous-attempt initialization evidence")
         checked.add(attempt["attempt"])
-        jobs = activity(store, attempt, backend, name)
+        jobs = activity(store, attempt, backend, ctx)
         observed.submissions.extend(item.submission for item in jobs)
         observed.unresolved |= any(item.state == "uncertain" for item in jobs)
         observed.consumers.update(consumers.get((attempt["task"], attempt["attempt"]), {}))

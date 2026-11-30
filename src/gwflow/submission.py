@@ -69,9 +69,9 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
     if replacements or transfers or recreate:
         with report_activity("Waiting for scheduler..."), create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend:
             producers = None if recreate else {task.name for task in [*replacements, *transfers]}
-            consumers = admission.consumer_activity(plan.store, backend, ctx.backend, producers=producers)
+            consumers = admission.consumer_activity(plan.store, backend, ctx, producers=producers)
             for task in [*replacements, *transfers]:
-                activity = admission.replacement_activity(plan.store, task.attempt, backend, ctx.backend, consumers)
+                activity = admission.replacement_activity(plan.store, task.attempt, backend, ctx, consumers)
                 if activity.reason:
                     raise WorkflowError(f"Task {task.name}: {activity.reason}")
                 if task.action == "transfer":
@@ -82,7 +82,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                     raise WorkflowError(f"Task {task.name}: results ownership changed after planning")
             if recreate:
                 for attempt in plan.store.recorded_tasks():
-                    activity = admission.replacement_activity(plan.store, attempt, backend, ctx.backend, consumers)
+                    activity = admission.replacement_activity(plan.store, attempt, backend, ctx, consumers)
                     if activity.reason:
                         raise WorkflowError("Cannot recreate " + ", ".join(recreate) + " root: " + activity.reason)
         if recreate:
