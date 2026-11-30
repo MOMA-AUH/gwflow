@@ -37,6 +37,13 @@ class SlurmIdentityTests(LocalBackendTestCase):
     def submissions(self):
         return list(map(json.loads, (self.work / "slurm-submitted.jsonl").read_text().splitlines()))
 
+    def run_completed_slurm_task(self, env):
+        self.cli("-b", "slurm", "run", env=env)
+        self.finish()
+        jobs = self.submissions()
+        completion = next(job for job in jobs if "__gwflow_complete__" in job["name"])
+        return jobs, completion
+
     def overrides(self, job, name, state="RUNNING"):
         (self.work / "slurm-observations.json").write_text(json.dumps({
             command: {job["id"]: {"name": name, "state": state}}
@@ -187,6 +194,42 @@ class SlurmIdentityTests(LocalBackendTestCase):
         self.assertFalse(workspace.exists())
         self.assertEqual(result.read_bytes(), b"leftright")
 
+    def test_signaling_and_unknown_live_completion_protect_checked_work(self):
+        env = self.slurm_environment()
+        jobs, completion = self.run_completed_slurm_task(env)
+        attempt = self.task_attempts()["sample"]
+        workspace = self.work / "work/sample" / attempt
+        result = self.work / "results/sample/result.txt"
+        overrides = self.work / "slurm-observations.json"
+        for state in ("SI", "UNRECOGNIZED"):
+            with self.subTest(state=state):
+                # Accounting still shows completed. Only the live row reports this state.
+                overrides.write_text(json.dumps({"squeue": {completion["id"]: {
+                    "state": "RUNNING", "reported_state": state}}}))
+                preview = self.cli("-b", "slurm", "clean", "sample", env=env)
+                self.assertRegex(preview, r"(active work|unresolved submission): " + re.escape(completion["name"]))
+                # Whole-Task cleanup skips active work but fails for unresolved activity.
+                active = "active work: " + completion["name"] in preview
+                forced = self.cli("-b", "slurm", "run", "--force", "--dry-run", "sample", env=env, success=False)
+                self.assertIn(completion["name"], forced)
+                self.assertNotIn("Would submit", forced)
+                for command, succeeds in ((("clean", "--delete"), active), (("run", "--force"), False)):
+                    report = self.cli("-b", "slurm", *command, "sample", env=env, success=succeeds)
+                    self.assertIn(completion["name"], report)
+                    # Planning sees an idle queue, then the live row returns before removal.
+                    overrides.rename(self.work / "slurm-observations-after-squeue.json")
+                    report = self.cli("-b", "slurm", *command, "sample", env=env, success=succeeds)
+                    self.assertIn(completion["name"], report)
+                self.assertTrue(workspace.is_dir())
+                self.assertEqual(result.read_bytes(), b"leftright")
+                self.assertEqual(self.task_attempts()["sample"], attempt)
+                self.assertEqual(self.submissions(), jobs)
+
+        self.overrides(completion, "unrelated-job", "RUNNING")
+        self.assertIn("1 removed", self.cli("-b", "slurm", "clean", "--delete", "sample", env=env))
+        self.assertFalse(workspace.exists())
+        self.assertEqual(result.read_bytes(), b"leftright")
+
     def test_submission_names_override_the_site_job_name(self):
         env = {**self.slurm_environment(), "SBATCH_JOB_NAME": "frontend-name", "SBATCH_PARTITION": "science"}
         self.cli("-b", "slurm", "run", env=env)
@@ -213,10 +256,7 @@ class SlurmIdentityTests(LocalBackendTestCase):
 
     def test_local_frontend_preserves_checked_work_until_slurm_completion_stops(self):
         env = self.slurm_environment()
-        self.cli("-b", "slurm", "run", env=env)
-        self.finish()
-        jobs = self.submissions()
-        completion = next(job for job in jobs if "__gwflow_complete__" in job["name"])
+        jobs, completion = self.run_completed_slurm_task(env)
         attempt = self.task_attempts()["sample"]
         workspace = self.work / "work/sample" / attempt
         staging = list((self.work / ".gwf/gwflow/staging" / attempt).iterdir())
