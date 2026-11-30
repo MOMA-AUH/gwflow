@@ -6,6 +6,7 @@ evidence. Scheduler snapshots are shared by every admission in an observation.
 
 import os
 import re
+from copy import copy
 
 from gwf.backends import BackendStatus
 from gwf.backends.exceptions import BackendError
@@ -49,9 +50,16 @@ class ManagedSlurmOps(SlurmOps):
         self.cancel_capable = False
         self.verified = {}
 
+    def submit_target(self, target, dependencies):
+        # The final sbatch option owns the recorded identity, including when
+        # the frontend has SBATCH_JOB_NAME or the target supplies slurm_args.
+        submission = copy(target)
+        args = [*target.options.get(SUBMISSION_ARGS_OPTION, ()), f"--job-name={target.name}"]
+        submission.options = {**target.options, SUBMISSION_ARGS_OPTION: args}
+        return super().submit_target(submission, dependencies)
+
     def compile_script(self, target):
         with render_exec_script(target) as script:
-            print(f"#SBATCH --job-name={target.name}", file=script)
             for name, value in target.options.items():
                 if name != SUBMISSION_ARGS_OPTION:
                     print(f"#SBATCH {OPTION_FLAGS[name]}{value}", file=script)

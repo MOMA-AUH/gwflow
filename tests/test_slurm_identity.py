@@ -187,6 +187,30 @@ class SlurmIdentityTests(LocalBackendTestCase):
         self.assertFalse(workspace.exists())
         self.assertEqual(result.read_bytes(), b"leftright")
 
+    def test_submission_names_override_the_site_job_name(self):
+        env = {**self.slurm_environment(), "SBATCH_JOB_NAME": "frontend-name", "SBATCH_PARTITION": "science"}
+        self.cli("-b", "slurm", "run", env=env)
+        self.finish()
+        jobs = self.submissions()
+        status = self.cli_result("-b", "slurm", "status", "sample", "--json", "--details", env=env)
+        task = json.loads(status.stdout)["tasks"][0]
+        self.assertCountEqual([job["name"] for job in task["jobs"]],
+                              ["sample__" + name for name in ("gwflow_prepare", "left", "right", "join", "gwflow_complete")])
+        self.assertEqual({job["id"]: job["name"] for job in jobs},
+                         {job["backend_id"]: job["submission_name"] for job in task["jobs"]})
+        self.assertEqual({job["partition"] for job in jobs}, {"science"})
+        completion = next(job for job in jobs if "__gwflow_complete__" in job["name"])
+        (self.work / "slurm-observations.json").write_text(json.dumps({
+            "squeue": {completion["id"]: {"state": "COMPLETING"}}}))
+        workspace = self.work / "work/sample" / task["attempt_id"]
+        result = self.work / "results/sample/result.txt"
+        for command, succeeds in ((("clean", "--delete"), True), (("run", "--force"), False)):
+            report = self.cli("-b", "slurm", *command, "sample", env=env, success=succeeds)
+            self.assertIn(completion["name"], report)
+            self.assertTrue(workspace.is_dir())
+            self.assertEqual(result.read_bytes(), b"leftright")
+            self.assertEqual(self.submissions(), jobs)
+
     def test_local_frontend_preserves_checked_work_until_slurm_completion_stops(self):
         env = self.slurm_environment()
         self.cli("-b", "slurm", "run", env=env)
