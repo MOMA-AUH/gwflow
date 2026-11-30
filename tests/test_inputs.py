@@ -3,6 +3,10 @@
 import json
 import os
 import shutil
+import subprocess
+import sys
+
+from gwf.backends.local import Client, get_socket_path
 
 from record_fixtures import read_record
 
@@ -218,6 +222,36 @@ class ExternalInputTests(LocalBackendTestCase):
         self.assertIn("external input unavailable", self.cli("run", "--dry-run", success=False))
         self.assertIn("fresh attempt", self.cli("run", success=False))
         self.assertEqual((self.work / "results/sample/result.txt").read_text(), "hello\n")
+
+    def test_missing_input_blocks_resuming_initialization_and_preserves_cleaned_results(self):
+        self.run_complete()
+        previous = self.task_attempts()["sample"]
+        self.cli("clean", "sample", "--delete")
+        results = self.work / "results/sample"
+        retained = {path.name: path.read_bytes() for path in results.iterdir()}
+        interrupted = subprocess.run([sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work),
+                                      "before_removal", "sample", "run", "--force", "sample"],
+                                     cwd=self.work, capture_output=True, text=True, timeout=30)
+        self.assertEqual(interrupted.returncode, 92, interrupted.stdout + interrupted.stderr)
+        selected = self.task_attempts()["sample"]
+        self.assertNotEqual(selected, previous)
+        source = self.work / "input.txt"
+        source.unlink()
+        with Client.connect(get_socket_path(self.work)) as client:
+            jobs = client.status()
+            for options in (("--dry-run", "--details"), ()):
+                output = self.cli("run", *options, success=False)
+                self.assertIn(str(source), output)
+                self.assertNotIn("remove previous", output.lower())
+                self.assertNotIn("Would submit", output)
+                self.assertNoSubmissions(output)
+                self.assertEqual(client.status(), jobs)
+                self.assertEqual({path.name: path.read_bytes() for path in results.iterdir()}, retained)
+        source.write_text("restored\n")
+        self.run_complete()
+        self.assertEqual(self.task_attempts()["sample"], selected)
+        self.assertEqual((results / "result.txt").read_bytes(), b"restored\n")
+        self.assertIn("Reuse", self.cli("run", "--dry-run"))
 
     def test_symlink_parent_components_preserve_the_declared_file(self):
         (self.work / "actual/nested").mkdir(parents=True)
