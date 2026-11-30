@@ -468,12 +468,12 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, for_submission=Fa
             store.validate_result_ownership(workflow._result_dirs, attempts=recorded)
             changing_results = {task.name for task in tasks if task.attempt is not None
                                 and task.action in ("fresh", "initialize", "transfer", "repair")}
-            consumers = admission.consumer_activity(store, backend, ctx.backend, producers=changing_results, attempts=recorded)
+            consumers = admission.consumer_activity(store, backend, ctx, producers=changing_results, attempts=recorded)
             for observation in tasks:
                 if observation.attempt is not None:
                     observation.consumers = consumers.get((observation.name, observation.attempt["attempt"]), {})
                     if observation.action in ("fresh", "initialize", "transfer", "repair"):
-                        activity = admission.replacement_activity(store, observation.attempt, backend, ctx.backend, consumers)
+                        activity = admission.replacement_activity(store, observation.attempt, backend, ctx, consumers)
                         observation.consumers = activity.consumers
                         if activity.reason:
                             observation.action, observation.reason = "blocked", activity.reason

@@ -213,6 +213,11 @@ report. Deletion distinguishes newly removed work from already removed or kept
 work; interrupted deletion retains known removals and unconfirmed paths. Repeat
 the same deletion command only after investigating the error.
 
+When Slurm admitted a Task's jobs, cleanup and forced replacement check those
+Submissions with Slurm even if you select the local backend. A completion job
+can still be active after it installs the retained results. Wait for the job to
+stop, or restore access to Slurm if the activity check fails, then retry.
+
 Cleanup preserves retained results, logs, and the bookkeeping needed for Reuse.
 An unchanged Task can remain reusable and provide inputs to a newly added
 consumer after cleanup. Cleanup gives up intermediate files that could otherwise
