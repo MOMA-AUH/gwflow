@@ -37,6 +37,7 @@ def local_id(slurm_id):
 
 
 if command == "sbatch":
+    job_id = str(10001 + len(mapping))
     script = sys.stdin.read()
     directives = []
     log_paths = {}
@@ -50,7 +51,9 @@ if command == "sbatch":
             if len(arguments) != 1:
                 raise SystemExit(f"Invalid Slurm log directive: {arguments!r}")
             option, path = arguments[0].split("=", 1)
-            log_paths[option] = path
+            # Slurm expands filename patterns after parsing directive arguments.
+            replacements = {"%%": "%", "%j": job_id}
+            log_paths[option] = re.sub(r"%[%j]", lambda match: replacements[match[0]], path)
     # sbatch applies directives, then environment settings, then command options.
     options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     options.add_argument("-J", "--job-name", default="sbatch")
@@ -63,7 +66,9 @@ if command == "sbatch":
     if os.environ.get("GWFLOW_TEST_SLURM_TRACE_LOGS"):
         # A scheduler prologue makes even quiet lifecycle jobs distinguishable.
         name = shlex.quote(target.name)
-        target.spec = f"echo {name} stdout\necho {name} stderr >&2\n" + target.spec
+        stdout = shlex.quote(log_paths["--output"])
+        stderr = shlex.quote(log_paths["--error"])
+        target.spec = f"exec >{stdout} 2>{stderr}\necho {name} stdout\necho {name} stderr >&2\n" + target.spec
     fault_job = os.environ.get("GWFLOW_TEST_SLURM_JOB_FAULT")
     if fault_job and target.name.startswith(fault_job + "__"):
         original = shlex.split(target.spec.removeprefix("exec "))
@@ -75,7 +80,6 @@ if command == "sbatch":
             dependencies = [local_id(item) for item in argument.split(":")[1:]]
     with Client.connect(socket_path) as client:
         execution_id = client.submit(target, deps=dependencies)
-    job_id = str(10001 + len(mapping))
     mapping[job_id] = execution_id
     mapping_path.write_text(json.dumps(mapping))
     with (work / "slurm-submitted.jsonl").open("a") as stream:

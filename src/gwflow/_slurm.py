@@ -34,6 +34,8 @@ def _slurm_log_argument(path):
     value = os.fspath(path)
     if "\n" in value:
         raise BackendError("Slurm log destinations must fit on one batch directive line")
+    # Slurm expands filename patterns after sbatch strips directive quotes.
+    value = value.replace("%", "%%")
     return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 

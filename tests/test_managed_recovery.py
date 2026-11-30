@@ -193,8 +193,10 @@ class ManagedCoordinationTests(LocalBackendTestCase):
             self.assertIn(f"submission {item['name']}", index)
             for path, flags in ((stdout, ()), (stderr, ("--stderr",))):
                 self.assertIn(f"Path: {path}", index)
+                marker = f"{item['name']} {path.suffix[1:]}\n"
+                self.assertIn(marker, path.read_text())
                 content = self.cli_result("-b", "slurm", "logs", item["name"], "--no-pager", *flags, env=env)
-                self.assertIn(f"{item['name']} {path.suffix[1:]}\n", content.stdout)
+                self.assertIn(marker, content.stdout)
         return submitted
 
     def test_pinned_slurm_dependency_contract_and_expired_history_reuse(self):
@@ -417,9 +419,16 @@ class SpaceFreeSlurmSubmissionTests(LocalBackendTestCase):
     configure_workflow = ManagedCoordinationTests.configure_workflow
     slurm_environment = ManagedCoordinationTests.slurm_environment
     submit_and_check_slurm_logs = ManagedCoordinationTests.submit_and_check_slurm_logs
+    workdir_prefix = "gwflow-slurm-"
 
     def make_workdir(self):
-        return super().make_workdir(prefix="gwflow-slurm-")
+        return super().make_workdir(prefix=self.workdir_prefix)
 
     def test_submission_and_logs(self):
         self.submit_and_check_slurm_logs(self.slurm_environment())
+
+
+class LiteralPercentSlurmSubmissionTests(SpaceFreeSlurmSubmissionTests):
+    """Retrieve both streams from a workflow directory containing a literal %j."""
+
+    workdir_prefix = "gwflow-slurm-%j-"
