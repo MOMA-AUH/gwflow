@@ -115,7 +115,11 @@ establish whole-Task inactivity before using `gwflow recover`.
 Recovery refuses the whole Task when the queue shows an exact Submission name
 from its current attempt as queued or running. This includes earlier submissions
 within that attempt, even if accounting failed or the frontend lost the job ID
-acknowledgement.
+acknowledgement. Selecting the local backend still checks the admitting Slurm
+scheduler. A local retry checks again before replacing execution identities.
+If a failed worker's Submission is still `COMPLETING`, wait for it to leave
+the queue. A later observation of that Submission can block a retry even after
+an earlier recovery assertion.
 
 Safe Cancellation requires `scancel` 24.11 or newer and a controller that supports
 the filtered `kill_jobs` request. gwflow passes the numeric ID and exact name

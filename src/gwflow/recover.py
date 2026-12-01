@@ -57,9 +57,7 @@ def recover(ctx, task):
                     report_error(error, f"Observing Task {task}")
                     unavailable = str(error)
                     backend = None
-                observations = admission.observe_submissions(store, attempt, backend, ctx.backend,
-                                                            tolerate_state_errors=True)
-                outcomes.extend(admission.resolve_submissions(store, attempt, observations, backend))
+                outcomes.extend(admission.resolve_submissions(store, attempt, backend, ctx))
         except BaseException:
             interrupted = True
             raise

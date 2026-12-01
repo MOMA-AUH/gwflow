@@ -209,9 +209,14 @@ def read_recovery(store, attempt, intent):
     return record
 
 
-def resolve_submissions(store, attempt, observations, backend):
+def resolve_submissions(store, attempt, backend, ctx):
+    observations = observe_submissions(store, attempt, backend, ctx.backend, tolerate_state_errors=True)
     ops = getattr(backend, "ops", None)
-    active_names = ops.active_queue_names if isinstance(ops, ManagedSlurmOps) else set()
+    if isinstance(ops, ManagedSlurmOps):
+        active_names = ops.active_queue_names
+    else:
+        with _observations.observation():
+            active_names = _refresh_slurm_observations(store, attempt, observations, ctx, purpose="recovery")
     active = [item.submission for item in observations
               if item.backend_state in (BackendStatus.SUBMITTED, BackendStatus.RUNNING)
               or (item.intent["backend"] == {"name": "slurm"} and item.submission in active_names)]
@@ -374,9 +379,23 @@ def _superseded_observations(store, attempt, backend, name):
     return [_observe(store, attempt, backend, name, {local: intent})[local] for local, intent in previous]
 
 
-def superseded_activity(store, attempt, backend, name):
-    return [item for item in _superseded_observations(store, attempt, backend, name)
-            if item.state in ("active", "uncertain")]
+@_observations.observation()
+def superseded_activity(store, attempt, backend, ctx, *, for_submission=False):
+    observations = _superseded_observations(store, attempt, backend, ctx.backend)
+    if for_submission and not isinstance(getattr(backend, "ops", None), ManagedSlurmOps):
+        _refresh_slurm_observations(store, attempt, observations, ctx, purpose="retry")
+    return [item for item in observations if item.state in ("active", "uncertain")]
+
+
+@_observations.observation()
+def observe_for_submission(store, attempt, backend, ctx, *, recheck=False):
+    jobs = observe(store, attempt, backend, ctx.backend)
+    if (not isinstance(getattr(backend, "ops", None), ManagedSlurmOps)
+            and (recheck or any(item.state != "complete" for item in jobs.values()))):
+        observations = list(jobs.values())
+        _refresh_slurm_observations(store, attempt, observations, ctx, purpose="retry")
+        jobs = {item.local: item for item in observations}
+    return jobs
 
 
 @_observations.observation()
@@ -388,23 +407,42 @@ def activity(store, attempt, backend, ctx):
     return [item for item in observations if item.state in ("active", "uncertain")]
 
 
-def _refresh_slurm_observations(store, attempt, observations, ctx):
+def _refresh_slurm_observations(store, attempt, observations, ctx, *, purpose="activity"):
     # Checked output can exist while Slurm is still finishing the Submission.
     jobs = [(index, item) for index, item in enumerate(observations)
             if item.intent and item.intent["backend"] == {"name": "slurm"}]
     if not jobs:
-        return
+        return set()
+    active_names = set()
     try:
         slurm = _observations.resource(("slurm-activity", ctx.working_dir),
                                        lambda: create_backend("slurm", ctx.working_dir, ctx.config))
         prepare_slurm_observations(store, attempt, (item.intent for _, item in jobs), slurm)
-        if slurm.ops.query_error is not None:
+        active_names = slurm.ops.active_queue_names
+        if slurm.ops.query_error is not None and purpose == "activity":
             raise BackendError(slurm.ops.query_error)
         for index, item in jobs:
-            observations[index] = _observe(store, attempt, slurm, "slurm", {item.local: item.intent})[item.local]
+            observed = _observe(store, attempt, slurm, "slurm", {item.local: item.intent},
+                                tolerate_state_errors=purpose != "activity", historical=purpose == "recovery")[item.local]
+            if purpose == "retry" and observed.state == "active":
+                # The selected scheduler cannot attach a dependency to this live job.
+                observed.state = "uncertain"
+            observations[index] = observed
+        query_error = slurm.ops.query_error
     except (BackendError, OSError) as error:
-        raise InspectionBlocker("submission_unresolved", f"Cannot establish activity on the admitting Slurm "
-                                f"backend: {error}. Restore scheduler access and retry.") from error
+        if purpose == "activity":
+            raise InspectionBlocker("submission_unresolved", f"Cannot establish activity on the admitting Slurm "
+                                    f"backend: {error}. Restore scheduler access and retry.") from error
+        report_error(error, "Observing the admitting Slurm backend")
+        query_error = str(error)
+    if query_error:
+        # A recorded worker failure can precede scheduler termination. During an
+        # outage only the operator can establish inactivity for an unchecked job.
+        for index, _ in jobs:
+            item = observations[index]
+            if item.state in ("failed", "cancelled") and read_recovery(store, attempt, item.intent) is None:
+                item.state = "uncertain"
+    return active_names
 
 
 def prepare_slurm_observations(store, attempt, intents, backend):
