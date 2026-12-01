@@ -1,12 +1,14 @@
 """Exact Submission identity through installed CLI and scheduler commands."""
 
 import json
+from itertools import product
 import re
 import shlex
+import shutil
 
 from gwf.backends.local import Client, get_socket_path
 
-from support import LocalBackendTestCase
+from support import FIXTURES, LocalBackendTestCase
 import test_graphs
 
 
@@ -130,7 +132,9 @@ class SlurmIdentityTests(LocalBackendTestCase):
             "printf right > same.txt"))
         env = self.slurm_environment()
         submit_env = {**env, "GWFLOW_TEST_SLURM_LOSE_ACK": "sample__right"} if lose_ack else env
-        self.cli("-b", "slurm", "run", env=submit_env, success=not lose_ack)
+        run = self.cli("-b", "slurm", "run", env=submit_env, success=not lose_ack)
+        if lose_ack:
+            self.assertIn("lost Slurm acknowledgement", run)
         test_graphs.TaskGraphTests.settle(self)
         original = next(job for job in self.submissions() if "__right__" in job["name"])
         permit.touch()
@@ -178,6 +182,124 @@ class SlurmIdentityTests(LocalBackendTestCase):
 
     def test_local_retry_waits_for_failed_slurm_computation_after_lost_ack(self):
         self.check_local_retry(lose_ack=True)
+
+    def work_snapshot(self, *paths):
+        snapshot = {}
+        for path in paths:
+            stat = path.stat()
+            snapshot[path] = (stat.st_dev, stat.st_ino, path.read_bytes() if path.is_file() else None)
+        return snapshot
+
+    def assert_cleanup_preserved(self, original):
+        self.assertEqual(self.work_snapshot(*original), original)
+        self.assertFalse(list(self.work.rglob("cleanup.json")))
+
+    def test_explicit_cleanup_protects_failed_slurm_work_until_recovery(self):
+        env, failed = self.fail_slurm_computation(lose_ack=True)
+        workspace, = (self.work / "work/sample").iterdir()
+        sibling, = workspace.rglob("committed/same.txt")
+        self.assertEqual(sibling.read_bytes(), b"left")
+        staging, = workspace.rglob("staging")
+        selection = ("clean", "--attempt", workspace.name)
+
+        original = self.work_snapshot(workspace, sibling, staging)
+        forgotten = self.work / "forgotten-slurm-history"
+        forgotten.touch()
+        for backend in ("slurm", "local"):
+            with self.subTest(backend=backend):
+                for flags in ((), ("--delete",)):
+                    report = self.cli("-b", backend, *selection, *flags, env=env, success=not flags)
+                    self.assertIn("Blocked — unresolved submission: " + failed["name"], report)
+                    self.assertIn("Attempt: " + workspace.name, report)
+                    self.assert_cleanup_preserved(original)
+
+        recovery = self.cli("-b", "slurm", "recover", "sample", env=env)
+        self.assertIn("Resolved submission " + failed["name"], recovery)
+        forgotten.unlink()
+        (self.work / "sacct-error").touch()
+        for backend in ("slurm", "local"):
+            self.assertIn("1 eligible", self.cli("-b", backend, *selection, env=env))
+        self.overrides(failed, failed["name"], "RUNNING")
+        for backend in ("slurm", "local"):
+            with self.subTest(backend=backend):
+                report = self.cli("-b", backend, *selection, "--delete", env=env, success=False)
+                self.assertIn(failed["name"], report)
+                self.assert_cleanup_preserved(original)
+        forgotten.touch()
+        (self.work / "sacct-error").unlink()
+        self.assertIn("1 kept", self.cli("-b", "local", "clean", "sample", "--delete", env=env))
+        (self.work / "sacct-error").touch()
+        self.assertIn("1 removed", self.cli("-b", "local", *selection, "--delete", env=env))
+        self.assertFalse(workspace.exists())
+
+    def test_explicit_cleanup_rechecks_failed_slurm_transfer_before_deletion(self):
+        env = self.slurm_environment()
+        shutil.copy(FIXTURES / "job_fault.py", self.work)
+        (self.work / "job-fault.json").write_text(json.dumps({"gate_after_manifest": True}))
+        self.cli("-b", "slurm", "run", env={**env, "GWFLOW_TEST_SLURM_JOB_FAULT": "sample__gwflow_complete"})
+        self.wait_for((self.work / "manifest-held").exists)
+        try:
+            staged, = (self.work / ".gwf/gwflow/staging").rglob("result.txt")
+            self.assertEqual(staged.read_bytes(), b"leftright")
+            staged.write_bytes(b"interrupted transfer")
+        finally:
+            (self.work / "manifest-release").touch()
+        test_graphs.TaskGraphTests.settle(self)
+        failed = next(job for job in self.submissions() if "__gwflow_complete__" in job["name"])
+        workspace, = (self.work / "work/sample").iterdir()
+        source, = workspace.rglob("committed/joined.txt")
+        original = self.work_snapshot(workspace, source, staged.parent.parent, staged.parent, staged)
+        selection = ("clean", "--attempt", workspace.name)
+        history = self.work / "slurm-observations.json"
+        for backend, transition in product(("slurm", "local"), ("after-sacct", "after-second-sacct")):
+            with self.subTest(backend=backend, transition=transition):
+                self.assertIn("1 eligible", self.cli("-b", backend, *selection, env=env))
+                # Accounting confirms failure for the initial inspection and
+                # loses the exact Submission before the deletion check.
+                (self.work / f"slurm-observations-{transition}.json").write_text(json.dumps({
+                    "sacct": {failed["id"]: {"missing": True}}}))
+                report = self.cli("-b", backend, *selection, "--delete", env=env, success=False)
+                self.assertIn("after rechecking", report)
+                self.assertIn("Blocked — unresolved submission: " + failed["name"], report)
+                self.assert_cleanup_preserved(original)
+                history.unlink()
+
+        self.assertIn("1 kept", self.cli("-b", "slurm", "clean", "sample", "--delete", env=env))
+        self.assertIn("1 removed", self.cli("-b", "slurm", *selection, "--delete", env=env))
+        self.assertFalse(workspace.exists())
+        self.assertFalse(staged.parent.parent.exists())
+
+    def test_explicit_cleanup_retains_exact_observations_from_successful_accounting_batches(self):
+        env, failed = self.fail_slurm_computation(lose_ack=False)
+        workspace, = (self.work / "work/sample").iterdir()
+        selection = ("clean", "--attempt", workspace.name)
+        tracking = self.work / ".gwf/slurm-backend-tracked.json"
+        tracked = json.loads(tracking.read_text())
+        def partial_outages():
+            # Place the unrelated failure before and after the batch containing
+            # the Task's five-digit IDs in the scheduler's sorted request.
+            for first_id, unavailable in ((100000000, 100000000), (20000, 21024)):
+                expired = {f"unrelated-{job_id}": str(job_id) for job_id in range(first_id, first_id + 1025)}
+                tracking.write_text(json.dumps({**tracked, **expired}))
+                yield {**env, "GWFLOW_TEST_SACCT_ERROR_JOB": str(unavailable)}
+
+        self.assertFalse(list(self.work.rglob("recovery.json")))
+        for outage in partial_outages():
+            for backend in ("slurm", "local"):
+                with self.subTest(backend=backend, unavailable=outage["GWFLOW_TEST_SACCT_ERROR_JOB"], state="terminal"):
+                    self.assertIn("1 eligible", self.cli("-b", backend, *selection, env=outage))
+
+        history = self.work / "slurm-observations.json"
+        history.write_text(json.dumps({"sacct": {failed["id"]: {"missing": True}}}))
+        self.assertIn(failed["name"], self.cli("-b", "slurm", "recover", "sample", env=env))
+        history.write_text(json.dumps({"sacct": {failed["id"]: {"state": "RUNNING"}}}))
+        for outage in partial_outages():
+            for backend in ("slurm", "local"):
+                with self.subTest(backend=backend, unavailable=outage["GWFLOW_TEST_SACCT_ERROR_JOB"], state="active"):
+                    report = self.cli("-b", backend, *selection, "--delete", env=outage, success=False)
+                    self.assertIn("Blocked — active work: " + failed["name"], report)
+                    self.assertTrue(workspace.exists())
+                    self.assertFalse(list(self.work.rglob("cleanup.json")))
 
     def test_recycled_id_cannot_resolve_failed_submission_before_operator_recovery(self):
         env, original = self.fail_slurm_computation(lose_ack=False)
