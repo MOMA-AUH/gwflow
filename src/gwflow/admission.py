@@ -211,12 +211,8 @@ def read_recovery(store, attempt, intent):
 
 def resolve_submissions(store, attempt, backend, ctx):
     observations = observe_submissions(store, attempt, backend, ctx.backend, tolerate_state_errors=True)
-    ops = getattr(backend, "ops", None)
-    if isinstance(ops, ManagedSlurmOps):
-        active_names = ops.active_queue_names
-    else:
-        with _observations.observation():
-            active_names = _observe_slurm_for_recovery(store, attempt, observations, ctx, historical=True)
+    with _observations.observation():
+        active_names = _observe_slurm_for_recovery(store, attempt, observations, backend, ctx, historical=True)
     active = [item.submission for item in observations
               if item.backend_state in (BackendStatus.SUBMITTED, BackendStatus.RUNNING)
               or (item.intent["backend"] == {"name": "slurm"} and item.submission in active_names)]
@@ -410,19 +406,23 @@ def activity(store, attempt, backend, ctx):
 
 
 def _check_admitting_slurm(store, attempt, observations, backend, ctx):
+    _observe_slurm_for_recovery(store, attempt, observations, backend, ctx)
     if isinstance(getattr(backend, "ops", None), ManagedSlurmOps):
         return
-    _observe_slurm_for_recovery(store, attempt, observations, ctx)
     for item in observations:
         if item.state == "active" and item.intent["backend"] == {"name": "slurm"}:
             # The selected scheduler cannot attach a dependency to this live job.
             item.state = "uncertain"
 
 
-def _observe_slurm_for_recovery(store, attempt, observations, ctx, *, historical=False):
-    active_names, error = _refresh_slurm_observations(store, attempt, observations, ctx, historical=historical)
-    if error is not None:
-        report_error(error, "Observing the admitting Slurm backend")
+def _observe_slurm_for_recovery(store, attempt, observations, backend, ctx, *, historical=False):
+    ops = getattr(backend, "ops", None)
+    if isinstance(ops, ManagedSlurmOps):
+        active_names = ops.active_queue_names
+    else:
+        active_names, error = _refresh_slurm_observations(store, attempt, observations, ctx, historical=historical)
+        if error is not None:
+            report_error(error, "Observing the admitting Slurm backend")
     for item in observations:
         # Worker failure precedes scheduler termination. When the original
         # identity is unavailable, only the operator can establish inactivity.

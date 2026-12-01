@@ -122,7 +122,7 @@ class SlurmIdentityTests(LocalBackendTestCase):
         self.assertEqual(waiting.returncode, 124)
         self.assertIn("unresolved", waiting.stdout + waiting.stderr)
 
-    def check_local_retry(self, *, lose_ack):
+    def fail_slurm_computation(self, *, lose_ack):
         permit = self.work / "permit-retry"
         trace = self.work / "trace"
         self.configure_workflow(right_command=(
@@ -133,11 +133,16 @@ class SlurmIdentityTests(LocalBackendTestCase):
         self.cli("-b", "slurm", "run", env=submit_env, success=not lose_ack)
         test_graphs.TaskGraphTests.settle(self)
         original = next(job for job in self.submissions() if "__right__" in job["name"])
+        permit.touch()
+        return env, original
+
+    def check_local_retry(self, *, lose_ack):
+        env, original = self.fail_slurm_computation(lose_ack=lose_ack)
+        trace = self.work / "trace"
         attempt, = self.work.rglob("attempt.json")
         before = attempt.read_bytes()
         with Client.connect(get_socket_path(self.work)) as client:
             original_jobs = client.status()
-        permit.touch()
         outage = self.work / "slurm-query-error"
         if lose_ack:
             outage.touch()
@@ -163,12 +168,6 @@ class SlurmIdentityTests(LocalBackendTestCase):
         overrides.unlink()
         if lose_ack:
             outage.touch()  # The operator's assertion still covers the independently stopped job.
-        else:
-            for state in ("RUNNING", "COMPLETED"):
-                self.overrides(original, "unrelated-job", state)
-                report = self.cli("-b", "local", "run", "--dry-run", env=env, success=False)
-                self.assertIn(original["name"], report)
-            overrides.unlink()
         self.cli("-b", "local", "run", env=env)
         test_graphs.TaskGraphTests.settle(self)
         self.assertCountEqual(trace.read_text().splitlines(), ["left", "right", "right", "join"])
@@ -179,6 +178,20 @@ class SlurmIdentityTests(LocalBackendTestCase):
 
     def test_local_retry_waits_for_failed_slurm_computation_after_lost_ack(self):
         self.check_local_retry(lose_ack=True)
+
+    def test_recycled_id_cannot_resolve_failed_submission_before_operator_recovery(self):
+        env, original = self.fail_slurm_computation(lose_ack=False)
+        for state in ("RUNNING", "COMPLETED"):
+            self.overrides(original, "unrelated-job", state)
+            for backend in ("slurm", "local"):
+                report = self.cli("-b", backend, "run", "--dry-run", env=env, success=False)
+                self.assertIn(original["name"], report)
+        (self.work / "slurm-query-error").touch()
+        report = self.cli("-b", "slurm", "recover", "sample", env=env)
+        self.assertIn("Resolved submission " + original["name"], report)
+        self.cli("-b", "local", "run", env=env)
+        test_graphs.TaskGraphTests.settle(self)
+        self.assertEqual((self.work / "results/sample/result.txt").read_text(), "leftright")
 
     def test_controller_rechecks_full_name_after_observation(self):
         job = self.held_submission()
