@@ -95,14 +95,19 @@ if command == "sbatch":
         raise SystemExit("Controlled lost Slurm acknowledgement")
     print(job_id)
 elif command in ("squeue", "sacct"):
-    next_snapshot = work / "slurm-observations-after-squeue.json"
-    if command == "squeue" and next_snapshot.exists():
+    next_snapshot = work / f"slurm-observations-after-{command}.json"
+    if next_snapshot.exists():
         # This call uses the overrides already read under the fixture lock.
         next_snapshot.replace(override_path)
+    delayed_snapshot = work / f"slurm-observations-after-second-{command}.json"
+    if delayed_snapshot.exists():
+        delayed_snapshot.replace(next_snapshot)
     selected = mapping
     if command == "sacct" and "--jobs" in sys.argv:
         requested = sys.argv[sys.argv.index("--jobs") + 1].split(",")
-        selected = {job_id: local_id(job_id) for job_id in requested}
+        if os.environ.get("GWFLOW_TEST_SACCT_ERROR_JOB") in requested:
+            raise SystemExit("Controlled scheduler accounting batch failure")
+        selected = {job_id: mapping[job_id] for job_id in requested if job_id in mapping}
     if os.environ.get("GWFLOW_TEST_RECORD_SLURM_QUERIES"):
         with (work / "slurm-queries.jsonl").open("a") as stream:
             stream.write(json.dumps({"command": command, "args": sys.argv[1:]}) + "\n")

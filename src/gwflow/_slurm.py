@@ -28,6 +28,10 @@ class SlurmIdentityUnresolved(InspectionBlocker):
                          "establish whole-Task inactivity before using gwflow recover.")
 
 
+class SlurmAccountingUnavailable(BackendError):
+    """Accounting failed after a successful live queue snapshot."""
+
+
 def _slurm_log_pattern(path):
     value = os.fspath(path)
     if "\n" in value:
@@ -91,7 +95,7 @@ class ManagedSlurmOps(SlurmOps):
                 if re.fullmatch(r"[1-9][0-9]*(?:_(?:[0-9]+|\[[0-9,:%-]+\]?)|\+[0-9]+)?"
                                 r"(?:\.(?:[0-9]+|batch|extern))?", fields[0]):
                     continue
-                self.query_error = "Malformed Slurm job identity in scheduler response"
+                self.query_error = BackendError("Malformed Slurm job identity in scheduler response")
                 continue
             if len(fields) != 3:
                 records.setdefault(fields[0], set()).add(("", BackendStatus.UNKNOWN))
@@ -103,10 +107,15 @@ class ManagedSlurmOps(SlurmOps):
             records.setdefault(job_id, set()).add(value)
         return records
 
-    def prepare_observations(self, job_ids):
+    def _observation_error(self, allow_missing_accounting):
+        if allow_missing_accounting and isinstance(self.query_error, SlurmAccountingUnavailable):
+            return None
+        return self.query_error
+
+    def prepare_observations(self, job_ids, *, allow_missing_accounting=False):
         self.tracked_ids.update(job_id for job_id in job_ids
                                 if isinstance(job_id, str) and re.fullmatch(r"[1-9][0-9]*", job_id))
-        if self.query_error is not None:
+        if self._observation_error(allow_missing_accounting) is not None:
             return
         try:
             if self.queue is None:
@@ -129,25 +138,30 @@ class ManagedSlurmOps(SlurmOps):
             for start in range(0, len(missing), 1024):
                 batch = missing[start:start + 1024]
                 if self.accounting_enabled:
-                    output = call("sacct", "--noheader", "--parsable2", "--format=JobIDRaw,State,JobName%1024",
-                                  "--allocations", "--local", "--jobs", ",".join(batch))
-                    self.accounting.update(self._records(output))
+                    try:
+                        output = call("sacct", "--noheader", "--parsable2", "--format=JobIDRaw,State,JobName%1024",
+                                      "--allocations", "--local", "--jobs", ",".join(batch))
+                    except (BackendError, OSError) as error:
+                        self.query_error = SlurmAccountingUnavailable(str(error))
+                    else:
+                        self.accounting.update(self._records(output))
                 self.queried_ids.update(batch)
+                if self._observation_error(allow_missing_accounting) is not None:
+                    return
         except (BackendError, OSError) as error:
-            self.query_error = str(error)
+            self.query_error = error
 
-    def observe_submission(self, job_id, *, submission):
-        key = (job_id, submission)
+    def observe_submission(self, job_id, *, submission, allow_missing_accounting=False):
+        key = (job_id, submission, allow_missing_accounting)
         if key in self.verified:
             return self.verified[key]
         if not isinstance(job_id, str) or not re.fullmatch(r"[1-9][0-9]*", job_id):
             raise SlurmIdentityUnresolved("no supported numeric job ID")
-        self.prepare_observations([job_id])
-        if self.query_error is not None:
+        self.prepare_observations([job_id], allow_missing_accounting=allow_missing_accounting)
+        if self._observation_error(allow_missing_accounting) is not None:
             # A failed query is not a successful snapshot with missing identity.
             # Keep frontend refresh/wait error handling and its last good result.
-            raise BackendError("Slurm Submission identity unavailable: " + self.query_error +
-                               ". No inactivity is established.")
+            raise BackendError(f"Slurm Submission identity unavailable: {self.query_error}. No inactivity is established.")
         queue = (self.queue or {}).get(job_id, set())
         accounting = self.accounting.get(job_id, set())
         records = queue | accounting

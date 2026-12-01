@@ -7,6 +7,7 @@ from uuid import uuid4
 from gwf.exceptions import WorkflowError
 
 from . import _files, admission
+from .backends import create_backend
 
 
 @dataclass
@@ -36,7 +37,7 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
         if not explicit and store.recorded_current(attempt["task"])["attempt"] != attempt["attempt"]:
             observation.reason = "superseded attempt; default cleanup keeps older work"
             return observation
-        jobs = admission.activity(store, attempt, backend, ctx)
+        jobs = admission.activity(store, attempt, backend, ctx, check_failed_inactivity=explicit)
         uncertain = [job.submission for job in jobs if job.state == "uncertain"]
         active = [job.submission for job in jobs if job.state == "active"]
         if uncertain:
@@ -86,10 +87,14 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
     return observation
 
 
-def remove(store, observation, backend, ctx):
+def remove(store, observation, ctx):
     """Keep invocation receipts visible even when removal cannot finish."""
+    def recheck():
+        with create_backend(ctx.backend, ctx.working_dir, ctx.config) as backend:
+            return observe(store, observation.attempt, backend, ctx, explicit=observation.explicit)
+
     try:
-        checked = observe(store, observation.attempt, backend, ctx, explicit=observation.explicit)
+        checked = recheck()
         observation.action, observation.reason = checked.action, checked.reason
         observation.directories, observation.paths_error = checked.directories, checked.paths_error
         if observation.action in ("eligible", "removed"):
@@ -108,11 +113,14 @@ def remove(store, observation, backend, ctx):
             store.publish(attempt, "cleanup.json", "cleanup", state=state,
                           removed_paths=progress, removing_path=pending, **fields)
 
-        publish()
+        if not observation.explicit:
+            # Default cleanup rechecks retained results after publishing intent.
+            # Explicit cleanup first establishes inactivity at the directory check.
+            publish()
         for path, identity in observation.directories.items():
             store.validate_roots()
             if _files.exists(path):
-                rechecked = observe(store, attempt, backend, ctx, explicit=observation.explicit)
+                rechecked = recheck()
                 if rechecked.action != "eligible":
                     observation.action, observation.reason = rechecked.action, rechecked.reason
                     observation.paths_error = rechecked.paths_error

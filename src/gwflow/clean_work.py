@@ -52,10 +52,10 @@ def clean_work(ctx, selectors, delete, attempt_ids, plain):
             if delete and any(item.action == "blocked" for item in observations):
                 raise WorkflowError("Cleanup refused for ownership or activity")
             if delete:
-                with activity("Rechecking scheduler before deletion..."), create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend:
+                with activity("Rechecking scheduler before deletion..."):
                     for item in observations:
                         if item.action == "eligible":
-                            cleanup.remove(store, item, backend, ctx)
+                            cleanup.remove(store, item, ctx)
             if delete and any(item.action == "blocked" for item in observations):
                 raise WorkflowError("Cleanup refused after rechecking ownership or activity")
         except BaseException:
