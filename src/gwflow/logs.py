@@ -4,7 +4,7 @@ import json
 import os.path
 import shlex
 import shutil
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 
 import click
 from gwf.log_storage import get_log_paths
@@ -13,7 +13,7 @@ from gwf.core import pass_context
 
 from .backends import create_backend
 from .activity import activity
-from .diagnostics import report_error
+from .diagnostics import diagnostics_on_stderr, report_error
 
 from . import admission
 from ._frontend import _submission_guard, load_workflow, observation_deadline
@@ -145,7 +145,8 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
     --history adds earlier submissions and attempts to Task indexes only.
     --details expands Task indexes with full identities, paths, and pinned commands.
     """
-    workflow = load_workflow(ctx)
+    with diagnostics_on_stderr() if no_pager else nullcontext():
+        workflow = load_workflow(ctx)
     try:
         with _submission_guard(ctx.working_dir, workflow.working_dir):
             store = Store.for_workflow(workflow)
