@@ -84,6 +84,14 @@ Cancellation require termination evidence before retry or cleanup becomes safe.
 Local logs are written during execution, but visibility depends on program and
 runner flushing. Live following cannot make buffered output appear immediately.
 
+Recovery checks the scheduler in each local Submission's recorded workflow
+directory, including when you select Slurm or load another workflow file.
+A queued or running job with the exact Submission name blocks whole-Task
+recovery. A retry through Slurm checks again before admission, even after an
+earlier recovery assertion. If the admitting scheduler is unavailable, gwflow
+can use its durable termination receipts. For unresolved jobs, independently
+establish whole-Task inactivity before invoking `gwflow recover TASK`.
+
 The gwf 3 cutover does not migrate old workflow state. Keep the old environment
 for supported inspection or cleanup of earlier runs, with all affected jobs
 inactive before changing environments. Start new gwf 3 runs in separate workflow

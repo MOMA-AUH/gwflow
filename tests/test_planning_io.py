@@ -53,11 +53,11 @@ class PlanningObservationTests(LocalBackendTestCase):
         ack = attempt / "admissions" / original["admission"] / "ack.json"
         return selected, original, {str(selected): changed, str(archive): changed}, str(ack)
 
-    def scenario(self, commands, actions):
+    def scenario(self, commands, actions, *, env=None):
         path = self.work / "scenario.json"
         path.write_text(json.dumps({"commands": commands, "actions": actions}))
         result = subprocess.run([sys.executable, str(FIXTURES / "planning_fault.py"), str(path)],
-                                cwd=self.work, capture_output=True, text=True, timeout=30)
+                                cwd=self.work, capture_output=True, text=True, timeout=30, env=env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         report = json.loads(result.stdout)
         self.assertEqual(report["unreached_actions"], [], report["results"])

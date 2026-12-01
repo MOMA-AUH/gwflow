@@ -118,8 +118,9 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                     raise WorkflowError(f"Task {task.name}: unresolved or active recovered submissions prevent submission: "
                                         + ", ".join(item.submission for item in superseded))
                 observed = {} if task.action == "fresh" else dict(task.submissions)
-                cross_backend = any(item.intent and item.intent["backend"] == {"name": "slurm"}
-                                    for item in observed.values()) and ctx.backend != "slurm"
+                selected_backend = admission.backend_identity(backend, ctx.backend)
+                cross_backend = any(item.intent and item.intent["backend"] != selected_backend
+                                    for item in observed.values())
                 if task.retry or (cross_backend and task.pending):
                     observed = admission.observe_for_submission(plan.store, attempt, backend, ctx, recheck=True)
                     uncertain = [item.submission for item in observed.values() if item.state == "uncertain"]
