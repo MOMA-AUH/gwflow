@@ -181,11 +181,15 @@ class ManagedCoordinationTests(LocalBackendTestCase):
         return {**os.environ, "PATH": str(binaries) + os.pathsep + os.environ["PATH"],
                 "GWF_SLURM_FIXTURE_ROOT": str(self.work)}
 
-    def submit_and_check_slurm_logs(self, env):
+    def submit_traced_slurm_jobs(self, env):
         self.cli("-b", "slurm", "run", env={**env, "GWFLOW_TEST_SLURM_TRACE_LOGS": "1"})
         self.finish()
         submitted = [json.loads(line) for line in (self.work / "slurm-submitted.jsonl").read_text().splitlines()]
         self.assertEqual(len(submitted), 3)
+        return submitted
+
+    def submit_and_check_slurm_logs(self, env):
+        submitted = self.submit_traced_slurm_jobs(env)
         index = self.cli("-b", "slurm", "logs", "sample", "--details", env=env)
         for item in submitted:
             stdout, stderr = get_log_paths(self.work, item["name"])
@@ -246,7 +250,7 @@ class ManagedCoordinationTests(LocalBackendTestCase):
         self.write_task(f"echo executed >> {shlex.quote(str(trace))}; printf checked > out.txt")
         env = self.slurm_environment()
         output = self.cli("-b", "slurm", "run", success=False,
-                          env={**env, "GWFLOW_TEST_SLURM_LOSE_ACK": "sample__write"})
+                          env={**env, "GWFLOW_TEST_SLURM_TRACE_LOGS": "1", "GWFLOW_TEST_SLURM_LOSE_ACK": "sample__write"})
         self.assertIn("lost Slurm acknowledgement", output)
         self.settle()
         self.cli("-b", "slurm", "run", env=env)
@@ -420,6 +424,7 @@ class SpaceFreeSlurmSubmissionTests(LocalBackendTestCase):
 
     configure_workflow = ManagedCoordinationTests.configure_workflow
     slurm_environment = ManagedCoordinationTests.slurm_environment
+    submit_traced_slurm_jobs = ManagedCoordinationTests.submit_traced_slurm_jobs
     submit_and_check_slurm_logs = ManagedCoordinationTests.submit_and_check_slurm_logs
     workdir_prefix = "gwflow-slurm-"
 
@@ -478,9 +483,6 @@ class LiteralPercentSlurmSubmissionTests(SpaceFreeSlurmSubmissionTests):
     def run_log_mode(self, mode):
         self.configure(**{"backend.slurm.log_mode": mode})
         env = self.conflicting_destinations()
-        self.cli("-b", "slurm", "run", env={**env, "GWFLOW_TEST_SLURM_TRACE_LOGS": "1"})
-        self.finish()
+        jobs = self.submit_traced_slurm_jobs(env)
         self.assertEqual(list(self.overrides.iterdir()), [])
-        jobs = [json.loads(line) for line in (self.work / "slurm-submitted.jsonl").read_text().splitlines()]
-        self.assertEqual(len(jobs), 3)
         return env, jobs

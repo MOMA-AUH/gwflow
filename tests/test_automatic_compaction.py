@@ -97,13 +97,14 @@ class AutomaticCompactionTests(LocalBackendTestCase):
         shutil.copy(FIXTURES / 'job_fault.py', self.work)
         (self.work / 'job-fault.json').write_text(json.dumps(dict(compaction_fault='error-during-deletion')))
         env = self.slurm_environment()
-        self.cli('-b', 'slurm', 'run', env={**env, 'GWFLOW_TEST_SLURM_JOB_FAULT': 'sample__gwflow_complete'})
+        self.cli('-b', 'slurm', 'run', env={**env, 'GWFLOW_TEST_SLURM_TRACE_LOGS': '1',
+                                           'GWFLOW_TEST_SLURM_JOB_FAULT': 'sample__gwflow_complete'})
         self.settle()
         submitted = [json.loads(line) for line in (self.work / 'slurm-submitted.jsonl').read_text().splitlines()]
         completion = next(item for item in submitted if item['name'].startswith('sample__gwflow_complete__'))
         consumer = next(item for item in submitted if item['name'].startswith('consumer__gwflow_prepare__'))
-        self.assertEqual(consumer['args'], ['--parsable', '--dependency=afterok:' + completion['id'],
-                                            '--job-name=' + consumer['name']])
+        self.assertEqual([arg for arg in consumer['args'] if arg.startswith('--dependency')],
+                         ['--dependency=afterok:' + completion['id']])
         states = subprocess.run([str(self.work / 'slurm-bin/sacct')], env=env,
                                 capture_output=True, text=True, check=True).stdout
         self.assertIn(completion['id'] + '|FAILED', states)

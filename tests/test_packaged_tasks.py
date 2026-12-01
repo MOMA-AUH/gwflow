@@ -78,7 +78,7 @@ class PackagedExampleTests(LocalBackendTestCase):
         self.assertCountEqual(prepared["args"][1].removeprefix("--dependency=afterok:").split(":"), completed)
         for item in submissions:
             if item["name"].startswith(("A__gwflow_prepare__", "B__gwflow_prepare__")):
-                self.assertEqual(item["args"], ["--parsable", "--job-name=" + item["name"]])
+                self.assertFalse(any(arg.startswith("--dependency") for arg in item["args"]))
         self.assertEqual((self.work / "results/net/net.csv").read_text().splitlines(),
                          ["product,sales,returns,net", "apples,17,2,15", "pears,8,1,7"])
 

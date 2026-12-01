@@ -65,19 +65,20 @@ if command == "sbatch":
     log_paths = {option: re.sub(r"%[%j]", lambda match: replacements[match[0]], path)
                  for option, path in (("--output", effective.output), ("--error", effective.error or effective.output))}
     target = deserialize(io.StringIO(script))
+    submission_name = target.name
+    fault_job = os.environ.get("GWFLOW_TEST_SLURM_JOB_FAULT")
+    if fault_job and submission_name.startswith(fault_job + "__"):
+        original = shlex.split(target.spec.removeprefix("exec "))
+        target.spec = "exec " + shlex.join([
+            sys.executable, str(work / "job_fault.py"), str(work), *original[1:]])
     if os.environ.get("GWFLOW_TEST_SLURM_TRACE_LOGS"):
         # A scheduler prologue makes even quiet lifecycle jobs distinguishable.
-        name = shlex.quote(target.name)
+        name = shlex.quote(submission_name)
         stdout, stderr = log_paths["--output"], log_paths["--error"]
         redirect_error = "2>&1" if stderr == stdout else "2>" + shlex.quote(stderr)
         target.spec = f"exec >{shlex.quote(stdout)} {redirect_error}\necho {name} stdout\necho {name} stderr >&2\n" + target.spec
         # Keep the local worker's own capture files separate from the Slurm destinations.
         target.name = f"slurm-fixture-{job_id}"
-    fault_job = os.environ.get("GWFLOW_TEST_SLURM_JOB_FAULT")
-    if fault_job and target.name.startswith(fault_job + "__"):
-        original = shlex.split(target.spec.removeprefix("exec "))
-        target.spec = "exec " + shlex.join([
-            sys.executable, str(work / "job_fault.py"), str(work), *original[1:]])
     dependencies = []
     for argument in sys.argv[1:]:
         if argument.startswith("--dependency=afterok:"):
@@ -90,7 +91,7 @@ if command == "sbatch":
         stream.write(json.dumps({"id": str(job_id), "name": effective.job_name, "partition": effective.partition,
                                  "args": sys.argv[1:], "script": script, "log_paths": log_paths}) + "\n")
     lost_ack = os.environ.get("GWFLOW_TEST_SLURM_LOSE_ACK")
-    if lost_ack and target.name.startswith(lost_ack + "__"):
+    if lost_ack and submission_name.startswith(lost_ack + "__"):
         raise SystemExit("Controlled lost Slurm acknowledgement")
     print(job_id)
 elif command in ("squeue", "sacct"):
