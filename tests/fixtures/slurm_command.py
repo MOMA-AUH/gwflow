@@ -30,10 +30,10 @@ override_path = work / "slurm-observations.json"
 overrides = json.loads(override_path.read_text()) if override_path.exists() else {}
 
 
-def local_id(slurm_id):
-    if not re.fullmatch(r"[1-9][0-9]*", slurm_id) or slurm_id not in mapping:
+def local_id(slurm_id, *, allow_expired=False):
+    if not re.fullmatch(r"[1-9][0-9]*", slurm_id) or (slurm_id not in mapping and not allow_expired):
         raise SystemExit(f"Invalid controlled Slurm job identifier: {slurm_id}")
-    return mapping[slurm_id]
+    return mapping.get(slurm_id)
 
 
 if command == "sbatch":
@@ -105,9 +105,13 @@ elif command in ("squeue", "sacct"):
     selected = mapping
     if command == "sacct" and "--jobs" in sys.argv:
         requested = sys.argv[sys.argv.index("--jobs") + 1].split(",")
+        selected = {}
+        for job_id in requested:
+            execution_id = local_id(job_id, allow_expired=True)
+            if execution_id is not None:
+                selected[job_id] = execution_id
         if os.environ.get("GWFLOW_TEST_SACCT_ERROR_JOB") in requested:
             raise SystemExit("Controlled scheduler accounting batch failure")
-        selected = {job_id: mapping[job_id] for job_id in requested if job_id in mapping}
     if os.environ.get("GWFLOW_TEST_RECORD_SLURM_QUERIES"):
         with (work / "slurm-queries.jsonl").open("a") as stream:
             stream.write(json.dumps({"command": command, "args": sys.argv[1:]}) + "\n")
