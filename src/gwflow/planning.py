@@ -371,11 +371,12 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, for_submission=Fa
                             if store.exists(attempt, "admissions"):
                                 raise WorkflowError("Task initialization is not ready but has submission evidence")
                         observation.work_present = _files.exists(store.workspace(attempt))
-                        jobs = admission.observe(store, attempt, backend, ctx.backend)
+                        jobs = (admission.observe_for_submission(store, attempt, backend, ctx) if for_submission
+                                else admission.observe(store, attempt, backend, ctx.backend))
                         finishing = jobs["gwflow_complete"]
                         observation.submissions = jobs
                         observation.observations_available = True
-                        superseded = admission.superseded_activity(store, attempt, backend, ctx.backend)
+                        superseded = admission.superseded_activity(store, attempt, backend, ctx, for_submission=for_submission)
                         observation.superseded_submissions = superseded
                         uncertain = [item.submission for item in jobs.values() if item.state == "uncertain"]
                         active = [item.submission for item in jobs.values() if item.state == "active"]

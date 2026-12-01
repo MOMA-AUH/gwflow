@@ -113,29 +113,32 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
     with progress, create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend:
         with get_spec_hashes(working_dir=ctx.working_dir, config=ctx.config) as hashes:
             for task, attempt in selected:
-                if admission.superseded_activity(plan.store, attempt, backend, ctx.backend):
-                    raise WorkflowError(f"Task {task.name}: unresolved or active recovered submissions prevent submission")
+                superseded = admission.superseded_activity(plan.store, attempt, backend, ctx, for_submission=True)
+                if superseded:
+                    raise WorkflowError(f"Task {task.name}: unresolved or active recovered submissions prevent submission: "
+                                        + ", ".join(item.submission for item in superseded))
                 observed = {} if task.action == "fresh" else dict(task.submissions)
-                if task.action in ("repair", "reuse"):
+                cross_backend = any(item.intent and item.intent["backend"] == {"name": "slurm"}
+                                    for item in observed.values()) and ctx.backend != "slurm"
+                if task.retry or (cross_backend and task.pending):
+                    observed = admission.observe_for_submission(plan.store, attempt, backend, ctx, recheck=True)
+                    uncertain = [item.submission for item in observed.values() if item.state == "uncertain"]
+                    if uncertain:
+                        raise WorkflowError(f"Task {task.name}: unresolved submission prevents retry: " + ", ".join(uncertain))
+                elif task.action in ("repair", "reuse", "compact"):
                     observed = admission.observe(plan.store, attempt, backend, ctx.backend)
                 submitted[task.name] = observed
                 if task.action == "compact":
-                    observed = admission.observe(plan.store, attempt, backend, ctx.backend)
                     if any(item.state in ("active", "uncertain") for item in observed.values()):
                         raise WorkflowError(f"Task {task.name}: active or unresolved submission prevents compaction retry")
                     if (plan.store.current(task.name, attempt["result_dir"]) != attempt
                             or not plan.store.completed(attempt)):
                         raise WorkflowError(f"Task {task.name}: Completion changed before compaction retry; run again")
-                    submitted[task.name] = observed
                 if task.retry:
-                    observed = admission.observe(plan.store, attempt, backend, ctx.backend)
-                    if any(item.state == "uncertain" for item in observed.values()):
-                        raise WorkflowError(f"Task {task.name}: unresolved submission prevents retry")
                     admission.require_retry_inactive(observed, task.retry)
                     if task.action != "prepare" or plan.store.exists(attempt, "inputs.json"):
                         plan.store.check_inputs(attempt)
                     attempt = plan.store.replace_executions(task, tracking=True)
-                    submitted[task.name] = observed
                 admission.restore_tracking(backend, ctx.backend, observed)
                 for item in observed.values():
                     if item.reconcile:
