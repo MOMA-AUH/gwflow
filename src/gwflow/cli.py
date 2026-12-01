@@ -5,6 +5,7 @@ from importlib.metadata import entry_points, version
 import logging
 import os
 from pathlib import Path
+import sys
 import time
 
 import click
@@ -17,12 +18,11 @@ from ._frontend import ManagedContext
 from .activity import DiagnosticHandler
 from .cancel import cancel
 from .clean_work import clean_work
-from .diagnostics import CommandGroup
+from .diagnostics import CommandGroup, diagnostics_on_stderr
 from .logs import logs
 from .recover import recover
 from .run import run
 from .status import status
-from .status_json import diagnostics_on_stderr
 from .workers import workers
 from .wait import wait
 
@@ -45,12 +45,13 @@ def main(ctx, file, backend, verbose):
         # so even blocked command startup remains interruptible by the parent.
         ctx.meta['wait_started'] = time.monotonic()
         return
-    json_status = ctx.meta.get("json_status")
-    if json_status and isinstance(ctx.obj, ExitStack):
-        # After Click emits the report, workflow and plugin exit handlers
+    separate_diagnostics = ctx.meta.get("json_status") or ctx.meta.get("raw_logs")
+    if separate_diagnostics and isinstance(ctx.obj, ExitStack):
+        # After Click emits the output, workflow and plugin exit handlers
         # (and any children they start) must still write diagnostics to stderr.
         ctx.obj.callback(os.dup2, 2, 1)
-    with diagnostics_on_stderr() if json_status else nullcontext():
+        ctx.obj.callback(sys.stdout.flush)
+    with diagnostics_on_stderr() if separate_diagnostics else nullcontext():
         configure_context(ctx, file, backend, verbose)
 
 

@@ -1,37 +1,11 @@
 """The public JSON status report, separate from the browser transport."""
 
-from contextlib import contextmanager, redirect_stdout
-import ctypes
 import json
-import os
-import sys
 
 import click
 
-from .diagnostics import error_message
+from .diagnostics import diagnostics_on_stderr, error_message, option_requested
 from .presentation import NEXT_ACTIONS, needs_later_finish, submission_state
-
-
-@contextmanager
-def diagnostics_on_stderr():
-    """Include inherited child-process output in the diagnostic stream."""
-    original = sys.stdout
-    original.flush()
-    saved = os.dup(1)
-    try:
-        os.dup2(2, 1)
-        with redirect_stdout(sys.stderr):
-            yield
-    finally:
-        try:
-            sys.stderr.flush()
-            original.flush()
-            # Native plugins can buffer C stdio independently of Python.
-            # Flush it while descriptor 1 still points to stderr.
-            ctypes.CDLL(None).fflush(None)
-        finally:
-            os.dup2(saved, 1)
-            os.close(saved)
 
 
 def emit_error(error):
@@ -43,16 +17,11 @@ def emit_error(error):
     raise click.exceptions.Exit(2 if usage else 1)
 
 
-def json_requested(args):
-    options = args[:args.index("--")] if "--" in args else args
-    return any(argument.partition("=")[0] == "--json" for argument in options)
-
-
 class StatusCommand(click.Command):
     """Keep status parser errors inside its opt-in JSON error boundary."""
 
     def make_context(self, info_name, args, parent=None, **extra):
-        requested = json_requested(args)
+        requested = option_requested(args, "--json")
         try:
             return super().make_context(info_name, args, parent=parent, **extra)
         except click.UsageError as error:

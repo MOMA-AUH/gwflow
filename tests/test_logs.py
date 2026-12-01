@@ -219,6 +219,48 @@ class TaskLogTests(LocalBackendTestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, contents)
 
+    def test_noisy_workflow_keeps_nonpaged_job_stdout_clean(self):
+        self.run_complete()
+        public = "sample__left"
+        index = self.cli("logs", "sample", "--details")
+        submission = re.search(r"sample__left: complete; submission (\S+)", index).group(1)
+        with (self.work / "workflow.py").open("a") as workflow:
+            workflow.write("\nimport subprocess\nprint('loaded sample sheet')\n"
+                           "subprocess.run(['echo', 'loaded from child'], check=True)\n")
+
+        for options, path in zip(((), ("--stderr",)), get_log_paths(self.work, submission), strict=True):
+            for contents in (b"\xff\x00\r\nZ", b"", None):
+                if contents is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(contents)
+                for selector in (public, submission):
+                    with self.subTest(options=options, contents=contents, selector=selector):
+                        result = subprocess.run([self.executable, "logs", selector, *options, "--no-pager"],
+                                                cwd=self.work, capture_output=True, timeout=20)
+                        if contents is None:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn(b"No such file", result.stderr)
+                            self.assertEqual(result.stdout, b"")
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertEqual(result.stdout, contents)
+                        self.assertIn(b"loaded sample sheet", result.stderr)
+                        self.assertIn(b"loaded from child", result.stderr)
+
+    def test_nonpaged_log_excludes_startup_and_shutdown_diagnostics(self):
+        self.run_complete()
+        environment = self.state_backend({})
+        with (self.work / "state_backend.py").open("a") as plugin:
+            plugin.write("\nprint('backend loaded')\n")
+        with (self.work / "workflow.py").open("a") as workflow:
+            workflow.write("\nimport atexit\natexit.register(print, 'workflow shutdown')\n")
+        get_log_paths(self.work, "sample__left")[0].write_text("selected bytes")
+        result = self.cli_result("logs", "sample__left", "--no-pager", env=environment)
+        self.assertEqual(result.stdout, "selected bytes")
+        self.assertIn("backend loaded", result.stderr)
+        self.assertIn("workflow shutdown", result.stderr)
+
     def test_nonpaged_log_memory_stays_bounded_as_file_grows(self):
         self.run_complete()
         # Measure a single CLI child's peak RSS (KiB on Linux) in each fresh parent.
