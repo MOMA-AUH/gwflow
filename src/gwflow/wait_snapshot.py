@@ -45,7 +45,7 @@ def capture_snapshot(ctx, destination, selectors):
             raise WorkflowError("Awaited Tasks removed: " + ", ".join(sorted(missing)))
         selectors = tuple(awaited)
     with _submission_guard(ctx.working_dir, workflow.working_dir), waiting_observations() as scheduler_errors:
-        plan = plan_workflow(workflow, ctx, selectors=selectors)
+        plan = plan_workflow(workflow, ctx, selectors=selectors, command="wait")
         observations = {task.name: task for task in plan.tasks}
         for task in plan.tasks:
             if awaited is None or task.name in awaited:

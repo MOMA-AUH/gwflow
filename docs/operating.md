@@ -125,6 +125,10 @@ from its current attempt as queued or running. This includes earlier submissions
 within that attempt, even if accounting failed or the frontend lost the job ID
 acknowledgement. Selecting the local backend still checks the admitting Slurm
 scheduler. A local retry checks again before replacing execution identities.
+Both `gwflow status` and `gwflow run --dry-run` check the admitting scheduler
+when planning a retry. If Slurm has lost the failed Submission's history and
+there is no recovery assertion, both commands identify the unresolved
+Submission and report a blocked Next action.
 If a failed worker's Submission is still `COMPLETING`, wait for it to leave
 the queue. A later observation of that Submission can block a retry even after
 an earlier recovery assertion.
