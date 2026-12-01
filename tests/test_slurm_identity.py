@@ -163,6 +163,12 @@ class SlurmIdentityTests(LocalBackendTestCase):
         overrides.unlink()
         if lose_ack:
             outage.touch()  # The operator's assertion still covers the independently stopped job.
+        else:
+            for state in ("RUNNING", "COMPLETED"):
+                self.overrides(original, "unrelated-job", state)
+                report = self.cli("-b", "local", "run", "--dry-run", env=env, success=False)
+                self.assertIn(original["name"], report)
+            overrides.unlink()
         self.cli("-b", "local", "run", env=env)
         test_graphs.TaskGraphTests.settle(self)
         self.assertCountEqual(trace.read_text().splitlines(), ["left", "right", "right", "join"])
