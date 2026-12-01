@@ -13,7 +13,7 @@ from gwflow.lifecycle import Store
 
 from record_fixtures import record_path, read_record, write_record, remove_record
 
-from support import FIXTURES, GWFLOW
+from support import FIXTURES, GWFLOW, TASK_FACTORY
 import test_managed
 
 
@@ -181,22 +181,27 @@ class ManagedCoordinationTests(LocalBackendTestCase):
         return {**os.environ, "PATH": str(binaries) + os.pathsep + os.environ["PATH"],
                 "GWF_SLURM_FIXTURE_ROOT": str(self.work)}
 
-    def submit_and_check_slurm_logs(self, env):
+    def submit_traced_slurm_jobs(self, env):
         self.cli("-b", "slurm", "run", env={**env, "GWFLOW_TEST_SLURM_TRACE_LOGS": "1"})
         self.finish()
         submitted = [json.loads(line) for line in (self.work / "slurm-submitted.jsonl").read_text().splitlines()]
         self.assertEqual(len(submitted), 3)
+        return submitted
+
+    def submit_and_check_slurm_logs(self, env):
+        submitted = self.submit_traced_slurm_jobs(env)
         index = self.cli("-b", "slurm", "logs", "sample", "--details", env=env)
         for item in submitted:
             stdout, stderr = get_log_paths(self.work, item["name"])
             self.assertEqual(item["log_paths"], {"--output": str(stdout), "--error": str(stderr)})
             self.assertIn(f"submission {item['name']}", index)
-            for path, flags in ((stdout, ()), (stderr, ("--stderr",))):
+            for path, other, flags in ((stdout, stderr, ()), (stderr, stdout, ("--stderr",))):
                 self.assertIn(f"Path: {path}", index)
                 marker = f"{item['name']} {path.suffix[1:]}\n"
                 self.assertIn(marker, path.read_text())
                 content = self.cli_result("-b", "slurm", "logs", item["name"], "--no-pager", *flags, env=env)
                 self.assertIn(marker, content.stdout)
+                self.assertNotIn(f"{item['name']} {other.suffix[1:]}\n", content.stdout)
         return submitted
 
     def test_pinned_slurm_dependency_contract_and_expired_history_reuse(self):
@@ -213,7 +218,8 @@ class ManagedCoordinationTests(LocalBackendTestCase):
             self.assertIn("#SBATCH -t 01:00:00", item["script"])
         for job, parent in ((prep, None), (compute, prep), (completion, compute)):
             dependency = ["--dependency=afterok:" + parent["id"]] if parent else []
-            self.assertEqual(job["args"], ["--parsable", *dependency, "--job-name=" + job["name"]])
+            self.assertIn("--parsable", job["args"])
+            self.assertEqual([arg for arg in job["args"] if arg.startswith("--dependency")], dependency)
         store = Store(self.work)
         self.assertTrue(store.compaction_succeeded(store.recorded_current("sample")))
         self.assertEqual((self.work / "results/sample/report.txt").read_text(), "hello")
@@ -244,7 +250,7 @@ class ManagedCoordinationTests(LocalBackendTestCase):
         self.write_task(f"echo executed >> {shlex.quote(str(trace))}; printf checked > out.txt")
         env = self.slurm_environment()
         output = self.cli("-b", "slurm", "run", success=False,
-                          env={**env, "GWFLOW_TEST_SLURM_LOSE_ACK": "sample__write"})
+                          env={**env, "GWFLOW_TEST_SLURM_TRACE_LOGS": "1", "GWFLOW_TEST_SLURM_LOSE_ACK": "sample__write"})
         self.assertIn("lost Slurm acknowledgement", output)
         self.settle()
         self.cli("-b", "slurm", "run", env=env)
@@ -418,6 +424,7 @@ class SpaceFreeSlurmSubmissionTests(LocalBackendTestCase):
 
     configure_workflow = ManagedCoordinationTests.configure_workflow
     slurm_environment = ManagedCoordinationTests.slurm_environment
+    submit_traced_slurm_jobs = ManagedCoordinationTests.submit_traced_slurm_jobs
     submit_and_check_slurm_logs = ManagedCoordinationTests.submit_and_check_slurm_logs
     workdir_prefix = "gwflow-slurm-"
 
@@ -429,6 +436,53 @@ class SpaceFreeSlurmSubmissionTests(LocalBackendTestCase):
 
 
 class LiteralPercentSlurmSubmissionTests(SpaceFreeSlurmSubmissionTests):
-    """Retrieve both streams from a workflow directory containing a literal %j."""
+    """Run with both frontend and target log overrides in a literal %j directory."""
 
-    workdir_prefix = "gwflow-slurm-%j-"
+    workdir_prefix = "gwflow slurm %j "
+
+    def configure_workflow(self):
+        self.overrides = LocalBackendTestCase.make_workdir(self, prefix="slurm-overrides-")
+        args = ["-o", str(self.overrides / "target.stdout"), "--error=" + str(self.overrides / "target.stderr")]
+        (self.work / "workflow.py").write_text(
+            TASK_FACTORY + "from gwflow import Workflow\n"
+            "gwf = Workflow()\n"
+            "task = empty_task(inputs=[])\n"
+            f"target = task.target('write', inputs=[], outputs=['out'], slurm_args={args!r})\n"
+            "target << 'touch out'\n"
+            "task.retain('out', source=target.output('out'), path='out')\n"
+            "gwf.task(task, alias='sample')\n"
+        )
+
+    def conflicting_destinations(self):
+        return {**self.slurm_environment(), "SBATCH_OUTPUT": str(self.overrides / "site.stdout"),
+                "SBATCH_ERROR": str(self.overrides / "site.stderr"), "SBATCH_PARTITION": "science"}
+
+    def test_submission_and_logs(self):
+        submitted = self.submit_and_check_slurm_logs(self.conflicting_destinations())
+        self.assertEqual({job["partition"] for job in submitted}, {"science"})
+        self.assertEqual(list(self.overrides.iterdir()), [])
+
+    def test_merged_logs(self):
+        env, jobs = self.run_log_mode("merged")
+        for job in jobs:
+            name = job["name"]
+            stdout, stderr = get_log_paths(self.work, name)
+            content = self.cli_result("-b", "slurm", "logs", name, "--no-pager", env=env).stdout
+            self.assertEqual(content, stdout.read_text())
+            self.assertIn(f"{name} stdout\n", content)
+            self.assertIn(f"{name} stderr\n", content)
+            self.assertFalse(stderr.exists())
+
+    def test_discarded_logs(self):
+        _, jobs = self.run_log_mode("none")
+        for job in jobs:
+            self.assertEqual(job["log_paths"], {"--output": "/dev/null", "--error": "/dev/null"})
+            for path in get_log_paths(self.work, job["name"]):
+                self.assertFalse(path.exists())
+
+    def run_log_mode(self, mode):
+        self.configure(**{"backend.slurm.log_mode": mode})
+        env = self.conflicting_destinations()
+        jobs = self.submit_traced_slurm_jobs(env)
+        self.assertEqual(list(self.overrides.iterdir()), [])
+        return env, jobs

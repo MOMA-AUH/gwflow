@@ -28,15 +28,12 @@ class SlurmIdentityUnresolved(InspectionBlocker):
                          "establish whole-Task inactivity before using gwflow recover.")
 
 
-def _slurm_log_argument(path):
-    # sbatch reads directive lines itself. Inside double quotes it consumes
-    # a backslash before the next character, including another backslash.
+def _slurm_log_pattern(path):
     value = os.fspath(path)
     if "\n" in value:
-        raise BackendError("Slurm log destinations must fit on one batch directive line")
-    # Slurm expands filename patterns after sbatch strips directive quotes.
-    value = value.replace("%", "%%")
-    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+        raise BackendError("Slurm log destinations must fit on one line")
+    # sbatch receives one argv element per option, then expands filename patterns.
+    return value.replace("%", "%%")
 
 
 class ManagedSlurmOps(SlurmOps):
@@ -53,10 +50,16 @@ class ManagedSlurmOps(SlurmOps):
         self.verified = {}
 
     def submit_target(self, target, dependencies):
-        # The final sbatch option owns the recorded identity, including when
-        # the frontend has SBATCH_JOB_NAME or the target supplies slurm_args.
+        # Final command options take precedence over slurm_args and SBATCH_*.
         submission = copy(target)
         args = [*target.options.get(SUBMISSION_ARGS_OPTION, ()), f"--job-name={target.name}"]
+        if self.log_mode in ("full", "merged"):
+            stdout, stderr = get_log_paths(self.working_dir, target.name)
+            if self.log_mode == "merged":
+                stderr = stdout
+            args.extend((f"--output={_slurm_log_pattern(stdout)}", f"--error={_slurm_log_pattern(stderr)}"))
+        elif self.log_mode == "none":
+            args.extend(("--output=/dev/null", "--error=/dev/null"))
         submission.options = {**target.options, SUBMISSION_ARGS_OPTION: args}
         return super().submit_target(submission, dependencies)
 
@@ -65,14 +68,6 @@ class ManagedSlurmOps(SlurmOps):
             for name, value in target.options.items():
                 if name != SUBMISSION_ARGS_OPTION:
                     print(f"#SBATCH {OPTION_FLAGS[name]}{value}", file=script)
-
-            stdout, stderr = get_log_paths(self.working_dir, target.name)
-            if self.log_mode in ("full", "merged"):
-                print(f"#SBATCH --output={_slurm_log_argument(stdout)}", file=script)
-            if self.log_mode == "full":
-                print(f"#SBATCH --error={_slurm_log_argument(stderr)}", file=script)
-            if self.log_mode == "none":
-                print("#SBATCH --output=/dev/null", file=script)
         return script.getvalue()
 
     def get_job_states(self, tracked_jobs):
