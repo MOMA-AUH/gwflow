@@ -1019,6 +1019,12 @@ when the program and execution runner flush their buffers, so streaming does
 not promise immediate delivery. The browser's live follow reads newly available
 file contents. It cannot force a program or runner to flush output.
 
+On Slurm, `backend.slurm.log_mode` controls both streams. The default `full`
+mode writes separate stdout and stderr logs for each Submission. The `merged`
+mode writes both streams to the stdout log. The `none` mode discards both
+streams. These destinations take precedence over `SBATCH_OUTPUT`, `SBATCH_ERROR`,
+and output or error options in a target's `slurm_args`.
+
 Task indexes show the current recorded attempt and current submissions of its
 computation, preparation, and completion jobs, with failures first. Compact rows
 identify each public job, its observed state, and availability of stdout and

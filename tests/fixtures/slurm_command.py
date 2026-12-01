@@ -40,7 +40,6 @@ if command == "sbatch":
     job_id = str(10001 + len(mapping))
     script = sys.stdin.read()
     directives = []
-    log_paths = {}
     for line in script.partition("\n\n")[0].splitlines():
         if not line.startswith("#SBATCH "):
             continue
@@ -50,25 +49,30 @@ if command == "sbatch":
             # sbatch groups quoted whitespace and rejects leftover arguments.
             if len(arguments) != 1:
                 raise SystemExit(f"Invalid Slurm log directive: {arguments!r}")
-            option, path = arguments[0].split("=", 1)
-            # Slurm expands filename patterns after parsing directive arguments.
-            replacements = {"%%": "%", "%j": job_id}
-            log_paths[option] = re.sub(r"%[%j]", lambda match: replacements[match[0]], path)
     # sbatch applies directives, then environment settings, then command options.
     options = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     options.add_argument("-J", "--job-name", default="sbatch")
     options.add_argument("-p", "--partition")
+    options.add_argument("-o", "--output", default="slurm-%j.out")
+    options.add_argument("-e", "--error")
     site_options = [f"{option}={os.environ[key]}" for option, key in
-                    (("--job-name", "SBATCH_JOB_NAME"), ("--partition", "SBATCH_PARTITION"))
+                    (("--job-name", "SBATCH_JOB_NAME"), ("--partition", "SBATCH_PARTITION"),
+                     ("--output", "SBATCH_OUTPUT"), ("--error", "SBATCH_ERROR"))
                     if key in os.environ]
     effective, _ = options.parse_known_args([*directives, *site_options, *sys.argv[1:]])
+    # Expand the winning filename patterns. Slurm defaults stderr to stdout.
+    replacements = {"%%": "%", "%j": job_id}
+    log_paths = {option: re.sub(r"%[%j]", lambda match: replacements[match[0]], path)
+                 for option, path in (("--output", effective.output), ("--error", effective.error or effective.output))}
     target = deserialize(io.StringIO(script))
     if os.environ.get("GWFLOW_TEST_SLURM_TRACE_LOGS"):
         # A scheduler prologue makes even quiet lifecycle jobs distinguishable.
         name = shlex.quote(target.name)
-        stdout = shlex.quote(log_paths["--output"])
-        stderr = shlex.quote(log_paths["--error"])
-        target.spec = f"exec >{stdout} 2>{stderr}\necho {name} stdout\necho {name} stderr >&2\n" + target.spec
+        stdout, stderr = log_paths["--output"], log_paths["--error"]
+        redirect_error = "2>&1" if stderr == stdout else "2>" + shlex.quote(stderr)
+        target.spec = f"exec >{shlex.quote(stdout)} {redirect_error}\necho {name} stdout\necho {name} stderr >&2\n" + target.spec
+        # Keep the local worker's own capture files separate from the Slurm destinations.
+        target.name = f"slurm-fixture-{job_id}"
     fault_job = os.environ.get("GWFLOW_TEST_SLURM_JOB_FAULT")
     if fault_job and target.name.startswith(fault_job + "__"):
         original = shlex.split(target.spec.removeprefix("exec "))
