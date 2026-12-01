@@ -61,7 +61,7 @@ class CommandGroup(click.Group):
         if name == "status":
             ctx.meta["json_status"] = option_requested(remaining, "--json")
         elif name == "logs":
-            ctx.meta["raw_logs"] = option_requested(remaining, "--no-pager")
+            ctx.meta["nonpaged_logs"] = option_requested(remaining, "--no-pager")
         return name, command, remaining
 
     def invoke(self, ctx):

@@ -45,7 +45,7 @@ def main(ctx, file, backend, verbose):
         # so even blocked command startup remains interruptible by the parent.
         ctx.meta['wait_started'] = time.monotonic()
         return
-    separate_diagnostics = ctx.meta.get("json_status") or ctx.meta.get("raw_logs")
+    separate_diagnostics = ctx.meta.get("json_status") or ctx.meta.get("nonpaged_logs")
     if separate_diagnostics and isinstance(ctx.obj, ExitStack):
         # After Click emits the output, workflow and plugin exit handlers
         # (and any children they start) must still write diagnostics to stderr.
