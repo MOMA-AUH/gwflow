@@ -1,7 +1,9 @@
 """Operator assertions resolve current submissions through the installed CLI."""
 
 from collections import Counter
+from contextlib import contextmanager
 import json
+import shlex
 import shutil
 import subprocess
 import sys
@@ -13,6 +15,7 @@ import test_graphs
 import test_fresh
 import test_local_resources
 import test_managed_recovery
+import test_planning_io
 import test_transfer
 
 
@@ -96,6 +99,146 @@ class OperatorRecoveryTests(LocalBackendTestCase):
     settle = test_graphs.TaskGraphTests.settle
     inject = test_graphs.TaskGraphTests.inject
     launch = test_managed_recovery.ManagedCoordinationTests.launch
+    slurm_environment = test_graphs.TaskGraphTests.slurm_environment
+
+    def hold_local_computation(self, *, working_dir=None):
+        release = self.work / "release"
+        self.addCleanup(release.touch)
+        trace = self.work / "trace"
+        self.configure_workflow(working_dir=working_dir or self.work, right_command=(
+            f"echo right >> {shlex.quote(str(trace))}; "
+            f"while [ ! -e {shlex.quote(str(release))} ]; do sleep 0.025; done; "
+            f"test ! -e {shlex.quote(str(self.work / 'fail-right'))} || exit 7; printf right > same.txt"))
+        self.cli("run", "sample")
+        self.wait_for(lambda: trace.exists() and set(trace.read_text().splitlines()) == {"left", "right"})
+        task = json.loads(self.cli_result("status", "sample", "--json", "--details").stdout)["tasks"][0]
+        return {job["name"]: job["submission_name"] for job in task["jobs"]}
+
+    @contextmanager
+    def disconnected_local_scheduler(self):
+        socket = get_socket_path(self.work)
+        hidden = socket.with_suffix(".offline")
+        socket.rename(hidden)
+        try:
+            yield hidden, socket
+        finally:
+            if hidden.exists():
+                hidden.rename(socket)
+
+    def slurm_run_after_reconnect(self, env):
+        # Planning can use the assertion. Admission sees the live worker again.
+        with self.disconnected_local_scheduler() as (hidden, socket):
+            result, = test_planning_io.PlanningObservationTests.scenario(
+                self, [["-b", "slurm", "run", "sample"]],
+                [{"pass": 0, "after": "planned", "rename": {str(hidden): str(socket)}}], env=env)
+        return result
+
+    def test_admitting_local_scheduler_vetoes_recovery_from_other_schedulers(self):
+        submissions = self.hold_local_computation()
+        other = self.work / "other"
+        other.mkdir()
+        workflow = other / "workflow.py"
+        shutil.copyfile(self.work / "workflow.py", workflow)
+        self.start_worker(working_dir=other)
+        env = self.slurm_environment()
+        for context in (("-b", "slurm"), ("-f", str(workflow), "-b", "local")):
+            with self.subTest(context=context):
+                output = self.cli(*context, "recover", "sample", env=env, success=False)
+                self.assertIn("queued or running submissions", output)
+                for job in ("sample__right", "sample__join", "sample__gwflow_complete"):
+                    self.assertIn(submissions[job], output)
+                self.assertFalse(list(self.work.rglob("recovery.json")))
+
+    def test_log_history_uses_termination_receipts_when_local_workers_are_offline(self):
+        self.run_complete()
+        self.stop_worker(self.worker)
+        env = self.slurm_environment()
+        (self.work / "forgotten-slurm-history").touch()
+        output = self.cli("-b", "slurm", "logs", "sample", "--history", "--details", env=env)
+        self.assertIn("sample__right: complete", output)
+        self.assertNotIn("could not connect to the scheduler", output)
+
+    def test_slurm_retry_rechecks_recovered_local_submission_before_admission(self):
+        submissions = self.hold_local_computation()
+        held = submissions["sample__right"]
+        env = self.slurm_environment()
+        # Model a previous assertion made while the worker was unreachable.
+        with self.disconnected_local_scheduler():
+            recovered = self.cli("-b", "slurm", "recover", "sample", env=env)
+            self.assertIn("Resolved submission " + held, recovered)
+        attempt, = self.work.rglob("attempt.json")
+        before = attempt.read_bytes()
+        preview = self.cli("-b", "slurm", "run", "sample", "--dry-run", env=env, success=False)
+        self.assertIn(held, preview)
+        self.assertNotRegex(preview, r"Would submit [1-9]")
+
+        result = self.slurm_run_after_reconnect(env)
+        self.assertNotEqual(result["exit_code"], 0, result["output"])
+        self.assertIn("Retry", result["output"])
+        self.assertIn(held, result["output"])
+        self.assertNoSubmissions(result["output"])
+        self.assertFalse((self.work / "slurm-submitted.jsonl").exists())
+        self.assertEqual(attempt.read_bytes(), before)
+        trace = self.work / "trace"
+        self.assertCountEqual(trace.read_text().splitlines(), ["left", "right"])
+
+        failing = self.work / "fail-right"
+        failing.touch()
+        (self.work / "release").touch()
+        self.settle()
+        failing.unlink()
+        self.cli("-b", "slurm", "run", "sample", env=env)
+        self.settle()
+        self.assertEqual((self.work / "results/sample/result.txt").read_text(), "leftright")
+        self.assertCountEqual(trace.read_text().splitlines(), ["left", "right", "right", "join"])
+
+    def test_foreign_job_with_same_public_name_and_reused_id_cannot_identify_local_submission(self):
+        self.configure_workflow(right_command="exit 7")
+        self.cli("run", "sample")
+        self.settle()
+        original = self.work / "original.py"
+        (self.work / "workflow.py").rename(original)
+        archive = next(path.parent for path in self.work.rglob("admissions/*/intent.json")
+                       if "sample__right__" in json.loads(path.read_text())["submission"])
+        submission = json.loads((archive / "intent.json").read_text())["submission"]
+        # Lose the exact terminal receipt when the original scheduler restarts.
+        self.stop_worker(self.worker)
+        ledger = self.work / ".gwf/local-termination/records.json"
+        records = json.loads(ledger.read_text())
+        del records["submissions"][submission]
+        ledger.write_text(json.dumps(records))
+        self.worker = self.start_worker()
+        other = self.work / "other-store"
+        other.mkdir()
+        decoy = self.hold_local_computation(working_dir=other)["sample__right"]
+        self.assertNotEqual(decoy, submission)
+        # Model the saved ID now belonging to that live, unrelated Submission.
+        tracking = json.loads((self.work / ".gwf/local-backend-tracked.json").read_text())
+        ack = archive / "ack.json"
+        ack.write_text(json.dumps({**json.loads(ack.read_text()), "job_id": tracking[decoy]}))
+        output = self.cli("-f", str(original), "-b", "slurm", "recover", "sample", env=self.slurm_environment())
+        self.assertIn("Resolved 1 submission.", output)
+        self.assertIn("Resolved submission " + submission, output)
+
+    def test_slurm_continuation_rechecks_recovered_preparation_before_admission(self):
+        shutil.copy(FIXTURES / "job_fault.py", self.work)
+        (self.work / "job-fault.json").write_text(json.dumps({"gate_after_baseline": True}))
+        self.addCleanup((self.work / "baseline-release").touch)
+        submitter = subprocess.run(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "after_preparation_ack", "sample",
+             "-b", "recovery_fixture", "run"], cwd=self.work, capture_output=True, text=True, timeout=30,
+            env=self.inject(job_fault="sample__gwflow_prepare"))
+        self.assertEqual(submitter.returncode, 110, submitter.stdout + submitter.stderr)
+        self.wait_for((self.work / "baseline-held").exists)
+        env = self.slurm_environment()
+        with self.disconnected_local_scheduler():
+            recovered = self.cli("-b", "slurm", "recover", "sample", env=env)
+            self.assertIn("Resolved submission sample__gwflow_prepare__", recovered)
+        result = self.slurm_run_after_reconnect(env)
+        self.assertIn("Continue", result["output"])
+        self.assertNotEqual(result["exit_code"], 0, result["output"])
+        self.assertIn("sample__gwflow_prepare__", result["output"])
+        self.assertFalse((self.work / "slurm-submitted.jsonl").exists())
 
     def interrupt_computation(self):
         shutil.copy(FIXTURES / "job_fault.py", self.work)
