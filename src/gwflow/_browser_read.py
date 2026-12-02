@@ -154,12 +154,12 @@ def read_log(path, *, direction='backward', offset=None, previous=None, followin
 def read_history(task, *, scheduler_dir, **storage):
     from . import admission
     from ._frontend import _submission_guard
-    from .inspection import job_log_paths
+    from .inspection import submission_log_paths
     from .lifecycle import Store
 
     with _submission_guard(scheduler_dir, storage["working_dir"], waiting_message=None):
         store = Store(**storage)
-        log_dir = store.recorded_scheduler_directory() or scheduler_dir
+        log_dir = store.recorded_scheduler_directory(default=scheduler_dir)
         selected = store.recorded_tasks(names={task})
         current = selected[0] if selected else None
         current_id = current['attempt'] if current else None
@@ -178,7 +178,7 @@ def read_history(task, *, scheduler_dir, **storage):
                 jobs.append(dict(local=item.local, name=f'{task}__{item.local}', submission=item.submission,
                                  state=state, observed_state=state, recorded_state=item.state,
                                  requires_repetition=False, backend_id=item.job_id,
-                                 logs=job_log_paths(log_dir, item.intent)))
+                                 logs=submission_log_paths(log_dir, item.intent)))
             if jobs or not is_current:
                 groups.append(dict(kind='retries' if is_current else 'previous', attempt=attempt['attempt'], jobs=jobs))
     return dict(groups=groups)

@@ -14,10 +14,13 @@ def submission_log_directory(intent, scheduler_dir):
     return directory if isinstance(directory, str) and os.path.isabs(directory) else scheduler_dir
 
 
-def job_log_paths(scheduler_dir, intent):
+def submission_log_paths(scheduler_dir, intent):
     directory = submission_log_directory(intent, scheduler_dir)
-    paths = get_log_paths(directory, intent["submission"])
-    return {stream: str(path) for stream, path in zip(("stdout", "stderr"), paths)}
+    return job_log_paths(directory, intent["submission"])
+
+
+def job_log_paths(scheduler_dir, submission):
+    return {stream: str(path) for stream, path in zip(("stdout", "stderr"), get_log_paths(scheduler_dir, submission))}
 
 
 def blockage_line(plan):
@@ -73,5 +76,5 @@ def task_details(store, task, scheduler_dir):
         if item and item.job_id is not None:
             yield f"  Backend job: {item.job_id}"
         if item and item.submission:
-            for stream, path in job_log_paths(scheduler_dir, item.intent).items():
+            for stream, path in job_log_paths(scheduler_dir, item.submission).items():
                 yield f"  Log {stream}: {path}"

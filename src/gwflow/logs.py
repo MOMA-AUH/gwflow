@@ -168,7 +168,7 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
     try:
         with _submission_guard(ctx.working_dir, workflow.working_dir):
             store = Store.for_workflow(workflow)
-            scheduler_dir = store.recorded_scheduler_directory() or ctx.working_dir
+            scheduler_dir = store.recorded_scheduler_directory(default=ctx.working_dir)
             attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
             names = set(workflow._task_declarations) | set(attempts)
             declared, recorded_jobs, submissions = _job_names(store, workflow, scheduler_dir)
