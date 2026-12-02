@@ -1624,12 +1624,17 @@ Tasks, active consumers, and unresolved admissions block conflicting replacement
 force does not cancel or duplicate their jobs. Old disposable work remains owned
 by its old attempt for later cleanup.
 
-A failed Slurm consumer still protects the producer attempt it reads, even
-outside the Execution scope. Planning and the final check before replacement
-both require evidence that the exact Submission has stopped. If its scheduler
-history has expired, independently establish whole-Task inactivity and run
-`gwflow recover CONSUMER`. A later queued or running observation still blocks
-replacement.
+Planning and the final check before replacement require evidence that each
+failed Slurm Submission of the Task being replaced has stopped. This applies
+to both forced replacement and a fresh attempt required by a tracked change.
+A failed Slurm consumer also protects the producer attempt it reads, even
+outside the Execution scope. If scheduler history for that Task's current
+attempt has expired, independently establish whole-Task inactivity and run
+`gwflow recover TASK`. A later queued or running observation still blocks
+replacement. If initialization was interrupted after a new attempt was
+selected, resuming it also checks the previous attempt. A failed Submission
+in that earlier attempt needs exact terminal scheduler evidence or a recovery
+record made while that attempt was selected.
 
 Initialization records the selected attempt and previous result ownership before
 removal, then records readiness before admission. An ordinary invocation resumes
