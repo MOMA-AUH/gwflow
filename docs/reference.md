@@ -1794,11 +1794,6 @@ handle = gwf.task(hello_task(), alias="sample_a", result_dir="samples/a/report")
 Roots default to `work/` and `results/` beneath the workflow directory. A Task's
 results directory defaults to its name; `result_dir` supplies an optional relative
 grouping path, and the factory's retained mappings supply filenames inside it.
-Task directories can share grouping parents but cannot contain one another.
-A recorded Task keeps ownership of its results directory when omitted from the
-workflow, including after cleanup. Another Task cannot use that directory or a
-directory above or below it. Preview and execution reject these conflicts before
-changing retained results or selecting a new attempt.
 
 The default transfer staging is `.gwf/gwflow/staging/` when bookkeeping and
 results share a filesystem. Otherwise configure staging explicitly on the
@@ -1837,6 +1832,34 @@ rename on the relevant filesystem. Existing unowned destinations, changed
 recorded locations, malformed records, and symlink traversal are rejected.
 Records are atomically published with file and directory synchronization where
 supported; these guarantees are not universal power-loss certification.
+
+### Result directory ownership
+
+On a shared filesystem, reserve a disjoint tree of retained results for each
+independent managed store. Stores are independent when they have separate
+managed bookkeeping. Multiple workflow entry files can use the same store
+when they use the same `.gwf/gwflow/` bookkeeping under the workflow's
+working directory.
+
+For example, set `results_root` to `/durable/project/results/alpha` for one
+store and `/durable/project/results/beta` for the other. With these sibling
+roots, both stores can assign a Task `result_dir="batch"` and each owns its
+own `batch` directory.
+
+Operators must prevent equal or nested Task destinations across stores.
+gwflow checks only the Tasks declared or recorded in its own store. For
+example, if two stores use the same results root, one can publish to `batch`
+and the other to `batch/sample`. Forcing the Task that owns `batch` removes
+its previous directory, including the other Task's retained results. If the
+other Task's work has already been cleaned, it needs fresh computation to
+restore those results. See the [operating guide's force procedure](operating.md#command-changes-and-untracked-changes).
+
+Within one store, Tasks can share a grouping parent such as `samples/` when
+their destinations are disjoint, for example `samples/a` and `samples/b`.
+A recorded Task keeps ownership of its directory after cleanup and when
+omitted from the workflow. Preview and execution reject another Task claiming
+the same directory, an ancestor, or a descendant before changing retained
+results or selecting a new attempt.
 
 ## Compatibility
 
