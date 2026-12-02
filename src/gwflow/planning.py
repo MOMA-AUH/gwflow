@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 import os
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from gwf.backends import BackendStatus
@@ -309,14 +310,17 @@ def _validate_log_filenames(working_dir, workflow, scope):
 
 @_observations.planning_pass()
 @report_activity("Preparing Task inspection...")
-def plan_workflow(workflow, ctx, *, selectors=(), force=False, for_submission=False):
+def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal["status", "run", "wait"] = "status"):
+    # Wait reports worker failure immediately. Status and run both need the
+    # admitting scheduler's evidence before offering retry.
+    check_retry_eligibility = command != "wait"
     selected_names = task_selection(workflow._task_declarations, selectors)
     expected = {f"{name}__{local}" for name, task in workflow._task_declarations.items()
                 for local in lifecycle_jobs(task.targets)}
     if set(workflow.targets) != expected:
         raise WorkflowError("Every computation target in gwflow.Workflow must belong to a registered Task")
     store = Store.for_workflow(workflow)
-    if for_submission:
+    if command == "run":
         store.check_scheduler_directory(ctx.working_dir)
     declared = {name: declarations(task, store, workflow) for name, task in workflow._task_declarations.items()}
     order = ordered_tasks(declared)
@@ -326,7 +330,7 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, for_submission=Fa
     for name in reversed(order):
         if name in scope:
             scope.update(producer_names(declared[name][0]))
-    if for_submission:
+    if command == "run":
         _validate_log_filenames(ctx.working_dir, workflow, scope)
     tasks = []
     observations_by_name = {}
@@ -371,12 +375,13 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, for_submission=Fa
                             if store.exists(attempt, "admissions"):
                                 raise WorkflowError("Task initialization is not ready but has submission evidence")
                         observation.work_present = _files.exists(store.workspace(attempt))
-                        jobs = (admission.observe_for_submission(store, attempt, backend, ctx) if for_submission
+                        jobs = (admission.observe_for_submission(store, attempt, backend, ctx) if check_retry_eligibility
                                 else admission.observe(store, attempt, backend, ctx.backend))
                         finishing = jobs["gwflow_complete"]
                         observation.submissions = jobs
                         observation.observations_available = True
-                        superseded = admission.superseded_activity(store, attempt, backend, ctx, for_submission=for_submission)
+                        superseded = admission.superseded_activity(store, attempt, backend, ctx,
+                                                                   for_submission=check_retry_eligibility)
                         observation.superseded_submissions = superseded
                         uncertain = [item.submission for item in jobs.values() if item.state == "uncertain"]
                         active = [item.submission for item in jobs.values() if item.state == "active"]

@@ -10,11 +10,13 @@ from gwf.backends.local import Client, get_socket_path
 
 from support import FIXTURES, LocalBackendTestCase
 import test_graphs
+import test_inspection
 
 
 class SlurmIdentityTests(LocalBackendTestCase):
     configure_workflow = test_graphs.TaskGraphTests.configure_workflow
     slurm_environment = test_graphs.TaskGraphTests.slurm_environment
+    snapshot = test_inspection.LifecycleInspectionTests.snapshot
 
     def held_submission(self, *, alias="sample", extra_task=False):
         held, release = self.work / "held", self.work / "release"
@@ -182,6 +184,46 @@ class SlurmIdentityTests(LocalBackendTestCase):
 
     def test_local_retry_waits_for_failed_slurm_computation_after_lost_ack(self):
         self.check_local_retry(lose_ack=True)
+
+    def assert_status_matches_preview(self, env, failed, *, action, reason_code):
+        before = self.snapshot()
+        admissions = self.submissions()
+        with Client.connect(get_socket_path(self.work)) as client:
+            worker_jobs = client.status()
+        for backend in ("slurm", "local"):
+            with self.subTest(backend=backend):
+                result = self.cli_result("-b", backend, "status", "sample", "--json", env=env)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["schema_version"], 1)
+                task, = report["tasks"]
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(task["next_action"], action)
+                self.assertEqual(task["reason"]["code"], reason_code)
+                if action == "blocked":
+                    self.assertIn(failed["name"], task["reason"]["message"])
+                else:
+                    self.assertEqual(task["state"], "failed")
+                preview = self.cli_result("-b", backend, "run", "sample", "--dry-run", "--details",
+                                          env=env, success=action == "retry").stdout
+                self.assertIn("Next action: " + action.title(), preview)
+                self.assertIn(task["reason"]["message"].casefold(), preview.casefold())
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(self.submissions(), admissions)
+                with Client.connect(get_socket_path(self.work)) as client:
+                    self.assertEqual(client.status(), worker_jobs)
+
+    def test_status_and_preview_agree_after_failed_slurm_submission_loses_ack(self):
+        env, failed = self.fail_slurm_computation(lose_ack=True)
+        self.overrides(failed, failed["name"], "COMPLETING")
+        self.assert_status_matches_preview(env, failed, action="blocked", reason_code="submission_unresolved")
+        (self.work / "forgotten-slurm-history").touch()
+        self.assert_status_matches_preview(env, failed, action="blocked", reason_code="submission_unresolved")
+        self.assertIn("Resolved submission " + failed["name"], self.cli("-b", "slurm", "recover", "sample", env=env))
+        self.assert_status_matches_preview(env, failed, action="retry", reason_code="jobs_require_retry")
+
+    def test_status_and_preview_retry_acknowledged_terminal_slurm_failure(self):
+        env, failed = self.fail_slurm_computation(lose_ack=False)
+        self.assert_status_matches_preview(env, failed, action="retry", reason_code="jobs_require_retry")
 
     def work_snapshot(self, *paths):
         snapshot = {}
