@@ -1029,13 +1029,13 @@ class Store:
                        _record("current", **self.identity(attempt)))
         return self.finish_initialization(attempt)
 
-    def recorded_scheduler_directory(self):
+    def recorded_scheduler_directory(self, *, default=None):
         if self.owner is None:
-            return None
+            return default
         path = self.root / "scheduler.json"
         record = _files.read_json(path)
         if record is None and not _files.exists(path):
-            return None
+            return default
         if (not _matches(record, "scheduler", owner=self.owner["owner"])
                 or not isinstance(record.get("directory"), str) or not Path(record["directory"]).is_absolute()):
             raise WorkflowError("Malformed scheduler directory in managed ownership evidence")
