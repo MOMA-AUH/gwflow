@@ -2,6 +2,8 @@
 
 import os
 from pathlib import Path
+import re
+import shlex
 import subprocess
 import tempfile
 
@@ -10,12 +12,101 @@ from gwf.log_storage import get_log_paths
 from support import FIXTURES, LocalBackendTestCase
 import test_graphs
 import test_interactive_status
+import test_logs
 
 
 class StatusLogTerminalTests(LocalBackendTestCase):
     configure_workflow = test_graphs.TaskGraphTests.configure_workflow
     inject = test_graphs.TaskGraphTests.inject
     terminal = test_interactive_status.InteractiveStatusTests.terminal
+
+    def test_alternate_entry_opens_the_retry_streams_from_the_local_submission_directory(self):
+        self.check_retry_streams('local')
+
+    def test_alternate_entry_opens_the_retry_streams_from_the_recorded_slurm_directory(self):
+        env = {**test_graphs.TaskGraphTests.slurm_environment(self), 'GWFLOW_TEST_SLURM_TRACE_LOGS': '1'}
+        self.check_retry_streams('slurm', env=env)
+        # Older Slurm records have neither a per-Submission nor a store directory.
+        (self.work / 'store/.gwf/gwflow/scheduler.json').unlink()
+        session = self.terminal('status', 'sample', '--details', size=(240, 40))
+        session.wait_for('5/5')
+        checkpoint = session.send('jjl')
+        session.wait_for('Choose log stream', after=checkpoint)
+        checkpoint = session.send('\r')
+        session.wait_for('RETRY_OUT', after=checkpoint)
+        session.send('q')
+        self.assertEqual(session.finish(), 0, session.text)
+
+    def check_retry_streams(self, backend, *, env=None):
+        fail = self.work / 'fail-left'
+        fail.touch()
+        store = self.work / 'store'
+        store.mkdir()
+        self.configure_workflow(working_dir=store, left_command=(
+            f'if test -f {shlex.quote(str(fail))}; then echo FIRST_OUT; echo FIRST_ERR >&2; exit 1; fi; '
+            'echo RETRY_OUT; echo RETRY_ERR >&2; printf left > same.txt'))
+        alternate = test_logs.TaskLogTests.alternate_workflow(self)
+        self.cli('-b', backend, 'run', env=env)
+        self.settle()
+        fail.unlink()
+        self.cli('-b', backend, 'run', env=env)
+        self.settle()
+        # Older local stores have the directory on each Submission only.
+        if backend == 'local':
+            (store / '.gwf/gwflow/scheduler.json').unlink()
+        index = self.cli('--file', alternate, 'logs', 'sample', '--history', '--details')
+        current = re.search(r'sample__left: complete; submission ([^\s;]+)', index).group(1)
+        first = re.search(r'sample__left: failed \(historical\); submission ([^\s;]+)', index).group(1)
+        session = self.terminal('--file', alternate, 'status', 'sample', size=(240, 40))
+        session.wait_for('5/5')
+        checkpoint = session.send('\r')
+        session.wait_for('Jobs completed:', after=checkpoint)
+        checkpoint = session.send('j\r')
+        session.wait_for('Observed state:', after=checkpoint)
+
+        def check_streams(submission, prefix, state_label):
+            stdout, stderr = get_log_paths(self.work, submission)
+            for path, keys, options, marker in ((stdout, '\r', (), prefix + '_OUT'),
+                                                (stderr, 'j\r', ('--stderr',), prefix + '_ERR')):
+                output = self.cli('--file', alternate, 'logs', submission, *options, '--no-pager')
+                self.assertIn(marker, output.splitlines())
+                checkpoint = session.send(keys)
+                session.wait_for(marker, after=checkpoint)
+                session.wait_for(str(path), after=checkpoint)
+                checkpoint = session.send('\x1b')
+                session.wait_for(state_label, after=checkpoint)
+
+        check_streams(current, 'RETRY', 'Observed state:')
+        checkpoint = session.send('\x1b')
+        session.wait_for(first, after=checkpoint)
+        # History order depends on the generated Submission identities.
+        rows = list(dict.fromkeys(re.findall(r'Earlier submission\s+\w+\s+(\w+)', session.text)))
+        checkpoint = session.send('\t' + 'j' * rows.index(first) + '\r')
+        session.wait_for('Recorded state:', after=checkpoint)
+        check_streams(first, 'FIRST', 'Recorded state:')
+        checkpoint = session.send('\r')
+        session.wait_for('FIRST_ERR', after=checkpoint)
+        stderr = get_log_paths(self.work, first)[1]
+        with stderr.open('a') as stream:
+            stream.write('RELOADED_FIRST_ERR\n')
+        checkpoint = session.send('u')
+        session.wait_for('RELOADED_FIRST_ERR', after=checkpoint)
+        checkpoint = session.send('F')
+        session.wait_for('(live)', after=checkpoint)
+        with stderr.open('a') as stream:
+            stream.write('FOLLOWED_FIRST_ERR\n')
+        session.wait_for('FOLLOWED_FIRST_ERR', after=checkpoint)
+        foreign = get_log_paths(alternate.parent, first)[1]
+        foreign.parent.mkdir(parents=True, exist_ok=True)
+        foreign.write_text('FOREIGN_ERR\n')
+        checkpoint = len(session.output)
+        stderr.unlink()
+        session.wait_for('No stderr log available.', after=checkpoint)
+        missing = self.cli_result('--file', alternate, 'logs', first, '--stderr', '--no-pager', success=False)
+        self.assertIn(str(stderr), missing.stderr)
+        self.assertNotIn('FOREIGN_ERR', session.text)
+        session.send('q')
+        self.assertEqual(session.finish(), 0, session.text)
 
     def test_stream_history_and_paging_keys_do_not_reinspect_the_workflow(self):
         self.configure_workflow(left_command=("for i in $(seq 1 500); do printf 'TTYLINE %04d\\n' \"$i\"; done; "

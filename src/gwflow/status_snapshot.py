@@ -39,6 +39,7 @@ def capture_snapshot(ctx, destination, selectors):
         names = status_selection(workflow, selectors)
         plan = plan_workflow(workflow, ctx, selectors=names)
         rows = selected_rows(workflow, plan, names=names)
+        scheduler_dir = plan.store.recorded_scheduler_directory() or ctx.working_dir
         tasks = []
         for row in rows:
             task = row.task
@@ -50,7 +51,7 @@ def capture_snapshot(ctx, destination, selectors):
                              "observed_state": observed_job_state(task, local) if submission else state,
                              "requires_repetition": bool(submission and (task.restart_required or local in task.repeated_jobs)),
                              "submission": submission, "backend_id": item.job_id if item else None,
-                             "logs": job_log_paths(ctx.working_dir, submission) if submission else {}})
+                             "logs": job_log_paths(scheduler_dir, item.intent) if submission else {}})
             tasks.append({"name": task.name, "instance_key": workflow._task_naming[task.name].key,
                           "attempt": task.attempt['attempt'] if task.attempt else None,
                           "state": row.state, "completed": row.completed,

@@ -18,6 +18,7 @@ from .diagnostics import diagnostics_on_stderr, report_error
 
 from . import admission
 from ._frontend import _submission_guard, load_workflow, observation_deadline
+from .inspection import submission_log_directory
 from .lifecycle import Store
 from .presentation import inspection_command
 from .selection import task_selection
@@ -116,12 +117,7 @@ def _job_names(store, workflow, scheduler_dir):
             recorded.setdefault(f"{owner}__{local}", set()).add(owner)
         for intent in admission.recorded_intents(store, attempt):
             public = intent["job"].rsplit("__", 1)[0]
-            # Local Submissions already recorded their admitting directory
-            # before stores started recording submission authority.
-            backend = intent["backend"]
-            directory = backend.get("working_dir") if backend.get("name") == "local" else None
-            if not isinstance(directory, str) or not os.path.isabs(directory):
-                directory = scheduler_dir
+            directory = submission_log_directory(intent, scheduler_dir)
             submission = _RecordedSubmission(owner, public, intent["submission"], directory)
             submissions[submission.name] = submission
     return declared, recorded, submissions
