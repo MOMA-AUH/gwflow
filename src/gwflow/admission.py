@@ -651,7 +651,7 @@ def consumer_activity(store, backend, ctx, *, producers=None, attempts=None):
                     if producers is None or producer in producers}
         if not bindings:
             continue
-        active = activity(store, attempt, backend, ctx)
+        active = activity(store, attempt, backend, ctx, check_failed_inactivity=True)
         if active:
             for producer, expected in bindings.items():
                 consumers.setdefault((producer, expected), {})[attempt["task"]] = active
@@ -674,7 +674,11 @@ class ReplacementActivity:
         if self.submissions:
             return "Unresolved or active work blocks replacement: " + ", ".join(self.submissions)
         if self.consumers:
-            return "Active consumers block replacement: " + ", ".join(self.consumers)
+            reason = "Active consumers block replacement: " + ", ".join(self.consumers)
+            uncertain = [item.submission for jobs in self.consumers.values() for item in jobs if item.state == "uncertain"]
+            if uncertain:
+                reason += ". Unresolved submissions: " + ", ".join(uncertain)
+            return reason
         return None
 
 
