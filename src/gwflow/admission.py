@@ -665,9 +665,12 @@ class ReplacementActivity:
     unresolved: bool = False
 
     @property
+    def unresolved_consumer_submissions(self):
+        return [item.submission for jobs in self.consumers.values() for item in jobs if item.state == "uncertain"]
+
+    @property
     def reason_code(self):
-        uncertain = self.unresolved or any(item.state == "uncertain" for jobs in self.consumers.values() for item in jobs)
-        return "submission_unresolved" if uncertain else "activity_conflict"
+        return "submission_unresolved" if self.unresolved or self.unresolved_consumer_submissions else "activity_conflict"
 
     @property
     def reason(self):
@@ -675,7 +678,7 @@ class ReplacementActivity:
             return "Unresolved or active work blocks replacement: " + ", ".join(self.submissions)
         if self.consumers:
             reason = "Active consumers block replacement: " + ", ".join(self.consumers)
-            uncertain = [item.submission for jobs in self.consumers.values() for item in jobs if item.state == "uncertain"]
+            uncertain = self.unresolved_consumer_submissions
             if uncertain:
                 reason += ". Unresolved submissions: " + ", ".join(uncertain)
             return reason
