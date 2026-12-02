@@ -52,6 +52,22 @@ def _log_aliases(working_dir, public_name, job_name):
             _files.sync_directory(logs)
 
 
+def _producer_dependencies(store, attempt, submitted, backend, ctx):
+    dependencies = []
+    for name in attempt["producers"]:
+        completion = submitted[name].get("gwflow_complete")
+        if completion is None or completion.state in ("pending", "uncertain", "failed", "cancelled"):
+            raise WorkflowError(f"Producer {name} has no available Completion submission")
+        if completion.state == "complete":
+            admission.require_completed_producer(store, store.producer_attempt(attempt, name), completion, ctx)
+        else:
+            if completion.job_id is None:
+                raise WorkflowError(f"Unresolved producer Completion submission: {completion.submission}")
+            admission.restore_tracking(backend, ctx.backend, {name: completion})
+            dependencies.append(Target(completion.submission, [], [], {}))
+    return dependencies
+
+
 def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
     if plan.blocked:
         raise WorkflowError("; ".join(f"Task {task.name}: {task.reason}" for task in plan.blocked))
@@ -126,6 +142,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                     uncertain = [item.submission for item in observed.values() if item.state == "uncertain"]
                     if uncertain:
                         raise WorkflowError(f"Task {task.name}: unresolved submission prevents retry: " + ", ".join(uncertain))
+                    admission.require_compatible_activity(observed, ctx.backend)
                 elif task.action in ("repair", "reuse", "compact"):
                     observed = admission.observe(plan.store, attempt, backend, ctx.backend)
                 submitted[task.name] = observed
@@ -135,6 +152,8 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                     if (plan.store.current(task.name, attempt["result_dir"]) != attempt
                             or not plan.store.completed(attempt)):
                         raise WorkflowError(f"Task {task.name}: Completion changed before compaction retry; run again")
+                producer_dependencies = (_producer_dependencies(plan.store, attempt, submitted, backend, ctx)
+                                         if task.pending else [])
                 if task.retry:
                     admission.require_retry_inactive(observed, task.retry)
                     if task.action != "prepare" or plan.store.exists(attempt, "inputs.json"):
@@ -150,19 +169,9 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                     try:
                         plan.store.validate_roots()
                         dependencies, references = [], []
-                        if local == "gwflow_prepare":
-                            for name in attempt["producers"]:
-                                previous = submitted[name].get("gwflow_complete")
-                                if previous is None or previous.state in ("pending", "uncertain", "failed", "cancelled"):
-                                    raise WorkflowError(f"Producer {name} has no available Completion submission")
-                                if previous.state == "complete":
-                                    admission.require_completed_producer(plan.store, plan.store.producer_attempt(attempt, name),
-                                                                         previous, ctx)
-                                else:
-                                    if previous.job_id is None:
-                                        raise WorkflowError(f"Unresolved producer Completion submission: {previous.submission}")
-                                    admission.restore_tracking(backend, ctx.backend, {name: previous})
-                                    dependencies.append(Target(previous.submission, [], [], {}))
+                        # A resumed consumer can already have a successful preparation.
+                        if local == "gwflow_prepare" or "gwflow_prepare" not in task.pending:
+                            dependencies.extend(producer_dependencies)
                         for previous in admission.predecessors(attempt, local):
                             item = observed[previous]
                             references.append({"local": previous, **admission.identity(item.intent)})

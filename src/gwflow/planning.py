@@ -396,6 +396,8 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal[
                                                     ", ".join(item.submission for item in superseded))
                         if uncertain:
                             raise InspectionBlocker("submission_unresolved", "unresolved submission: " + ", ".join(uncertain))
+                        if check_retry_eligibility:
+                            admission.require_compatible_activity(jobs, ctx.backend)
                         change = definition_change(store, observation, observations_by_name,
                                                    force_option="--force" if force and name in selected_names else None,
                                                    initializing=initializing)

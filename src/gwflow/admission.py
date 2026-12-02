@@ -390,24 +390,24 @@ def superseded_activity(store, attempt, backend, ctx, *, for_submission=False):
     observations = _superseded_observations(store, attempt, backend, ctx.backend, check_admitting_local=for_submission)
     if for_submission:
         _observe_admitting_slurm(store, attempt, observations, backend, ctx)
-        _check_slurm_retry_eligibility(store, attempt, observations, backend)
+        _mark_unresolved_slurm_failures(store, attempt, observations)
     return [item for item in observations if item.state in ("active", "uncertain")]
 
 
 @_observations.observation()
 def observe_for_plan(store, attempt, backend, ctx, *, for_submission):
-    jobs = observe(store, attempt, backend, ctx.backend, check_admitting_local=for_submission)
-    observations = list(jobs.values())
+    observations = list(observe(store, attempt, backend, ctx.backend, check_admitting_local=for_submission).values())
     _, error = _observe_admitting_slurm(store, attempt, observations, backend, ctx)
+    jobs = {item.local: item for item in observations}
     if for_submission:
         finishing = jobs["gwflow_complete"]
         if error is not None and finishing.state == "complete" and finishing.intent["backend"] == {"name": "slurm"}:
             raise InspectionBlocker("submission_unresolved", f"Cannot verify Completion on the admitting Slurm "
                                     f"backend: {error}. Restore scheduler access and retry.") from error
-        _check_slurm_retry_eligibility(store, attempt, observations, backend)
+        _mark_unresolved_slurm_failures(store, attempt, observations)
     elif error is not None:
         _wait_scheduler_errors.get().append(str(error))
-    return {item.local: item for item in observations}
+    return jobs
 
 
 @_observations.observation()
@@ -452,14 +452,13 @@ def activity(store, attempt, backend, ctx, *, check_failed_inactivity=False):
     return [item for item in observations if item.state in ("active", "uncertain")]
 
 
-def _check_slurm_retry_eligibility(store, attempt, observations, backend):
-    _mark_unresolved_slurm_failures(store, attempt, observations)
-    if isinstance(getattr(backend, "ops", None), ManagedSlurmOps):
-        return
-    for item in observations:
-        if item.state == "active" and item.intent["backend"] == {"name": "slurm"}:
-            # The selected scheduler cannot attach a dependency to this live job.
-            item.state = "uncertain"
+def require_compatible_activity(jobs, backend_name):
+    if backend_name != "slurm":
+        foreign = [item.submission for item in jobs.values()
+                   if item.state == "active" and item.intent["backend"] == {"name": "slurm"}]
+        if foreign:
+            raise InspectionBlocker("activity_conflict", f"The {backend_name} backend cannot depend on active Slurm "
+                                    "submissions: " + ", ".join(foreign))
 
 
 def _observe_admitting_slurm(store, attempt, observations, backend, ctx, *, historical=False):

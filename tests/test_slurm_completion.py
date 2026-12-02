@@ -51,24 +51,25 @@ class SlurmCompletionTests(LocalBackendTestCase):
             self.overrides(completion, completion["name"], state)
             for backend in ("slurm", "local"):
                 with self.subTest(state=state, backend=backend):
-                    result = self.cli_result("-b", backend, "wait", "a", "--timeout", "4", env=env, success=False)
+                    result = self.cli_result("-b", backend, "wait", "a", "--timeout", "8", env=env, success=False)
                     self.assertEqual(result.returncode, exit_code, result.stderr)
                     self.assertIn(diagnostic, result.stderr)
                     self.assertEqual(result.stdout, "")
 
     def test_local_consumer_waits_for_the_completion_only_retry(self):
-        workflow = self.work / "workflow.py"
-        declaration = workflow.read_text().replace("Workflow()", "Workflow(completion_defaults={'cores': 2})")
         # Leave one core free for the consumer, while a two-core completion
         # retry waits for the independent Task b to release its core.
         held, release = (self.work / name for name in ("b-held", "b-release"))
         gate = f"touch {shlex.quote(str(held))}; while [ ! -e {shlex.quote(str(release))} ]; do sleep .05; done; "
-        declaration = declaration.replace("echo b >>", gate + "echo b >>")
-        workflow.write_text(declaration.split("task = empty_task(inputs=[a.outputs")[0])
+        options = {"producer_prefixes": {"b": gate}, "completion_defaults": {"cores": 2}}
+        self.configure_workflow(consumer=False, **options)
         env, completion = self.completed_producer()
         producer = self.status("slurm", "a", env)
-        workflow.write_text(declaration)
+        self.configure_workflow(**options)
         self.overrides(completion, completion["name"], "COMPLETING")
+        active = self.status("local", "a", env)
+        self.assertEqual(active["jobs"][-1]["observed_state"], "running")
+        self.assertEqual(active["progress"], {"completed": 2, "total": 3})
         blocked = self.cli("-b", "local", "run", "c", env=env, success=False)
         self.assertIn(completion["name"], blocked)
         self.assertNoSubmissions(blocked)
@@ -118,7 +119,7 @@ class SlurmCompletionTests(LocalBackendTestCase):
         (self.work / "squeue-error").touch()
         for backend in ("slurm", "local"):
             with self.subTest(backend=backend):
-                result = self.cli_result("-b", backend, "wait", "a", "--timeout", "4", "--interval", "0.1",
+                result = self.cli_result("-b", backend, "wait", "a", "--timeout", "8", "--interval", "0.1",
                                          env=env, success=False)
                 self.assertEqual(result.returncode, 124, result.stderr)
                 self.assertIn("Scheduler unavailable", result.stderr)
@@ -136,4 +137,21 @@ class SlurmCompletionTests(LocalBackendTestCase):
         self.assertIn(completion["name"], run)
         self.assertNoSubmissions(run)
         self.assertEqual((self.work / "trace").read_text(), "a\n")
+        self.assertFalse((self.work / "results/c/result.txt").exists())
+
+    def test_local_computation_retry_rechecks_its_prepared_consumers_producer(self):
+        permit = self.work / "permit"
+        self.configure_workflow(consumer_command=f"test -f {shlex.quote(str(permit))} || exit 7; cat {{source}} > {{out}}")
+        env, completion = self.completed_producer()
+        self.cli("-b", "local", "run", "c", env=env)
+        self.settle()
+        failed = self.status("local", "c", env)
+        self.assertEqual([job["state"] for job in failed["jobs"][:2]], ["completed", "failed"])
+        permit.touch()
+        self.overrides(completion, completion["name"], "COMPLETING")
+        (self.work / "slurm-observations.json").rename(self.work / "slurm-observations-after-sacct.json")
+        run = self.cli("-b", "local", "run", "c", env=env, success=False)
+        self.assertIn(completion["name"], run)
+        self.assertNoSubmissions(run)
+        self.assertEqual((self.work / "trace").read_text().splitlines(), ["a", "c"])
         self.assertFalse((self.work / "results/c/result.txt").exists())
