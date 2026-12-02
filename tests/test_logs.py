@@ -24,14 +24,31 @@ class TaskLogTests(LocalBackendTestCase):
     inject = test_graphs.TaskGraphTests.inject
     snapshot = test_inspection.LifecycleInspectionTests.snapshot
 
-    def test_working_directory_keeps_results_and_scheduler_logs_readable_across_retry(self):
+    def alternate_workflow(self):
+        directory = self.make_workdir()
+        workflow = directory / "workflow.py"
+        shutil.copyfile(self.work / workflow.name, workflow)
+        shutil.copyfile(self.work / ".gwfconf.json", directory / ".gwfconf.json")
+        self.start_worker(working_dir=directory)
+        return workflow
+
+    def assert_log_bytes(self, expected, *args):
+        with self.subTest(args=args):
+            result = subprocess.run([self.executable, *args, "--no-pager"],
+                                    cwd=self.work, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, expected)
+
+    def test_shared_store_entries_read_logs_from_the_admitting_scheduler_after_retry(self):
         data = self.work / "data"
         data.mkdir()
         fail = self.work / "fail"
         fail.touch()
         self.configure_workflow(working_dir=data, right_command=(
             f"if test -f {shlex.quote(str(fail))}; then echo first-out; echo first-err >&2; exit 1; fi; "
-            "echo retry-out; echo retry-err >&2; printf right > same.txt"))
+            r"printf 'retry-out\377\r\n'; printf 'retry-err\000' >&2; printf right > same.txt"))
+        original = self.work / "workflow.py"
+        alternate = self.alternate_workflow()
         self.cli("run")
         self.settle()
         first = re.search(r"sample__right: failed; submission (\S+)", self.cli("logs", "sample", "--details")).group(1)
@@ -42,18 +59,72 @@ class TaskLogTests(LocalBackendTestCase):
         self.assertEqual((data / "results/sample/result.txt").read_text(), "leftright")
         index = self.cli("logs", "sample")
         self.assertEqual(index.count("stdout: available; stderr: available"), 5, index)
-        history = self.cli("logs", "sample", "--history", "--details")
-        current = re.search(r"sample__right: complete; submission (\S+)", history).group(1)
+        details = self.cli("logs", "sample", "--details")
+        current = re.search(r"sample__right: complete; submission (\S+)", details).group(1)
         self.assertNotEqual(first, current)
         preview = self.cli("run", "--dry-run", "--details")
-        for stream, option, marker in (("stdout", (), "out"), ("stderr", ("--stderr",), "err")):
-            for name, prefix in ((first, "first"), (current, "retry"), ("sample__right", "retry")):
-                self.assertIn(f"{prefix}-{marker}", self.cli("logs", name, *option, "--no-pager"))
-            for submission in (first, current):
-                path = get_log_paths(self.work, submission)[stream == "stderr"]
-                self.assertIn(f"Path: {path}", history)
-                if submission == current:
-                    self.assertIn(f"Log {stream}: {path}", preview)
+        for entry in (original, alternate):
+            details = self.cli("--file", entry, "logs", "sample", "--details")
+            history = self.cli("--file", entry, "logs", "sample", "--history", "--details")
+            for stream, option, marker in (("stdout", (), b"out"), ("stderr", ("--stderr",), b"err")):
+                for selector, submission in (("sample__right", current), (current, current), (first, first)):
+                    path = get_log_paths(self.work, submission)[stream == "stderr"]
+                    self.assertIn(f"Path: {path}", history)
+                    contents = path.read_bytes()
+                    self.assertIn((b"first-" if submission == first else b"retry-") + marker, contents)
+                    self.assert_log_bytes(contents, "--file", entry, "logs", selector, *option)
+                path = get_log_paths(self.work, current)[stream == "stderr"]
+                self.assertIn(f"{stream}: available\n      Path: {path}", details)
+                self.assertIn(f"Log {stream}: {path}", preview)
+
+    def test_alternate_log_inspection_preserves_missing_streams_and_submission_authority(self):
+        self.configure_workflow(working_dir=self.work)
+        alternate = self.alternate_workflow()
+        self.assertIn("no recorded work", self.cli("--file", alternate, "logs", "sample", "--details"))
+        # Slurm records the directory in store ownership, not in each intent.
+        env = test_graphs.TaskGraphTests.slurm_environment(self)
+        self.cli("-b", "slurm", "run", env={**env, "GWFLOW_TEST_SLURM_TRACE_LOGS": "1"})
+        self.finish()
+        index = self.cli("logs", "sample", "--details")
+        submission = re.search(r"sample__left: complete; submission ([^\s;]+)", index).group(1)
+        stdout, stderr = get_log_paths(self.work, submission)
+        stderr.unlink()
+        foreign = get_log_paths(alternate.parent, submission)[1]
+        foreign.parent.mkdir(parents=True, exist_ok=True)
+        foreign.write_bytes(b"other scheduler")
+        before = self.snapshot()
+
+        for entry in (self.work / "workflow.py", alternate):
+            details = self.cli("--file", entry, "logs", "sample", "--details")
+            self.assertIn(f"stdout: available\n      Path: {stdout}", details)
+            self.assertIn(f"stderr: missing\n      Path: {stderr}", details)
+            missing = self.cli_result("--file", entry, "logs", submission, "--stderr", "--no-pager", success=False)
+            self.assertEqual(missing.stdout, "")
+            self.assertIn(str(stderr), missing.stderr)
+        refused = self.cli("--file", alternate, "run", "--force", success=False)
+        self.assertIn(f"Use a workflow file in the recorded scheduler directory: {self.work}", refused)
+        self.assertNoSubmissions(refused)
+        self.assertEqual(before, self.snapshot())
+
+    def test_local_logs_from_before_scheduler_ownership_use_the_submission_directory(self):
+        self.configure_workflow(working_dir=self.work, left_command="echo old-out; echo old-err >&2; printf left > same.txt")
+        alternate = self.alternate_workflow()
+        self.run_complete()
+        # Older stores recorded the local scheduler in each Submission before
+        # they also recorded the directory that can submit for the store.
+        authority = self.work / ".gwf/gwflow/scheduler.json"
+        authority.unlink()
+        details = self.cli("logs", "sample", "--details")
+        submission = re.search(r"sample__left: complete; submission (\S+)", details).group(1)
+        details = self.cli("--file", alternate, "logs", "sample", "--details")
+        for stream, options, marker in (("stdout", (), b"old-out"), ("stderr", ("--stderr",), b"old-err")):
+            path = get_log_paths(self.work, submission)[stream == "stderr"]
+            self.assertIn(f"{stream}: available\n      Path: {path}", details)
+            contents = path.read_bytes()
+            self.assertIn(marker, contents)
+            for selector in ("sample__left", submission):
+                self.assert_log_bytes(contents, "--file", alternate, "logs", selector, *options)
+        self.assertFalse(authority.exists())
 
     def test_public_streams_follow_each_workflows_current_submission(self):
         fail = self.work / "fail-first"
@@ -214,10 +285,7 @@ class TaskLogTests(LocalBackendTestCase):
                              b"\x1b[31mred\x1b[0m", b"\xff\x00"):
                 with self.subTest(options=options, contents=contents):
                     path.write_bytes(contents)
-                    result = subprocess.run([self.executable, "logs", "sample__left", *options, "--no-pager"],
-                                            cwd=self.work, capture_output=True, timeout=20)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout, contents)
+                    self.assert_log_bytes(contents, "logs", "sample__left", *options)
 
     def test_noisy_workflow_keeps_nonpaged_job_stdout_clean(self):
         self.run_complete()

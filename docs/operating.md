@@ -68,8 +68,11 @@ local commands. See [backend configuration](reference.md#executable-discovery-an
 
 When you set `Workflow(working_dir=...)`, relative work and results paths use
 that directory. The scheduler keeps job stdout and stderr under `.gwf/logs`
-beside the selected workflow file. Use `gwflow logs TASK --details` to see
-the paths for each Submission.
+beside the workflow file used for submission. A workflow file in another
+directory that uses the same managed store can read these streams with
+`gwflow logs`. Use `gwflow logs TASK --details` to see the paths for each
+Submission. For older jobs whose store and Submission records both lack a
+scheduler directory, open the logs through the original workflow directory.
 
 Set budgets explicitly when several workflows share a machine. For example,
 `gwflow workers -n 2 --max-memory 4g` budgets two requested cores and 4 GiB.
