@@ -693,7 +693,7 @@ def replacement_activity(store, attempt, backend, ctx, consumers):
         if attempt["attempt"] in checked:
             raise WorkflowError("Cyclic previous-attempt initialization evidence")
         checked.add(attempt["attempt"])
-        jobs = activity(store, attempt, backend, ctx)
+        jobs = activity(store, attempt, backend, ctx, check_failed_inactivity=True)
         observed.submissions.extend(item.submission for item in jobs)
         observed.unresolved |= any(item.state == "uncertain" for item in jobs)
         observed.consumers.update(consumers.get((attempt["task"], attempt["attempt"]), {}))
