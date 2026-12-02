@@ -28,7 +28,7 @@ class StatusLogTerminalTests(LocalBackendTestCase):
         self.check_retry_streams('slurm', env=env)
         # Older Slurm records have neither a per-Submission nor a store directory.
         (self.work / 'store/.gwf/gwflow/scheduler.json').unlink()
-        session = self.terminal('status', 'sample', '--details', size=(240, 40))
+        session = self.terminal('status', 'sample', '--details', env=env, size=(240, 40))
         session.wait_for('5/5')
         checkpoint = session.send('jjl')
         session.wait_for('Choose log stream', after=checkpoint)
@@ -57,7 +57,7 @@ class StatusLogTerminalTests(LocalBackendTestCase):
         index = self.cli('--file', alternate, 'logs', 'sample', '--history', '--details')
         current = re.search(r'sample__left: complete; submission ([^\s;]+)', index).group(1)
         first = re.search(r'sample__left: failed \(historical\); submission ([^\s;]+)', index).group(1)
-        session = self.terminal('--file', alternate, 'status', 'sample', size=(240, 40))
+        session = self.terminal('--file', alternate, 'status', 'sample', env=env, size=(240, 40))
         session.wait_for('5/5')
         checkpoint = session.send('\r')
         session.wait_for('Jobs completed:', after=checkpoint)
