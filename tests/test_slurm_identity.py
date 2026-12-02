@@ -48,6 +48,10 @@ class SlurmIdentityTests(LocalBackendTestCase):
         completion = next(job for job in jobs if "__gwflow_complete__" in job["name"])
         return jobs, completion
 
+    def sample_attempt(self, env):
+        status = self.cli_result("-b", "local", "status", "sample", "--json", env=env)
+        return json.loads(status.stdout)["tasks"][0]["attempt_id"]
+
     def overrides(self, job, name, state="RUNNING"):
         (self.work / "slurm-observations.json").write_text(json.dumps({
             command: {job["id"]: {"name": name, "state": state}}
@@ -434,7 +438,7 @@ class SlurmIdentityTests(LocalBackendTestCase):
     def test_signaling_and_unknown_live_completion_protect_checked_work(self):
         env = self.slurm_environment()
         jobs, completion = self.run_completed_slurm_task(env)
-        attempt = self.task_attempts()["sample"]
+        attempt = self.sample_attempt(env)
         workspace = self.work / "work/sample" / attempt
         result = self.work / "results/sample/result.txt"
         overrides = self.work / "slurm-observations.json"
@@ -459,7 +463,7 @@ class SlurmIdentityTests(LocalBackendTestCase):
                     self.assertIn(completion["name"], report)
                 self.assertTrue(workspace.is_dir())
                 self.assertEqual(result.read_bytes(), b"leftright")
-                self.assertEqual(self.task_attempts()["sample"], attempt)
+                self.assertEqual(self.sample_attempt(env), attempt)
                 self.assertEqual(self.submissions(), jobs)
 
         self.overrides(completion, "unrelated-job", "RUNNING")
@@ -494,7 +498,7 @@ class SlurmIdentityTests(LocalBackendTestCase):
     def test_local_frontend_preserves_checked_work_until_slurm_completion_stops(self):
         env = self.slurm_environment()
         jobs, completion = self.run_completed_slurm_task(env)
-        attempt = self.task_attempts()["sample"]
+        attempt = self.sample_attempt(env)
         workspace = self.work / "work/sample" / attempt
         staging = list((self.work / ".gwf/gwflow/staging" / attempt).iterdir())
         self.assertTrue(staging)
@@ -512,7 +516,7 @@ class SlurmIdentityTests(LocalBackendTestCase):
             self.assertIn(completion["name"], report)
             self.assertNoSubmissions(report)
             self.assertEqual(result.read_bytes(), b"leftright")
-        self.assertEqual(self.task_attempts()["sample"], attempt)
+        self.assertEqual(self.sample_attempt(env), attempt)
         self.assertEqual(self.submissions(), jobs)
         with Client.connect(get_socket_path(self.work)) as client:
             self.assertEqual(client.status(), original_jobs)
@@ -533,7 +537,7 @@ class SlurmIdentityTests(LocalBackendTestCase):
         report = self.cli("-b", "local", "run", "--force", "sample", env=env, success=False)
         self.assertIn(completion["name"], report)
         self.assertEqual(result.read_bytes(), b"leftright")
-        self.assertEqual(self.task_attempts()["sample"], attempt)
+        self.assertEqual(self.sample_attempt(env), attempt)
         with Client.connect(get_socket_path(self.work)) as client:
             self.assertEqual(client.status(), original_jobs)
         overrides.unlink()
@@ -546,7 +550,7 @@ class SlurmIdentityTests(LocalBackendTestCase):
         env = self.slurm_environment()
         self.cli("-b", "slurm", "run", env=env)
         self.finish()
-        attempt = self.task_attempts()["sample"]
+        attempt = self.sample_attempt(env)
         (self.work / "squeue-error").touch()
         for command, succeeds in ((("clean",), True), (("clean", "--delete"), False),
                                   (("run", "--force", "--dry-run"), False), (("run", "--force"), False)):

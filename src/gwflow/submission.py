@@ -122,7 +122,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                 cross_backend = any(item.intent and item.intent["backend"] != selected_backend
                                     for item in observed.values())
                 if task.retry or (cross_backend and task.pending):
-                    observed = admission.observe_for_submission(plan.store, attempt, backend, ctx, recheck=True)
+                    observed = admission.observe_for_plan(plan.store, attempt, backend, ctx, for_submission=True)
                     uncertain = [item.submission for item in observed.values() if item.state == "uncertain"]
                     if uncertain:
                         raise WorkflowError(f"Task {task.name}: unresolved submission prevents retry: " + ", ".join(uncertain))
@@ -155,10 +155,10 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                                 previous = submitted[name].get("gwflow_complete")
                                 if previous is None or previous.state in ("pending", "uncertain", "failed", "cancelled"):
                                     raise WorkflowError(f"Producer {name} has no available Completion submission")
-                                if previous.state == "complete" and not plan.store.execution_ready(
-                                        plan.store.producer_attempt(attempt, name)):
-                                    raise WorkflowError(f"Producer {name} lacks checked Completion or required record compaction")
-                                if previous.state != "complete":
+                                if previous.state == "complete":
+                                    admission.require_completed_producer(plan.store, plan.store.producer_attempt(attempt, name),
+                                                                         previous, ctx)
+                                else:
                                     if previous.job_id is None:
                                         raise WorkflowError(f"Unresolved producer Completion submission: {previous.submission}")
                                     admission.restore_tracking(backend, ctx.backend, {name: previous})
