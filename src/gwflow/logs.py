@@ -5,6 +5,7 @@ import os.path
 import shlex
 import shutil
 from contextlib import ExitStack, nullcontext
+from dataclasses import dataclass
 
 import click
 from gwf.log_storage import get_log_paths
@@ -23,7 +24,18 @@ from .selection import task_selection
 from .workflow import lifecycle_jobs
 
 
-def _display_jobs(scheduler_dir, name, jobs, *, historical=False, details=False):
+@dataclass(frozen=True)
+class _RecordedSubmission:
+    task: str
+    public: str
+    name: str
+    scheduler_dir: str
+
+    def log_paths(self):
+        return get_log_paths(self.scheduler_dir, self.name)
+
+
+def _display_jobs(submissions, name, jobs, *, historical=False, details=False):
     indent = "    " if historical else "  "
     jobs = sorted(jobs, key=lambda item: item.state != "failed")
     for item in jobs:
@@ -35,8 +47,8 @@ def _display_jobs(scheduler_dir, name, jobs, *, historical=False, details=False)
         identity = f"; submission {item.submission or 'not submitted'}" if details or historical else ""
         row = f"{indent}{name}__{item.local}: {state}{identity}{live}"
         streams = []
-        for stream in ("stdout", "stderr"):
-            path = get_log_paths(scheduler_dir, item.submission)[stream == "stderr"] if item.submission else None
+        paths = submissions[item.submission].log_paths() if item.submission else (None, None)
+        for stream, path in zip(("stdout", "stderr"), paths):
             available = path is not None and path.is_file()
             streams.append((stream, path, available))
         if not details and not historical:
@@ -62,7 +74,7 @@ def _display_jobs(scheduler_dir, name, jobs, *, historical=False, details=False)
             click.echo("    " + shlex.join(inspection_command("logs", public, *options, "--no-pager")))
 
 
-def _display_index(scheduler_dir, name, attempt, jobs, declared, unavailable=None, history=(), *, details=False):
+def _display_index(submissions, name, attempt, jobs, declared, unavailable=None, history=(), *, details=False):
     context = "current attempt" if attempt else "no recorded work"
     if attempt and details:
         context += " " + attempt["attempt"]
@@ -71,15 +83,15 @@ def _display_index(scheduler_dir, name, attempt, jobs, declared, unavailable=Non
     click.echo(f"Task {name}: {context}")
     if unavailable:
         click.echo(f"  live state unavailable: {unavailable}")
-    _display_jobs(scheduler_dir, name, jobs.values(), details=details)
+    _display_jobs(submissions, name, jobs.values(), details=details)
     current = {item.submission for item in jobs.values()}
-    for previous, submissions in history:
+    for previous, previous_jobs in history:
         same_attempt = previous["attempt"] == attempt["attempt"]
-        historical = [item for item in submissions if not same_attempt or item.submission not in current]
+        historical = [item for item in previous_jobs if not same_attempt or item.submission not in current]
         if historical or not same_attempt:
             context = "Historical submissions in current attempt" if same_attempt else "Historical attempt"
             click.echo(f"  {context} {previous['attempt']}:")
-            _display_jobs(scheduler_dir, name, historical, historical=True, details=details)
+            _display_jobs(submissions, name, historical, historical=True, details=details)
             if not historical:
                 click.echo("    No recorded submissions")
     click.echo("  Public job names follow the current submission; exact submission names keep the same log after a retry.")
@@ -93,7 +105,7 @@ def _display_index(scheduler_dir, name, attempt, jobs, declared, unavailable=Non
         click.echo("  Restore this Task's declaration before using the run preview for its Next action and reason.")
 
 
-def _job_names(store, workflow):
+def _job_names(store, workflow, scheduler_dir):
     declared = {f"{name}__{local}": name for name, task in workflow._task_declarations.items()
                 for local in lifecycle_jobs(task.targets)}
     recorded = {}
@@ -104,25 +116,35 @@ def _job_names(store, workflow):
             recorded.setdefault(f"{owner}__{local}", set()).add(owner)
         for intent in admission.recorded_intents(store, attempt):
             public = intent["job"].rsplit("__", 1)[0]
-            submissions[intent["submission"]] = (owner, public)
+            # Local Submissions already recorded their admitting directory
+            # before stores started recording submission authority.
+            backend = intent["backend"]
+            directory = backend.get("working_dir") if backend.get("name") == "local" else None
+            if not isinstance(directory, str) or not os.path.isabs(directory):
+                directory = scheduler_dir
+            submission = _RecordedSubmission(owner, public, intent["submission"], directory)
+            submissions[submission.name] = submission
     return declared, recorded, submissions
 
 
 def _individual_job(target, declared, recorded, submissions, scheduler_dir, stderr):
     if target in submissions:
-        return submissions[target][0], target
+        return submissions[target].task, target
     if target in declared:
         return declared[target], None
 
     # A removed public name can have several historical owners. Use a surviving
     # alias only when the selected store identifies its exact submission and job.
+    directories = {item.scheduler_dir for item in submissions.values() if item.public == target}
+    if len(directories) == 1:
+        scheduler_dir, = directories
     path = get_log_paths(scheduler_dir, target)[stderr]
     try:
-        previous = path.readlink().name.removesuffix(path.suffix)
+        previous = submissions.get(path.readlink().name.removesuffix(path.suffix))
     except OSError:
         previous = None
-    if previous in submissions and submissions[previous][1] == target:
-        return submissions[previous][0], previous
+    if previous and previous.public == target and previous.scheduler_dir == scheduler_dir:
+        return previous.task, previous.name
     owners = recorded[target]
     if len(owners) == 1:
         return next(iter(owners)), None
@@ -150,13 +172,14 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
     try:
         with _submission_guard(ctx.working_dir, workflow.working_dir):
             store = Store.for_workflow(workflow)
+            scheduler_dir = store.recorded_scheduler_directory() or ctx.working_dir
             attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
             names = set(workflow._task_declarations) | set(attempts)
-            declared, recorded_jobs, submissions = _job_names(store, workflow)
+            declared, recorded_jobs, submissions = _job_names(store, workflow, scheduler_dir)
             job_names = declared.keys() | recorded_jobs.keys() | submissions.keys()
             if len(selectors) == 1 and selectors[0] in job_names and selectors[0] not in names:
                 target = selectors[0]
-                owner, submission = _individual_job(target, declared, recorded_jobs, submissions, ctx.working_dir, stderr)
+                owner, submission = _individual_job(target, declared, recorded_jobs, submissions, scheduler_dir, stderr)
                 if details:
                     options = ["--stderr"] if stderr else []
                     if no_pager:
@@ -179,12 +202,12 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
                     stream = "stderr" if stderr else "stdout"
                     raise click.ClickException(f"{stream} unavailable for {target!r}: no current submission.")
                 # Pin the exact stream under the guard. Slow reads and display follow outside it.
-                log_path = os.path.realpath(get_log_paths(ctx.working_dir, submission)[stderr], strict=True)
+                log_path = os.path.realpath(submissions[submission].log_paths()[stderr], strict=True)
             else:
                 selected = task_selection(names, selectors)
                 for name in sorted(selected & job_names):
                     if name in submissions:
-                        kind = f"recorded submission in Task {submissions[name][0]!r}"
+                        kind = f"recorded submission in Task {submissions[name].task!r}"
                     elif name in declared:
                         kind = "declared public job"
                     else:
@@ -218,7 +241,7 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
                 for name in sorted(selected):
                     history_indexes = [(attempt, historical[attempt["attempt"]]) for attempt in archived if attempt["task"] == name]
                     history_indexes.sort(key=lambda item: item[0]["attempt"] != attempts[name]["attempt"])
-                    _display_index(ctx.working_dir, name, attempts.get(name), observations.get(name, {}),
+                    _display_index(submissions, name, attempts.get(name), observations.get(name, {}),
                                    name in workflow._task_declarations, unavailable, history_indexes, details=details)
                 if not selected:
                     click.echo("No Tasks selected")
