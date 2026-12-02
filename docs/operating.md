@@ -38,6 +38,12 @@ filesystem. Broader environments are unverified. See
 [storage requirements](reference.md#storage) and the
 [validation guide](validation/README.md) for deployment details and evidence.
 
+When configuring workflows with separate managed bookkeeping on a shared
+filesystem, give each store its own tree of retained results. Using sibling
+`results_root` directories prevents one store from removing another's results
+during a forced run. See [result directory ownership](reference.md#result-directory-ownership)
+for an example and the scope of gwflow's ownership checks.
+
 The first submission records the scheduler directory alongside the managed
 run's storage ownership. This is the resolved directory containing the workflow
 file selected by `--file`. A symlink to the file in a different directory
