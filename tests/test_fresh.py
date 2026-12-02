@@ -18,7 +18,7 @@ import test_managed_recovery
 class FreshAttemptTests(LocalBackendTestCase):
     settle = test_managed.ManagedCliTests.settle
     inject = test_managed_recovery.ManagedCoordinationTests.inject
-    def configure_workflow(self):
+    def configure_workflow(self, consumer_command="cat {source} > {out}"):
         trace = shlex.quote(str(self.work / "trace"))
         declaration = TASK_FACTORY + "from gwflow import Task, Workflow, shell\ngwf = Workflow()\n"
         for name in ("a", "b"):
@@ -33,7 +33,7 @@ class FreshAttemptTests(LocalBackendTestCase):
         declaration += (
             "task = empty_task(inputs=[a.outputs['value']])\n"
             "target = task.target('compute', inputs=task.inputs, outputs=['copy.txt'])\n"
-            f"target << shell({'echo c >> ' + trace + '; cat {source} > {out}'!r}, source=a.outputs['value'], out=target.output('copy.txt'))\n"
+            f"target << shell({'echo c >> ' + trace + '; ' + consumer_command!r}, source=a.outputs['value'], out=target.output('copy.txt'))\n"
             "task.retain('value', source=target.output('copy.txt'), path='result.txt')\n"
             "gwf.task(task, alias='c')\n"
         )
@@ -41,6 +41,68 @@ class FreshAttemptTests(LocalBackendTestCase):
 
     def attempts(self, *, success=True):
         return self.task_attempts(success=success)
+
+    def failed_slurm_consumer(self):
+        self.configure_workflow(consumer_command="cat {source} > {out}; exit 7")
+        env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
+        self.cli("-b", "slurm", "run", "c", env=env)
+        self.settle()
+        submissions = (self.work / "slurm-submitted.jsonl").read_text().splitlines()
+        failed, = (job for job in map(json.loads, submissions) if job["name"].startswith("c__compute__"))
+        self.assertIn("Retry", self.cli("-b", "slurm", "run", "c", "--dry-run", env=env))
+        return env, failed
+
+    def producer_state(self, env):
+        status = json.loads(self.cli_result("-b", "slurm", "status", "a", "--json", env=env).stdout)
+        producer, = status["tasks"]
+        result = self.work / "results/a/result.txt"
+        return {"attempt": producer["attempt_id"], "output": (result.stat().st_ino, result.read_bytes()),
+                "submissions": (self.work / "slurm-submitted.jsonl").read_bytes()}
+
+    def assert_producer_replaced(self, env, before):
+        run = self.cli("-b", "slurm", "run", "a", "--force", env=env)
+        self.assertIn("Submitted 3 jobs across 1 Task.", run)
+        self.settle()
+        self.assertNotEqual(self.producer_state(env)["attempt"], before["attempt"])
+
+    def test_unselected_failed_slurm_consumer_protects_producer(self):
+        env, failed = self.failed_slurm_consumer()
+        history = self.work / "slurm-observations.json"
+        expired = json.dumps({"sacct": {failed["id"]: {"missing": True}}})
+        history.write_text(expired)
+        before = self.producer_state(env)
+        for flags in (("--dry-run",), ()):
+            with self.subTest(flags=flags):
+                output = self.cli("-b", "slurm", "run", "a", "--force", *flags, env=env, success=False)
+                self.assertIn(failed["name"], output)
+                self.assertEqual(self.producer_state(env), before)
+
+        recovered = self.cli("-b", "slurm", "recover", "c", env=env)
+        self.assertIn("Resolved submission " + failed["name"], recovered)
+        for state in ("PENDING", "RUNNING"):
+            with self.subTest(state=state):
+                history.write_text(json.dumps({"squeue": {failed["id"]: {"state": state}},
+                                               "sacct": {failed["id"]: {"missing": True}}}))
+                output = self.cli("-b", "slurm", "run", "a", "--force", env=env, success=False)
+                self.assertIn("Active consumers block replacement: c", output)
+                self.assertEqual(self.producer_state(env), before)
+
+        history.write_text(expired)
+        self.assert_producer_replaced(env, before)
+
+    def test_producer_rechecks_failed_slurm_consumer_before_replacement(self):
+        env, failed = self.failed_slurm_consumer()
+        before = self.producer_state(env)
+        # Planning gets the exact terminal row. The next accounting query loses it.
+        (self.work / "slurm-observations-after-sacct.json").write_text(json.dumps({
+            "sacct": {failed["id"]: {"missing": True}}}))
+        output = self.cli("-b", "slurm", "run", "a", "--force", env=env, success=False)
+        self.assertRegex(output, r"Task a\s+Run\s+")
+        self.assertIn(failed["name"], output)
+        self.assertEqual(self.producer_state(env), before)
+
+        (self.work / "slurm-observations.json").unlink()
+        self.assert_producer_replaced(env, before)
 
     def test_selected_force_refreshes_consumers_even_with_identical_metadata(self):
         self.check_selected_force()
