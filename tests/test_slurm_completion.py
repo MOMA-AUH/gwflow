@@ -2,8 +2,12 @@
 
 import json
 import shlex
+import subprocess
+import sys
 
-from support import LocalBackendTestCase
+from gwf.backends.local import Client, get_socket_path
+
+from support import FIXTURES, LocalBackendTestCase
 import test_fresh
 import test_managed_recovery
 import test_slurm_identity
@@ -26,6 +30,12 @@ class SlurmCompletionTests(LocalBackendTestCase):
         result = self.cli_result("-b", backend, "status", name, "--json", "--details", env=env)
         task, = json.loads(result.stdout)["tasks"]
         return task
+
+    def assert_producer_computation_preserved(self, before, after):
+        self.assertEqual(after["attempt_id"], before["attempt_id"])
+        self.assertEqual(after["next_action"], "reuse")
+        self.assertEqual([job["submission_name"] for job in after["jobs"][:-1]],
+                         [job["submission_name"] for job in before["jobs"][:-1]])
 
     def test_exact_canceled_completion_overrides_compacted_results_on_either_backend(self):
         env, completion = self.completed_producer()
@@ -95,10 +105,7 @@ class SlurmCompletionTests(LocalBackendTestCase):
         self.assertEqual((self.work / "results/c/result.txt").read_bytes(), b"a")
         self.assertCountEqual((self.work / "trace").read_text().splitlines(), ["a", "b", "c"])
         after = self.status("local", "a", env)
-        self.assertEqual(after["attempt_id"], producer["attempt_id"])
-        self.assertEqual(after["next_action"], "reuse")
-        self.assertEqual([job["submission_name"] for job in after["jobs"][:-1]],
-                         [job["submission_name"] for job in producer["jobs"][:-1]])
+        self.assert_producer_computation_preserved(producer, after)
 
     def test_checked_completion_survives_expired_history_and_recycled_ids(self):
         env, completion = self.completed_producer()
@@ -113,6 +120,16 @@ class SlurmCompletionTests(LocalBackendTestCase):
                 with self.subTest(history=history, backend=backend):
                     self.assertEqual(self.status(backend, "a", env)["next_action"], "reuse")
                     self.cli("-b", backend, "wait", "a", "--timeout", "8", env=env)
+
+    def test_slurm_consumer_finishes_after_producer_scheduler_history_expires(self):
+        env, _ = self.completed_producer()
+        (self.work / "forgotten-slurm-history").touch()
+        run = self.cli("-b", "slurm", "run", "c", env=env)
+        self.assertRegex(run, r"Task a\s+Reuse\s+")
+        self.assertIn("Submitted 3 jobs across 1 Task", run)
+        self.finish()
+        self.assertEqual((self.work / "trace").read_text().splitlines(), ["a", "c"])
+        self.assertEqual((self.work / "results/c/result.txt").read_bytes(), b"a")
 
     def test_query_error_keeps_waiting_and_blocks_consumer_admission(self):
         env, _ = self.completed_producer()
@@ -129,25 +146,127 @@ class SlurmCompletionTests(LocalBackendTestCase):
                 self.assertNoSubmissions(blocked)
                 self.assertFalse((self.work / "work/c").exists())
 
-    def test_local_admission_rechecks_a_reused_producer_before_submitting_its_consumer(self):
-        env, completion = self.completed_producer()
-        self.overrides(completion, completion["name"], "CANCELLED")
-        (self.work / "slurm-observations.json").rename(self.work / "slurm-observations-after-sacct.json")
-        run = self.cli("-b", "local", "run", "c", env=env, success=False)
+    def assert_consumer_refused_after_accounting_changes(self, backend, env, completion, state):
+        # Planning sees no row for the producer. The next query sees the
+        # exact Completion Submission return in accounting.
+        job_id = completion["id"]
+        (self.work / "slurm-observations.json").write_text(json.dumps({"sacct": {job_id: {"missing": True}}}))
+        (self.work / "slurm-observations-after-sacct.json").write_text(json.dumps({
+            "sacct": {job_id: {"name": completion["name"], "state": state}}}))
+        before = self.submissions()
+        trace = (self.work / "trace").read_bytes()
+        with Client.connect(get_socket_path(self.work)) as client:
+            worker_jobs = set(client.status())
+        run = self.cli("-b", backend, "run", "c", env=env, success=False)
+        self.assertRegex(run, r"Task a\s+Reuse\s+")
         self.assertIn(completion["name"], run)
         self.assertNoSubmissions(run)
+        self.assertEqual(self.submissions(), before)
+        with Client.connect(get_socket_path(self.work)) as client:
+            self.assertEqual(set(client.status()), worker_jobs)
+        self.assertEqual((self.work / "trace").read_bytes(), trace)
+        self.assertFalse((self.work / "results/c/result.txt").exists())
+
+    def test_local_admission_rechecks_a_reused_producer_before_submitting_its_consumer(self):
+        env, completion = self.completed_producer()
+        self.assert_consumer_refused_after_accounting_changes("local", env, completion, "CANCELLED")
+
+    def test_slurm_admission_rechecks_a_reused_producer_before_submitting_its_consumer(self):
+        env, completion = self.completed_producer()
+        self.assert_consumer_refused_after_accounting_changes("slurm", env, completion, "CANCELLED")
+        (self.work / "forgotten-slurm-history").touch()
+        recovered = self.cli("-b", "local", "recover", "a", env=env)
+        self.assertIn("Resolved submission " + completion["name"], recovered)
+        run = self.cli("-b", "local", "run", "a", env=env)
+        self.assertIn("Submitted 1 job across 1 Task", run)
+        self.finish()
+        self.cli("-b", "local", "run", "c", env=env)
+        self.finish()
+        self.assertEqual((self.work / "trace").read_text().splitlines(), ["a", "c"])
+        self.assertEqual((self.work / "results/c/result.txt").read_bytes(), b"a")
+
+    def test_slurm_refusal_identifies_the_completion_whose_acknowledgement_is_being_reconciled(self):
+        release = self.work / "release"
+        gate = f"while [ ! -e {shlex.quote(str(release))} ]; do sleep .05; done; "
+        self.configure_workflow(producer_prefixes={"a": gate})
+        env = self.slurm_environment()
+        try:
+            # Interrupt after admitting computation, then let Slurm accept
+            # Completion while its frontend fails to save the acknowledgement.
+            for phase in ("after_computation_ack", "ack_write_error"):
+                result = subprocess.run(
+                    [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), phase, "a",
+                     "-b", "slurm", "run", "a"], cwd=self.work, env=env, capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("injected acknowledgement storage failure", result.stderr)
+        finally:
+            release.touch()
+        self.finish()
+        completion, = (job for job in self.submissions() if job["name"].startswith("a__gwflow_complete__"))
+        self.assert_consumer_refused_after_accounting_changes("slurm", env, completion, "FAILED")
+
+    def test_slurm_admission_rechecks_when_accounting_changes_while_recording_consumer_intent(self):
+        env, completion = self.completed_producer()
+        history = self.work / "slurm-observations.json"
+        history.write_text(json.dumps({"sacct": {completion["id"]: {"missing": True}}}))
+        before = self.submissions()
+        with subprocess.Popen(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "gate_submission_selection", "c",
+             "-b", "slurm", "run", "c"], cwd=self.work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as process:
+            try:
+                self.wait_for((self.work / "submission-held").exists)
+                history.write_text(json.dumps({"sacct": {completion["id"]: {"state": "FAILED"}}}))
+            finally:
+                (self.work / "submission-release").touch()
+            stdout, stderr = process.communicate(timeout=20)
+        self.assertNotEqual(process.returncode, 0, stdout + stderr)
+        self.assertIn(completion["name"], stdout + stderr)
+        self.assertEqual(self.submissions(), before)
         self.assertEqual((self.work / "trace").read_text(), "a\n")
         self.assertFalse((self.work / "results/c/result.txt").exists())
 
-    def test_local_computation_retry_rechecks_its_prepared_consumers_producer(self):
+    def failed_consumer_with_successful_preparation(self, backend):
         permit = self.work / "permit"
         self.configure_workflow(consumer_command=f"test -f {shlex.quote(str(permit))} || exit 7; cat {{source}} > {{out}}")
         env, completion = self.completed_producer()
-        self.cli("-b", "local", "run", "c", env=env)
+        self.cli("-b", backend, "run", "c", env=env)
         self.settle()
-        failed = self.status("local", "c", env)
+        failed = self.status(backend, "c", env)
         self.assertEqual([job["state"] for job in failed["jobs"][:2]], ["completed", "failed"])
         permit.touch()
+        return env, completion
+
+    def test_slurm_computation_retry_rechecks_its_prepared_consumers_producer(self):
+        env, completion = self.failed_consumer_with_successful_preparation("slurm")
+        producer = self.status("slurm", "a", env)
+        self.assert_consumer_refused_after_accounting_changes("slurm", env, completion, "FAILED")
+
+        before = self.submissions()
+        history = self.work / "slurm-observations.json"
+        terminal = history.read_text()
+        history.write_text(json.dumps({"sacct": {completion["id"]: {"missing": True}}}))
+        blocked = self.cli("-b", "slurm", "run", "c", env=env, success=False)
+        self.assertIn(completion["name"], blocked)
+        self.assertEqual(self.submissions(), before)
+        self.assertFalse((self.work / "results/c/result.txt").exists())
+        history.write_text(terminal)
+        run = self.cli("-b", "slurm", "run", "a", env=env)
+        self.assertIn("Submitted 1 job across 1 Task", run)
+        self.settle()
+        retry, = self.submissions()[len(before):]
+        self.assertTrue(retry["name"].startswith("a__gwflow_complete__"))
+        self.assertNotEqual(retry["name"], completion["name"])
+        after = self.status("slurm", "a", env)
+        self.assert_producer_computation_preserved(producer, after)
+        run = self.cli("-b", "slurm", "run", "c", env=env)
+        self.assertIn("Submitted 2 jobs across 1 Task", run)
+        self.settle()
+        self.assertEqual((self.work / "trace").read_text().splitlines(), ["a", "c", "c"])
+        self.assertEqual((self.work / "results/c/result.txt").read_bytes(), b"a")
+
+    def test_local_computation_retry_rechecks_its_prepared_consumers_producer(self):
+        env, completion = self.failed_consumer_with_successful_preparation("local")
         self.overrides(completion, completion["name"], "COMPLETING")
         (self.work / "slurm-observations.json").rename(self.work / "slurm-observations-after-sacct.json")
         run = self.cli("-b", "local", "run", "c", env=env, success=False)

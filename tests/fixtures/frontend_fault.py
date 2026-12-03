@@ -120,6 +120,8 @@ def replace(source, destination, **kwargs):
         if phase == "restoration_before_" + restoration_phase:
             os._exit(116)
     result = original_replace(source, destination, **kwargs)
+    if selected and destination == "gwflow_prepare-intent.json" and phase == "gate_submission_selection":
+        gate("submission")
     if selected and destination == "gwflow_prepare-intent.json" and phase == "after_submission_selection":
         raise KeyboardInterrupt
     if selected and destination == "attempt.json" and phase == "after_attempt_record":

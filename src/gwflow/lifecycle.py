@@ -896,7 +896,8 @@ class Store:
             outcome = self.read(attempt, f"admissions/{selected['admission']}/outcome.json", "job-outcome",
                                 **admission.identity(selected), operation=attempt["operation"])
             return (state.document["phase"] == "compacted" and outcome is not None
-                    and outcome.get("state") == "complete" and outcome.get("compaction") is True)
+                    and outcome.get("state") == "complete" and outcome.get("compaction") is True
+                    and admission.slurm_completion_failure(self, attempt, selected) is None)
 
     def execution_ready(self, attempt):
         """Checked results alone cannot satisfy unfinished completion work."""

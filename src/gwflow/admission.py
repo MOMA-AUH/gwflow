@@ -196,6 +196,18 @@ def read_rejection(store, attempt, intent):
                       **identity(intent))
 
 
+def slurm_completion_failure(store, attempt, intent):
+    if intent["backend"] != {"name": "slurm"}:
+        return None
+    path = f"admissions/{intent['admission']}/slurm-failure.json"
+    record = store.read(attempt, path, "slurm-completion-failure", **identity(intent))
+    if record is None and not store.exists(attempt, path):
+        return None
+    if record is None or record.get("state") not in ("failed", "cancelled"):
+        raise WorkflowError(f"Malformed Slurm Completion failure for {intent['submission']}")
+    return record["state"]
+
+
 @_records.observing
 def read_recovery(store, attempt, intent):
     path = f"recoveries/{intent['admission']}/recovery.json"
@@ -412,14 +424,23 @@ def observe_for_plan(store, attempt, backend, ctx, *, for_submission):
 
 @_observations.observation()
 def require_completed_producer(store, attempt, completion, ctx):
-    if ctx.backend != "slurm" and completion.intent["backend"] == {"name": "slurm"}:
-        # This scheduler cannot encode a dependency on the Slurm job. Verify
-        # the observed Completion again just before admitting consumer work.
+    error = None
+    if completion.state == "complete" and completion.intent["backend"] == {"name": "slurm"}:
+        # A completed producer contributes no scheduler dependency. Recheck
+        # its exact Submission before the consumer can use its retained output.
         current = [completion]
         _, error = _refresh_slurm_observations(store, attempt, current, ctx)
-        if error is not None or current[0].state != "complete":
-            raise WorkflowError(f"Producer {attempt['task']} Completion submission {completion.submission} "
-                                f"cannot satisfy its consumer: {error or current[0].state}. Run again.")
+        completion = current[0]
+    if error is not None or completion.state != "complete":
+        if (completion.intent["backend"] == {"name": "slurm"} and completion.state in ("failed", "cancelled")
+                and completion.backend_state in (BackendStatus.FAILED, BackendStatus.CANCELLED)):
+            # Keep the scheduler's finding separate from the worker's checked
+            # outcome. A later absence from accounting cannot undo this refusal.
+            store.publish(attempt, f"admissions/{completion.intent['admission']}/slurm-failure.json",
+                          "slurm-completion-failure", **identity(completion.intent),
+                          job_id=completion.job_id, state=completion.state)
+        raise WorkflowError(f"Producer {attempt['task']} Completion submission {completion.submission} "
+                            f"cannot satisfy its consumer: {error or completion.state}. Run again.")
     if not store.execution_ready(attempt):
         raise WorkflowError(f"Producer {attempt['task']} lacks checked Completion or required record compaction")
 
@@ -552,6 +573,7 @@ def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=Fa
             ack = store.read(attempt, f"admissions/{token}/ack.json", "submission-ack", **identity(intent))
             rejection = read_rejection(store, attempt, intent)
             outcome = store.read(attempt, f"admissions/{token}/outcome.json", "job-outcome", **identity(intent))
+            failure = slurm_completion_failure(store, attempt, intent) if local == "gwflow_complete" else None
             if local != "gwflow_complete":
                 checked = outcome is not None and outcome.get("state") == "complete"
             elif historical:
@@ -634,6 +656,8 @@ def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=Fa
             status = "uncertain"
         elif local == "gwflow_complete" and state in (BackendStatus.FAILED, BackendStatus.CANCELLED):
             status = "cancelled" if state == BackendStatus.CANCELLED else "failed"
+        elif failure is not None:
+            status = failure
         elif checked:
             status = "complete"
         elif rejection is not None:

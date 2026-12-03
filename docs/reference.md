@@ -1523,7 +1523,12 @@ prove rejection or inactivity. Unresolved submissions block run with the Task
 and submission name. Status and run preview show the same decision without
 modifying managed records. Later matching execution evidence can resolve
 uncertainty automatically, and expired scheduler history does not invalidate
-checked Completion. Retries require inactivity for every execution being replaced.
+checked Completion. Before submitting a consumer, gwflow checks the producer's
+exact Slurm Completion Submission again. If Slurm reports cancellation or
+failure, gwflow records that outcome and stops the run. The producer must retry
+Completion even if that scheduler entry later expires. A successful retry keeps
+the producer's valid computation. Retries require inactivity for every execution
+being replaced.
 
 For uncertainty that cannot be resolved automatically, investigate the scheduler,
 job logs, and execution environment. Establish that **all jobs in the Task are
