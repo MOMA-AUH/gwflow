@@ -2,7 +2,6 @@
 
 import json
 from pathlib import Path
-import signal
 
 import click
 from gwf.core import pass_context
@@ -55,9 +54,8 @@ def capture_snapshot(ctx, destination, selectors):
             for task in tasks:
                 if task['attempt'] != awaited[task['name']]:
                     raise WorkflowError(f"Awaited Task attempt replaced: {task['name']}")
-    options = ['--file', f'{ctx.workflow_file}:{ctx.workflow_obj}', '--backend', ctx.backend]
     destination.write_text(json.dumps({'tasks': tasks, 'scheduler_errors': sorted(set(scheduler_errors)),
-                                      'inspection_options': options}))
+                                      'inspection_options': ctx.inspection_options()}))
 
 
 def validate_attempt(store, task, observations):
@@ -97,12 +95,7 @@ def observe_task(task):
             'pending': not failures and not missing and waiting_on_jobs}
 
 
-if __name__ == '__main__':
-    from .cli import main
+if __name__ == "__main__":
+    from .cli import inspection_main
 
-    def interrupted(signum, frame):
-        raise KeyboardInterrupt
-
-    signal.signal(signal.SIGTERM, interrupted)
-    main.add_command(capture)
-    main()
+    inspection_main(capture)

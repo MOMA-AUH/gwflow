@@ -39,6 +39,9 @@ def observation_deadline():
 class ManagedContext(Context):
     """Identify the managed executable without changing gwf command objects."""
 
+    def inspection_options(self):
+        return ["--resolved-workflow", str(self.workflow_file), self.workflow_obj, "--backend", self.backend]
+
 
 @contextmanager
 def _fresh_source(cache_parent):
