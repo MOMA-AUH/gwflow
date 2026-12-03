@@ -1,9 +1,11 @@
 """Observe and durably remove eligible owned disposable Task storage."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
+from gwf.backends.exceptions import BackendError
 from gwf.exceptions import WorkflowError
 
 from . import _files, admission
@@ -39,7 +41,10 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
             observation.reason = "superseded attempt; default cleanup keeps older work"
             return observation
         observation.protected_by_activity = True
-        jobs = admission.activity(store, attempt, backend, ctx)
+        connection = (nullcontext(backend) if backend is not None
+                      else create_backend(ctx.backend, ctx.working_dir, ctx.config))
+        with connection as scheduler:
+            jobs = admission.activity(store, attempt, scheduler, ctx)
         uncertain = [job.submission for job in jobs if job.state == "uncertain"]
         active = [job.submission for job in jobs if job.state == "active"]
         if uncertain:
@@ -79,7 +84,7 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
             observation.action = "eligible"
             observation.reason = ("explicitly selected inactive attempt" if explicit else
                                   "checked Completion and retained results; no active work")
-    except (WorkflowError, OSError) as error:
+    except (WorkflowError, BackendError, OSError) as error:
         observation.action, observation.reason = "blocked", str(error)
     finally:
         if observation.action in ("keep", "blocked"):
@@ -93,8 +98,7 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
 def remove(store, observation, ctx):
     """Keep invocation receipts visible even when removal cannot finish."""
     def recheck():
-        with create_backend(ctx.backend, ctx.working_dir, ctx.config) as backend:
-            return observe(store, observation.attempt, backend, ctx, explicit=observation.explicit)
+        return observe(store, observation.attempt, None, ctx, explicit=observation.explicit)
 
     try:
         checked = recheck()

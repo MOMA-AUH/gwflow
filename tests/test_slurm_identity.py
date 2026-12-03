@@ -318,10 +318,10 @@ class SlurmIdentityTests(LocalBackendTestCase):
         self.assertFalse(files.workspace.exists())
         self.assertEqual(files.result.read_bytes(), b"leftright")
 
-    def test_ordinary_cleanup_protects_repair_when_inactivity_changes_during_intent_publication(self):
+    def check_repair_after_cleanup_recheck(self, *, queue_unavailable):
         env, failed, files = self.failed_completion_cleanup("error-during-deletion")
         original = self.work_snapshot(*files)
-        history = self.work / "slurm-observations.json"
+        changed = self.work / ("squeue-error" if queue_unavailable else "slurm-observations.json")
         release = self.work / "cleanup-release"
         with subprocess.Popen(
             [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "gate_cleanup", "sample",
@@ -330,16 +330,28 @@ class SlurmIdentityTests(LocalBackendTestCase):
         ) as cleaner:
             try:
                 self.wait_for((self.work / "cleanup-held").exists)
-                history.write_text(json.dumps({"sacct": {failed["id"]: {"missing": True}}}))
+                if queue_unavailable:
+                    changed.touch()
+                else:
+                    changed.write_text(json.dumps({"sacct": {failed["id"]: {"missing": True}}}))
             finally:
                 release.touch()
             stdout, stderr = cleaner.communicate(timeout=20)
         self.assertNotEqual(cleaner.returncode, 0, stdout + stderr)
-        self.assertIn("Blocked — unresolved submission: " + failed["name"], stdout)
+        if queue_unavailable:
+            self.assertIn("Controlled scheduler query failure", stdout + stderr)
+        else:
+            self.assertIn("Blocked — unresolved submission: " + failed["name"], stdout)
         self.assertEqual(self.work_snapshot(*original), original)
-        history.unlink()
+        changed.unlink()
         files.result.unlink()
         self.assertRegex(self.cli("-b", "slurm", "run", "sample", "--dry-run", env=env), r"Task sample\s+Repair\s+")
+
+    def test_ordinary_cleanup_protects_repair_when_inactivity_changes_during_intent_publication(self):
+        self.check_repair_after_cleanup_recheck(queue_unavailable=False)
+
+    def test_ordinary_cleanup_protects_repair_when_queue_fails_during_intent_publication(self):
+        self.check_repair_after_cleanup_recheck(queue_unavailable=True)
 
     def test_explicit_cleanup_protects_failed_slurm_work_until_recovery(self):
         env, failed = self.fail_slurm_computation(lose_ack=True)
