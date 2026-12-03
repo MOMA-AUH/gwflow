@@ -229,6 +229,26 @@ class AttemptRecords:
             state.document = updated
             self._verify_access(state)
 
+    def withdraw_cleanup_intent(self, token):
+        """Withdraw only the matching intent that has not begun any removal."""
+        from ._compaction import _publish
+
+        with self.access(write=True) as state:
+            name = "cleanup.json"
+            intent = self.read(name)
+            if (intent is None or intent.get("cleanup") != token or intent.get("state") != "removing"
+                    or intent.get("removed_paths") != [] or intent.get("removing_path") is not None):
+                raise WorkflowError("Cleanup intent changed before withdrawal")
+            if state.document["phase"] == "individual":
+                # Invalidate derived observations before changing loose evidence.
+                _publish(self, state)
+                os.unlink(name, dir_fd=state.directory)
+                _files.sync_directory(state.directory)
+            else:
+                remaining = state.document["records"].copy()
+                del remaining[name]
+                _publish(self, state, records=remaining)
+
     def recover_publications(self):
         """Synchronize embedded authority and discard only owned root temporaries.
 

@@ -2,15 +2,25 @@
 
 import json
 from itertools import product
+from pathlib import Path
 import re
 import shlex
 import shutil
+import subprocess
+import sys
+from typing import NamedTuple
 
 from gwf.backends.local import Client, get_socket_path
 
 from support import FIXTURES, LocalBackendTestCase
 import test_graphs
 import test_inspection
+
+
+class CleanupFiles(NamedTuple):
+    workspace: Path
+    source: Path
+    result: Path
 
 
 class SlurmIdentityTests(LocalBackendTestCase):
@@ -240,10 +250,10 @@ class SlurmIdentityTests(LocalBackendTestCase):
         self.assertEqual(self.work_snapshot(*original), original)
         self.assertFalse(list(self.work.rglob("cleanup.json")))
 
-    def failed_completion_cleanup(self):
+    def failed_completion_cleanup(self, fault="error-before-consolidating"):
         env = self.slurm_environment()
         shutil.copy(FIXTURES / "job_fault.py", self.work)
-        (self.work / "job-fault.json").write_text(json.dumps({"compaction_fault": "error-before-consolidating"}))
+        (self.work / "job-fault.json").write_text(json.dumps({"compaction_fault": fault}))
         self.cli("-b", "slurm", "run", env={**env, "GWFLOW_TEST_SLURM_JOB_FAULT": "sample__gwflow_complete"})
         test_graphs.TaskGraphTests.settle(self)
         failed, = (job for job in self.submissions() if "__gwflow_complete__" in job["name"])
@@ -252,11 +262,11 @@ class SlurmIdentityTests(LocalBackendTestCase):
         result = self.work / "results/sample/result.txt"
         self.assertEqual(source.read_bytes(), b"leftright")
         self.assertEqual(result.read_bytes(), b"leftright")
-        return env, failed, workspace, source, result
+        return env, failed, CleanupFiles(workspace, source, result)
 
     def test_ordinary_cleanup_protects_failed_completion_until_recovery(self):
-        env, failed, workspace, source, result = self.failed_completion_cleanup()
-        original = self.work_snapshot(workspace, source, result)
+        env, failed, files = self.failed_completion_cleanup()
+        original = self.work_snapshot(*files)
         history = self.work / "slurm-observations.json"
         expired = json.dumps({"sacct": {failed["id"]: {"missing": True}}})
         history.write_text(expired)
@@ -274,16 +284,16 @@ class SlurmIdentityTests(LocalBackendTestCase):
         self.assert_cleanup_preserved(original)
 
         history.write_text(expired)
-        result.write_bytes(b"damaged")
+        files.result.write_bytes(b"damaged")
         self.assertIn("keep work for retry or repair", self.cli("-b", "local", "clean", "sample", "--delete", env=env))
-        self.assertEqual(source.read_bytes(), b"leftright")
-        self.assertIn("1 removed", self.cli("-b", "local", "clean", "--attempt", workspace.name, "--delete", env=env))
-        self.assertFalse(workspace.exists())
-        self.assertEqual(result.read_bytes(), b"damaged")
+        self.assertEqual(files.source.read_bytes(), b"leftright")
+        self.assertIn("1 removed", self.cli("-b", "local", "clean", "--attempt", files.workspace.name, "--delete", env=env))
+        self.assertFalse(files.workspace.exists())
+        self.assertEqual(files.result.read_bytes(), b"damaged")
 
     def test_ordinary_cleanup_rechecks_failed_completion_before_workspace_removal(self):
-        env, failed, workspace, source, result = self.failed_completion_cleanup()
-        original = self.work_snapshot(workspace, source, result)
+        env, failed, files = self.failed_completion_cleanup()
+        original = self.work_snapshot(*files)
         for backend in ("slurm", "local"):
             with self.subTest(backend=backend):
                 self.assertIn("1 eligible", self.cli("-b", backend, "clean", "sample", env=env))
@@ -297,16 +307,39 @@ class SlurmIdentityTests(LocalBackendTestCase):
                 (self.work / "slurm-observations.json").unlink()
                 self.assert_cleanup_preserved(original)
 
-        moved = workspace.rename(self.work / "saved-workspace")
-        workspace.mkdir()
+        moved = files.workspace.rename(self.work / "saved-workspace")
+        files.workspace.mkdir()
         report = self.cli("-b", "slurm", "clean", "sample", "--delete", env=env, success=False)
         self.assertIn("Disposable directory ownership changed", report)
-        workspace.rmdir()
-        moved.rename(workspace)
+        files.workspace.rmdir()
+        moved.rename(files.workspace)
         self.assert_cleanup_preserved(original)
         self.assertIn("1 removed", self.cli("-b", "slurm", "clean", "sample", "--delete", env=env))
-        self.assertFalse(workspace.exists())
-        self.assertEqual(result.read_bytes(), b"leftright")
+        self.assertFalse(files.workspace.exists())
+        self.assertEqual(files.result.read_bytes(), b"leftright")
+
+    def test_ordinary_cleanup_protects_repair_when_inactivity_changes_during_intent_publication(self):
+        env, failed, files = self.failed_completion_cleanup("error-during-deletion")
+        original = self.work_snapshot(*files)
+        history = self.work / "slurm-observations.json"
+        release = self.work / "cleanup-release"
+        with subprocess.Popen(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "gate_cleanup", "sample",
+             "-b", "slurm", "clean", "sample", "--delete"],
+            cwd=self.work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as cleaner:
+            try:
+                self.wait_for((self.work / "cleanup-held").exists)
+                history.write_text(json.dumps({"sacct": {failed["id"]: {"missing": True}}}))
+            finally:
+                release.touch()
+            stdout, stderr = cleaner.communicate(timeout=20)
+        self.assertNotEqual(cleaner.returncode, 0, stdout + stderr)
+        self.assertIn("Blocked — unresolved submission: " + failed["name"], stdout)
+        self.assertEqual(self.work_snapshot(*original), original)
+        history.unlink()
+        files.result.unlink()
+        self.assertRegex(self.cli("-b", "slurm", "run", "sample", "--dry-run", env=env), r"Task sample\s+Repair\s+")
 
     def test_explicit_cleanup_protects_failed_slurm_work_until_recovery(self):
         env, failed = self.fail_slurm_computation(lose_ack=True)

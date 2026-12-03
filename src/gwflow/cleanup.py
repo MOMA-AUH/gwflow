@@ -20,6 +20,7 @@ class CleanupObservation:
     paths_error: str = ""
     removed_paths: list[str] = field(default_factory=list)
     removing_path: str | None = None
+    protected_by_activity: bool = False
 
     @property
     def outcome(self):
@@ -30,17 +31,6 @@ class CleanupObservation:
         return self.action
 
 
-def _keep_incomplete_work(store, observation):
-    try:
-        if store.completed(observation.attempt):
-            return False
-    except (WorkflowError, OSError):
-        pass
-    observation.action = "keep"
-    observation.reason = "Completion or retained results are invalid; keep work for retry or repair"
-    return True
-
-
 def observe(store, attempt, backend, ctx, *, explicit=False):
     observation = CleanupObservation(attempt, "keep", "incomplete computation or results", explicit=explicit)
     try:
@@ -48,6 +38,7 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
         if not explicit and store.recorded_current(attempt["task"])["attempt"] != attempt["attempt"]:
             observation.reason = "superseded attempt; default cleanup keeps older work"
             return observation
+        observation.protected_by_activity = True
         jobs = admission.activity(store, attempt, backend, ctx)
         uncertain = [job.submission for job in jobs if job.state == "uncertain"]
         active = [job.submission for job in jobs if job.state == "active"]
@@ -59,8 +50,15 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
                 observation.action = "blocked"
             observation.reason = "active work: " + ", ".join(active)
             return observation
-        if not explicit and _keep_incomplete_work(store, observation):
-            return observation
+        observation.protected_by_activity = False
+        if not explicit:
+            try:
+                completed = store.completed(attempt)
+            except (WorkflowError, OSError):
+                completed = False
+            if not completed:
+                observation.reason = "Completion or retained results are invalid; keep work for retry or repair"
+                return observation
         record = store.cleanup_record(attempt)
         workspace = store.workspace(attempt)
         identity = store.workspace_identity(attempt)
@@ -118,20 +116,21 @@ def remove(store, observation, ctx):
             store.publish(attempt, "cleanup.json", "cleanup", state=state,
                           removed_paths=progress, removing_path=pending, **fields)
 
+        if not observation.explicit:
+            publish()
         for path, identity in observation.directories.items():
             store.validate_roots()
             if _files.exists(path):
                 rechecked = recheck()
                 if rechecked.action != "eligible":
+                    if rechecked.protected_by_activity and not observation.explicit and record is None and not progress:
+                        # This invocation published the intent and has not begun
+                        # any removal. Its refusal leaves Repair available.
+                        store.validate_roots()
+                        store.records(attempt).withdraw_cleanup_intent(token)
                     observation.action, observation.reason = rechecked.action, rechecked.reason
                     observation.paths_error = rechecked.paths_error
                     return observation
-                if not observation.explicit and not progress:
-                    # The intent gives up Repair sources. Establish inactivity
-                    # first, then verify the retained results after publication.
-                    publish()
-                    if _keep_incomplete_work(store, observation):
-                        return observation
                 pending = path
                 publish()
                 observation.removing_path = path
