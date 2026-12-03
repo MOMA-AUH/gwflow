@@ -18,11 +18,14 @@ import test_managed_recovery
 class FreshAttemptTests(LocalBackendTestCase):
     settle = test_managed.ManagedCliTests.settle
     inject = test_managed_recovery.ManagedCoordinationTests.inject
-    def configure_workflow(self, consumer_command="cat {source} > {out}"):
+    def configure_workflow(self, consumer_command="cat {source} > {out}", *, consumer=True,
+                           producer_prefixes=None, completion_defaults=None):
         trace = shlex.quote(str(self.work / "trace"))
-        declaration = TASK_FACTORY + "from gwflow import Task, Workflow, shell\ngwf = Workflow()\n"
+        options = f"completion_defaults={completion_defaults!r}" if completion_defaults is not None else ""
+        declaration = TASK_FACTORY + f"from gwflow import Task, Workflow, shell\ngwf = Workflow({options})\n"
         for name in ("a", "b"):
             command = f"echo {name} >> {trace}; printf {name} > private.txt; touch -m -d @946684800 private.txt"
+            command = (producer_prefixes or {}).get(name, "") + command
             declaration += (
                 "task = empty_task(inputs=[])\n"
                 "target = task.target('compute', inputs=[], outputs=['private.txt'])\n"
@@ -30,13 +33,14 @@ class FreshAttemptTests(LocalBackendTestCase):
                 "task.retain('value', source=target.output('private.txt'), path='result.txt')\n"
                 f"{name} = gwf.task(task, alias={name!r})\n"
             )
-        declaration += (
-            "task = empty_task(inputs=[a.outputs['value']])\n"
-            "target = task.target('compute', inputs=task.inputs, outputs=['copy.txt'])\n"
-            f"target << shell({'echo c >> ' + trace + '; ' + consumer_command!r}, source=a.outputs['value'], out=target.output('copy.txt'))\n"
-            "task.retain('value', source=target.output('copy.txt'), path='result.txt')\n"
-            "gwf.task(task, alias='c')\n"
-        )
+        if consumer:
+            declaration += (
+                "task = empty_task(inputs=[a.outputs['value']])\n"
+                "target = task.target('compute', inputs=task.inputs, outputs=['copy.txt'])\n"
+                f"target << shell({'echo c >> ' + trace + '; ' + consumer_command!r}, source=a.outputs['value'], out=target.output('copy.txt'))\n"
+                "task.retain('value', source=target.output('copy.txt'), path='result.txt')\n"
+                "gwf.task(task, alias='c')\n"
+            )
         (self.work / "workflow.py").write_text(declaration)
 
     def attempts(self, *, success=True):

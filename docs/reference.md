@@ -1493,7 +1493,13 @@ completion under the same attempt once activity and uncertainty checks permit it
 The retry rechecks inputs, outputs, producers, and definitions. Valid computation
 and installed results are preserved. A known scheduler failure or cancellation
 still requires retry, even if the worker published compacted records before it
-stopped. Compaction is automatic, with no opt-out or maintenance command.
+stopped. With either backend selected, gwflow checks the admitting Slurm
+scheduler for the exact completion Submission. A local consumer waits for a
+successful completion retry. While Slurm still reports the completion job as
+active, local execution is blocked because the local scheduler cannot attach a
+dependency to it. Once Slurm history expires, valid checked Completion and
+successful compaction can establish Reuse. Compaction is automatic, with no
+opt-out or maintenance command.
 
 Results and bookkeeping must survive work removal. An unchanged completed Task
 can be reused without its work. A subsequent fresh attempt recreates an absent

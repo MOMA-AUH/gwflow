@@ -375,8 +375,8 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal[
                             if store.exists(attempt, "admissions"):
                                 raise WorkflowError("Task initialization is not ready but has submission evidence")
                         observation.work_present = _files.exists(store.workspace(attempt))
-                        jobs = (admission.observe_for_submission(store, attempt, backend, ctx) if check_retry_eligibility
-                                else admission.observe(store, attempt, backend, ctx.backend))
+                        jobs = admission.observe_for_plan(store, attempt, backend, ctx,
+                                                          for_submission=check_retry_eligibility)
                         finishing = jobs["gwflow_complete"]
                         observation.submissions = jobs
                         observation.observations_available = True
@@ -396,6 +396,8 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal[
                                                     ", ".join(item.submission for item in superseded))
                         if uncertain:
                             raise InspectionBlocker("submission_unresolved", "unresolved submission: " + ", ".join(uncertain))
+                        if check_retry_eligibility:
+                            admission.require_compatible_activity(jobs, ctx.backend)
                         change = definition_change(store, observation, observations_by_name,
                                                    force_option="--force" if force and name in selected_names else None,
                                                    initializing=initializing)
