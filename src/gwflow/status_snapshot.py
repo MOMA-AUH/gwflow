@@ -4,7 +4,6 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
-import signal
 import time
 
 import click
@@ -81,13 +80,6 @@ def capture_snapshot(ctx, destination, selectors):
 
 
 if __name__ == "__main__":
-    # This transport command exists only in the inspection child, not in the
-    # public CLI. Loading goes through the same context and error handling.
-    from .cli import main
-    # Let context managers remove owned acquisition files and release locks.
-    # The parent still kills the process group if authored code will not stop.
-    def interrupted(signum, frame):
-        raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, interrupted)
-    main.add_command(capture)
-    main()
+    from .cli import inspection_main
+
+    inspection_main(capture)

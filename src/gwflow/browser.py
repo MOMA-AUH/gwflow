@@ -1188,7 +1188,7 @@ class StatusBrowser(App[int]):
 
 
 def run_browser(ctx, selectors, statuses, details):
-    options = ["--file", f"{ctx.workflow_file}:{ctx.workflow_obj}", "--backend", ctx.backend]
+    options = ctx.inspection_options()
     root = click.get_current_context().find_root()
     if root.get_parameter_source("verbose") == click.core.ParameterSource.COMMANDLINE:
         options.extend(("--verbose", root.params["verbose"]))

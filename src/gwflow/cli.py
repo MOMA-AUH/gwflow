@@ -4,6 +4,7 @@ from contextlib import ExitStack, nullcontext
 from importlib.metadata import entry_points, version
 import logging
 import os
+import signal
 from pathlib import Path
 import sys
 import time
@@ -34,7 +35,7 @@ from .wait import wait
               help="Backend used to run workflow.")
 @click.option("-v", "--verbose", type=click.Choice(("warning", "debug", "info", "error")), default="info")
 @click.pass_context
-def main(ctx, file, backend, verbose):
+def main(ctx, file, backend, verbose, resolved_workflow=None):
     """Run and inspect managed Tasks. Use COMMAND --help for command options.
 
     NO_COLOR disables static colors while retaining layout and bars. --verbose
@@ -52,20 +53,23 @@ def main(ctx, file, backend, verbose):
         ctx.obj.callback(os.dup2, 2, 1)
         ctx.obj.callback(sys.stdout.flush)
     with diagnostics_on_stderr() if separate_diagnostics else nullcontext():
-        configure_context(ctx, file, backend, verbose)
+        configure_context(ctx, file, backend, verbose, resolved_workflow)
 
 
-def configure_context(ctx, file, backend, verbose):
+def configure_context(ctx, file, backend, verbose, resolved_workflow):
     # Importing gwf.cli executes backend and command plugins. Waiting owns that
     # work in its inspection child, including any descendants the imports start.
     from gwf.cli import LOGGING_FORMATS, get_level
 
     logging.basicConfig(level=get_level(verbose), format=LOGGING_FORMATS[verbose], handlers=[DiagnosticHandler()])
-    try:
-        path, obj_name = find_workflow(file)
-    except FileNotFoundError:
-        filename, _, obj_name = file.partition(":")
-        path, obj_name = Path(filename).absolute(), obj_name or "gwf"
+    if resolved_workflow is None:
+        try:
+            path, obj_name = find_workflow(file)
+        except FileNotFoundError:
+            filename, _, obj_name = file.partition(":")
+            path, obj_name = Path(filename).absolute(), obj_name or "gwf"
+    else:
+        path, obj_name = resolved_workflow
     working_dir = path.parent.resolve() if path.is_file() else Path.cwd()
     settings = FileConfig.load(working_dir / ".gwfconf.json")
     # Keep explicit settings writable and leave ordinary gwf's defaults alone.
@@ -84,3 +88,14 @@ for command in (run, status, logs, cancel, recover, clean_work, config, workers,
 def console_main():
     with ExitStack() as shutdown:
         main(obj=shutdown)
+
+
+def inspection_main(capture):
+    """Run a disposable inspection with either discovery or an already selected workflow."""
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, interrupted)
+    click.option("--resolved-workflow", type=(click.Path(path_type=Path), str))(main)
+    main.add_command(capture)
+    main()
