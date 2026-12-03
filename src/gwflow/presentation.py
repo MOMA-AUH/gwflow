@@ -638,6 +638,7 @@ class Report:
 
     def cancellations(self, name, attempt, outcomes, *, removed="", details=False, interrupted=False, total=None):
         descriptions = {
+            "foreign_active": "Active on the admitting Slurm backend. Select it with '-b slurm' before 'cancel'.",
             "recorded_success": "Recorded successful work; live state unavailable.",
             "recorded_failure": "Recorded failure; live state unavailable.",
             "not_admitted": "Not admitted",

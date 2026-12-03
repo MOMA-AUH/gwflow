@@ -350,16 +350,24 @@ def cancellation_admissions(store, attempt):
 
 
 @_observations.observation()
-def observe_cancellation(store, attempt, candidate, backend, name):
+def observe_cancellation(store, attempt, candidate, backend, ctx):
     """Resolve one admission even when its live state is unavailable."""
     if candidate.error is not None:
         raise candidate.error
-    item = _observe(store, attempt, backend, name, {candidate.local: candidate.intent},
+    item = _observe(store, attempt, backend, ctx.backend, {candidate.local: candidate.intent},
                     tolerate_state_errors=True, historical=candidate.historical)[candidate.local]
+    if ctx.backend == "local" and item.intent and item.intent["backend"] == {"name": "slurm"}:
+        observations = [item]
+        active_names, _ = _refresh_slurm_observations(store, attempt, observations, ctx,
+                                                     historical=candidate.historical, allow_missing_accounting=True)
+        item, = observations
+        if item.state == "active" or item.submission in active_names:
+            item.state = "active"
+            return item
     if candidate.historical and item.state not in ("complete", "pending"):
         # Recovery's inactivity assertion cannot resolve conflicting or missing
         # cancellation identities, even when it classified an unknown job failed.
-        require_cancellation_identity(backend, name, item)
+        require_cancellation_identity(backend, ctx.backend, item)
     return item
 
 
