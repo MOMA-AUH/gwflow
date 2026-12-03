@@ -18,6 +18,7 @@ class SlurmCompletionTests(LocalBackendTestCase):
     slurm_environment = test_managed_recovery.ManagedCoordinationTests.slurm_environment
     overrides = test_slurm_identity.SlurmIdentityTests.overrides
     submissions = test_slurm_identity.SlurmIdentityTests.submissions
+    requests = test_slurm_identity.SlurmIdentityTests.requests
 
     def completed_producer(self):
         env = self.slurm_environment()
@@ -65,6 +66,90 @@ class SlurmCompletionTests(LocalBackendTestCase):
                     self.assertEqual(result.returncode, exit_code, result.stderr)
                     self.assertIn(diagnostic, result.stderr)
                     self.assertEqual(result.stdout, "")
+
+    def test_only_slurm_can_cancel_a_still_active_compacted_completion(self):
+        env, completion = self.completed_producer()
+        self.overrides(completion, completion["name"], "COMPLETING")
+        retained = self.work / "results/a/result.txt"
+        self.assertEqual(retained.read_bytes(), b"a")
+        for options in (["--dry-run"], []):
+            with self.subTest(local=options):
+                result = self.cli_result("-b", "local", "cancel", "a", *options, env=env, success=False)
+                self.assertIn(completion["name"], result.stdout)
+                self.assertIn("active", result.stdout)
+                self.assertIn("-b slurm", result.stdout)
+                self.assertEqual(self.requests(), [])
+
+        preview = self.cli("-b", "slurm", "cancel", "a", "--dry-run", env=env)
+        self.assertIn("Would send 1 cancellation request", preview)
+        self.assertIn(completion["name"], preview)
+        self.assertEqual(self.requests(), [])
+        receipt = self.cli("-b", "slurm", "cancel", "a", env=env)
+        self.assertIn("1 cancellation request accepted; jobs may still be stopping", receipt)
+        self.assertIn(completion["name"], receipt)
+        request, = self.requests()
+        self.assertEqual(request["id"], completion["id"])
+        self.assertIn("--ctld", request["args"])
+        self.assertIn("--name=" + completion["name"], request["args"])
+        self.assertEqual(retained.read_bytes(), b"a")
+
+    def test_local_cancel_continues_to_address_local_jobs_in_a_mixed_selection(self):
+        held, release = (self.work / name for name in ("b-held", "b-release"))
+        gate = f"touch {shlex.quote(str(held))}; while [ ! -e {shlex.quote(str(release))} ]; do sleep .05; done; "
+        self.configure_workflow(producer_prefixes={"b": gate})
+        self.addCleanup(release.touch)
+        env, foreign = self.completed_producer()
+        self.overrides(foreign, foreign["name"], "COMPLETING")
+        self.cli("-b", "local", "run", "b", env=env)
+        self.wait_for(held.exists)
+        compute = self.status("local", "b", env)["jobs"][1]["submission_name"]
+        result = self.cli_result("-b", "local", "cancel", "a", "b", env=env, success=False)
+        self.assertIn(foreign["name"], result.stdout)
+        self.assertIn("-b slurm", result.stdout)
+        self.assertIn(compute, result.stdout)
+        self.assertIn("Cancellation requested", result.stdout)
+        self.wait_for(lambda: self.status("local", "b", env)["jobs"][1]["state"] == "canceled")
+        self.assertEqual(self.requests(), [])
+        self.assertEqual((self.work / "results/a/result.txt").read_bytes(), b"a")
+
+    def test_local_cancel_reports_an_earlier_slurm_completion_only_while_active(self):
+        env, earlier = self.completed_producer()
+        self.overrides(earlier, earlier["name"], "CANCELLED")
+        self.cli("-b", "slurm", "run", "a", env=env)
+        self.finish()
+        inactive = self.cli("-b", "local", "cancel", "a", env=env)
+        self.assertIn("No admitted work to cancel", inactive)
+        self.overrides(earlier, earlier["name"], "COMPLETING")
+        result = self.cli_result("-b", "local", "cancel", "a", env=env, success=False)
+        self.assertIn(earlier["name"], result.stdout)
+        self.assertIn("-b slurm", result.stdout)
+        self.assertEqual(self.requests(), [])
+
+    def test_local_cancel_keeps_conflicting_slurm_identities_unresolved(self):
+        env, completion = self.completed_producer()
+        (self.work / "slurm-observations.json").write_text(json.dumps({
+            "squeue": {completion["id"]: {"state": "COMPLETING"}},
+            "sacct": {completion["id"]: {"name": "another-submission"}}}))
+        result = self.cli_result("-b", "local", "cancel", "a", env=env, success=False)
+        self.assertIn("Unresolved job identity", result.stdout)
+        self.assertIn(completion["name"], result.stdout)
+        self.assertNotIn("Active on the admitting Slurm backend", result.stdout)
+        self.assertEqual(self.requests(), [])
+
+    def test_local_cancel_batches_slurm_observations_when_tracking_is_lost(self):
+        env = self.slurm_environment()
+        self.cli("-b", "slurm", "run", "a", "b", env=env)
+        self.finish()
+        (self.work / ".gwf/slurm-backend-tracked.json").write_text("{}")
+        env["GWFLOW_TEST_RECORD_SLURM_QUERIES"] = "1"
+        preview = self.cli("-b", "local", "cancel", "a", "b", "--dry-run", env=env)
+        self.assertEqual(preview.count("No admitted work to cancel"), 2)
+        queries = list(map(json.loads, (self.work / "slurm-queries.jsonl").read_text().splitlines()))
+        self.assertEqual(sum(query["command"] == "squeue" for query in queries), 1, queries)
+        accounting = [query["args"] for query in queries if query["command"] == "sacct"]
+        self.assertLessEqual(len(accounting), 2, queries)
+        queried_ids = [job_id for args in accounting for job_id in args[args.index("--jobs") + 1].split(",")]
+        self.assertCountEqual(queried_ids, [job["id"] for job in self.submissions()])
 
     def test_local_consumer_waits_for_the_completion_only_retry(self):
         # Leave one core free for the consumer, while a two-core completion

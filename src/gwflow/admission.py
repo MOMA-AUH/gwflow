@@ -349,13 +349,37 @@ def cancellation_admissions(store, attempt):
     return selected
 
 
+def prepare_cancellation_observations(store, attempt, candidates, backend, ctx):
+    """Batch Slurm IDs on the admitting scheduler, including after tracking loss."""
+    foreign_slurm = None
+    if ctx.backend == "local" and any(item.intent and item.intent["backend"] == {"name": "slurm"}
+                                      for item in candidates):
+        try:
+            foreign_slurm = _admitting_slurm(ctx)
+        except (BackendError, OSError) as error:
+            report_error(error, "Observing the admitting Slurm backend")
+    prepare_slurm_observations(store, attempt, (item.intent for item in candidates), foreign_slurm or backend)
+    return foreign_slurm
+
+
 @_observations.observation()
-def observe_cancellation(store, attempt, candidate, backend, name):
+def observe_cancellation(store, attempt, candidate, backend, name, foreign_slurm):
     """Resolve one admission even when its live state is unavailable."""
     if candidate.error is not None:
         raise candidate.error
-    item = _observe(store, attempt, backend, name, {candidate.local: candidate.intent},
-                    tolerate_state_errors=True, historical=candidate.historical)[candidate.local]
+    observer, observer_name = backend, name
+    if foreign_slurm is not None and candidate.intent and candidate.intent["backend"] == {"name": "slurm"}:
+        observer, observer_name = foreign_slurm, "slurm"
+    item = _observe(store, attempt, observer, observer_name, {candidate.local: candidate.intent},
+                    tolerate_state_errors=True, historical=candidate.historical,
+                    allow_missing_accounting=observer is not backend)[candidate.local]
+    if observer is not backend:
+        if item.state == "uncertain" and item.submission in observer.ops.active_queue_names:
+            raise WorkflowError("Slurm cannot verify the job ID for this active Submission name")
+        # A verified Slurm observation covers earlier Submissions as well.
+        # Only the selected backend may receive a cancellation request.
+        if item.backend_state != BackendStatus.UNKNOWN:
+            return item
     if candidate.historical and item.state not in ("complete", "pending"):
         # Recovery's inactivity assertion cannot resolve conflicting or missing
         # cancellation identities, even when it classified an unknown job failed.
@@ -500,6 +524,11 @@ def _mark_unresolved_slurm_failures(store, attempt, observations):
             item.state = "uncertain"
 
 
+def _admitting_slurm(ctx):
+    return _observations.resource(("slurm-activity", ctx.working_dir),
+                                  lambda: create_backend("slurm", ctx.working_dir, ctx.config))
+
+
 def _refresh_slurm_observations(store, attempt, observations, ctx, *, historical=False, allow_missing_accounting=False):
     # Checked output can exist while Slurm is still finishing the Submission.
     jobs = [(index, item) for index, item in enumerate(observations)
@@ -507,8 +536,7 @@ def _refresh_slurm_observations(store, attempt, observations, ctx, *, historical
     if not jobs:
         return set(), None
     try:
-        slurm = _observations.resource(("slurm-activity", ctx.working_dir),
-                                       lambda: create_backend("slurm", ctx.working_dir, ctx.config))
+        slurm = _admitting_slurm(ctx)
         prepare_slurm_observations(store, attempt, (item.intent for _, item in jobs), slurm)
     except (BackendError, OSError) as error:
         return set(), error

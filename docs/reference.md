@@ -1123,6 +1123,11 @@ evidence is reported as confirmed inactivity. Missing live state can still
 permit a request when the recorded submission and backend job identity are
 known and consistent. Conflicting or unresolved identities receive no request.
 
+If you select the local backend and Slurm reports a selected Submission as
+active, the report identifies that Submission and both preview and cancellation
+exit nonzero. Use `gwflow -b slurm cancel TASK --dry-run` to preview its
+cancellation on Slurm. A mixed selection still addresses eligible local jobs.
+
 Managed local workers stop each selected job's command and descendant processes
 before reporting cancellation as complete. This includes commands inside
 containers. The job remains active while termination is underway. If the worker

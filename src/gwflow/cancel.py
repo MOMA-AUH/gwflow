@@ -7,7 +7,7 @@ import click
 from gwf.backends import BackendStatus
 from gwf.core import pass_context
 
-from . import admission
+from . import _observations, admission
 from .backends import create_backend
 from .activity import activity
 from .diagnostics import report_error
@@ -26,7 +26,7 @@ class CancellationOutcome:
 
     @property
     def failed(self):
-        return self.state in ("unresolved", "failed")
+        return self.state in ("foreign_active", "unresolved", "failed")
 
     @property
     def diagnostic(self):
@@ -66,14 +66,14 @@ def cancel(ctx, selectors, dry_run, details, plain):
             totals = {}
             interrupted = False
             try:
-                with activity("Waiting for scheduler..."), connection as backend:
+                with activity("Waiting for scheduler..."), connection as backend, _observations.observation():
                     for name in sorted(selected):
                         attempt = attempts.get(name)
                         outcomes = outcomes_by_task[name] = []
                         if attempt is not None:
                             candidates = admission.cancellation_admissions(store, attempt)
                             totals[name] = len(candidates)
-                            outcomes.extend(cancel_jobs(store, attempt, candidates, backend, ctx.backend, dry_run))
+                            outcomes.extend(cancel_jobs(store, attempt, candidates, backend, ctx, dry_run))
                         errors += sum(item.failed for item in outcomes)
             except BaseException:
                 interrupted = True
@@ -90,21 +90,24 @@ def cancel(ctx, selectors, dry_run, details, plain):
     except OSError as error:
         raise click.ClickException(str(error)) from error
     if errors:
-        raise click.ClickException(f"Cancellation incomplete: {errors} unresolved jobs or failed requests.")
+        raise click.ClickException(f"Cancellation incomplete: {errors} job{'s' if errors != 1 else ''} could not be addressed.")
 
 
-def cancel_jobs(store, attempt, candidates, backend, backend_name, dry_run):
+def cancel_jobs(store, attempt, candidates, backend, ctx, dry_run):
     """Yield each observed or requested outcome without changing Task records."""
     name = attempt["task"]
-    admission.prepare_slurm_observations(store, attempt, (item.intent for item in candidates), backend)
+    foreign_slurm = admission.prepare_cancellation_observations(store, attempt, candidates, backend, ctx)
     for candidate in candidates:
         local = candidate.local
         try:
-            item = admission.observe_cancellation(store, attempt, candidate, backend, backend_name)
+            item = admission.observe_cancellation(store, attempt, candidate, backend, ctx.backend, foreign_slurm)
         except Exception as error:
             report_error(error, f"Observing {name}__{local}")
             yield CancellationOutcome(local, "unresolved",
                                       admission.cancellation_diagnostic_identity(store, attempt, candidate), str(error))
+            continue
+        if item.state == "active" and item.intent["backend"] != admission.backend_identity(backend, ctx.backend):
+            yield CancellationOutcome(local, "foreign_active", item)
             continue
         if item.state in ("complete", "failed", "cancelled", "pending"):
             if item.backend_state in (BackendStatus.COMPLETED, BackendStatus.FAILED, BackendStatus.CANCELLED):
@@ -118,7 +121,7 @@ def cancel_jobs(store, attempt, candidates, backend, backend_name, dry_run):
             yield CancellationOutcome(local, state, item)
             continue
         try:
-            admission.require_cancellation_identity(backend, backend_name, item)
+            admission.require_cancellation_identity(backend, ctx.backend, item)
         except Exception as error:
             report_error(error, f"Identifying {name}__{local}")
             yield CancellationOutcome(local, "unresolved", item, str(error))
@@ -129,7 +132,7 @@ def cancel_jobs(store, attempt, candidates, backend, backend_name, dry_run):
         outcome = CancellationOutcome(local, "unconfirmed", item)
         yield outcome
         try:
-            admission.request_cancellation(backend, backend_name, item)
+            admission.request_cancellation(backend, ctx.backend, item)
         except Exception as error:
             report_error(error, f"Canceling {name}__{local}")
             outcome.state, outcome.reason = "failed", str(error)
