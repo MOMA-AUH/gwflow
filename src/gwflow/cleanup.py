@@ -1,9 +1,11 @@
 """Observe and durably remove eligible owned disposable Task storage."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
+from gwf.backends.exceptions import BackendError
 from gwf.exceptions import WorkflowError
 
 from . import _files, admission
@@ -20,6 +22,7 @@ class CleanupObservation:
     paths_error: str = ""
     removed_paths: list[str] = field(default_factory=list)
     removing_path: str | None = None
+    protected_by_activity: bool = False
 
     @property
     def outcome(self):
@@ -37,7 +40,11 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
         if not explicit and store.recorded_current(attempt["task"])["attempt"] != attempt["attempt"]:
             observation.reason = "superseded attempt; default cleanup keeps older work"
             return observation
-        jobs = admission.activity(store, attempt, backend, ctx, check_failed_inactivity=explicit)
+        observation.protected_by_activity = True
+        connection = (nullcontext(backend) if backend is not None
+                      else create_backend(ctx.backend, ctx.working_dir, ctx.config))
+        with connection as scheduler:
+            jobs = admission.activity(store, attempt, scheduler, ctx)
         uncertain = [job.submission for job in jobs if job.state == "uncertain"]
         active = [job.submission for job in jobs if job.state == "active"]
         if uncertain:
@@ -48,6 +55,7 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
                 observation.action = "blocked"
             observation.reason = "active work: " + ", ".join(active)
             return observation
+        observation.protected_by_activity = False
         if not explicit:
             try:
                 completed = store.completed(attempt)
@@ -76,7 +84,7 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
             observation.action = "eligible"
             observation.reason = ("explicitly selected inactive attempt" if explicit else
                                   "checked Completion and retained results; no active work")
-    except (WorkflowError, OSError) as error:
+    except (WorkflowError, BackendError, OSError) as error:
         observation.action, observation.reason = "blocked", str(error)
     finally:
         if observation.action in ("keep", "blocked"):
@@ -90,8 +98,7 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
 def remove(store, observation, ctx):
     """Keep invocation receipts visible even when removal cannot finish."""
     def recheck():
-        with create_backend(ctx.backend, ctx.working_dir, ctx.config) as backend:
-            return observe(store, observation.attempt, backend, ctx, explicit=observation.explicit)
+        return observe(store, observation.attempt, None, ctx, explicit=observation.explicit)
 
     try:
         checked = recheck()
@@ -114,14 +121,17 @@ def remove(store, observation, ctx):
                           removed_paths=progress, removing_path=pending, **fields)
 
         if not observation.explicit:
-            # Default cleanup rechecks retained results after publishing intent.
-            # Explicit cleanup first establishes inactivity at the directory check.
             publish()
         for path, identity in observation.directories.items():
             store.validate_roots()
             if _files.exists(path):
                 rechecked = recheck()
                 if rechecked.action != "eligible":
+                    if rechecked.protected_by_activity and not observation.explicit and record is None and not progress:
+                        # This invocation published the intent and has not begun
+                        # any removal. Its refusal leaves Repair available.
+                        store.validate_roots()
+                        store.records(attempt).withdraw_cleanup_intent(token)
                     observation.action, observation.reason = rechecked.action, rechecked.reason
                     observation.paths_error = rechecked.paths_error
                     return observation

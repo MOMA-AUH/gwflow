@@ -1712,7 +1712,9 @@ match checked Completion and whose jobs are inactive. Failed, partial, supersede
 transferring, and repairable work is kept. Active jobs are skipped; unresolved
 submissions and insufficient ownership cause requested deletion to fail. A prior
 preview does not authorize a later deletion: ownership, result validity, and
-activity are checked again under the same frontend guard as submission.
+activity are checked again under the same frontend guard as submission. If
+cleanup cannot establish inactivity before it removes the first directory,
+a new deletion request leaves the work available for Repair.
 
 Deletion reports count work removed in this invocation separately from already
 removed, kept, and blocked/failed attempts. An initial refusal removes nothing.
@@ -1760,8 +1762,9 @@ external inputs, retained results, and required bookkeeping survive. Interrupted
 explicit cleanup resumes by repeating the same `--attempt` selection with
 `--delete`, even if the attempt is no longer current.
 
-For a failed Slurm Submission, explicit cleanup checks the admitting scheduler
-even when you select the local backend. If Slurm cannot verify the exact
+For a failed Slurm Submission, both default and explicit cleanup consult the
+admitting scheduler during preview and again before removal. This also applies
+when you select the local backend. If Slurm cannot verify the exact
 Submission's terminal state, cleanup requires a recorded recovery for that
 Submission. For the current attempt, use `gwflow recover TASK` after independently
 confirming whole-Task inactivity. A later observation of queued or running work
