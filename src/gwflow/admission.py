@@ -425,26 +425,25 @@ def require_completed_producer(store, attempt, completion, ctx):
 
 
 @_observations.observation()
-def activity(store, attempt, backend, ctx, *, check_failed_inactivity=False):
+def activity(store, attempt, backend, ctx):
     ops = getattr(backend, "ops", None)
     selected_slurm = isinstance(ops, ManagedSlurmOps)
     jobs = observe(store, attempt, backend, ctx.backend, check_admitting_local=True,
-                   allow_missing_accounting=check_failed_inactivity)
+                   allow_missing_accounting=True)
     earlier = _superseded_observations(store, attempt, backend, ctx.backend, check_admitting_local=True,
-                                       allow_missing_accounting=check_failed_inactivity)
+                                       allow_missing_accounting=True)
     observations = [*jobs.values(), *earlier]
     if selected_slurm:
-        error = ops.query_error if check_failed_inactivity else None
+        error = ops.query_error
     else:
         _, error = _refresh_slurm_observations(store, attempt, observations, ctx,
-                                               allow_missing_accounting=check_failed_inactivity)
-    if check_failed_inactivity:
-        _mark_unresolved_slurm_failures(store, attempt, observations)
+                                               allow_missing_accounting=True)
+    _mark_unresolved_slurm_failures(store, attempt, observations)
     if error is not None:
         slurm_jobs = [item for item in observations if item.intent and item.intent["backend"] == {"name": "slurm"}]
         # A failed accounting batch cannot overrule the verified live queue,
         # other batches, or a recovery receipt for the exact failed Submission.
-        use_job_evidence = (check_failed_inactivity and isinstance(error, SlurmAccountingUnavailable)
+        use_job_evidence = (isinstance(error, SlurmAccountingUnavailable)
                             and any(item.state in ("failed", "cancelled", "uncertain", "active") for item in slurm_jobs))
         if slurm_jobs and not use_job_evidence:
             raise InspectionBlocker("submission_unresolved", f"Cannot establish activity on the admitting Slurm "
@@ -670,7 +669,7 @@ def consumer_activity(store, backend, ctx, *, producers=None, attempts=None):
                     if producers is None or producer in producers}
         if not bindings:
             continue
-        active = activity(store, attempt, backend, ctx, check_failed_inactivity=True)
+        active = activity(store, attempt, backend, ctx)
         if active:
             for producer, expected in bindings.items():
                 consumers.setdefault((producer, expected), {})[attempt["task"]] = active
@@ -712,7 +711,7 @@ def replacement_activity(store, attempt, backend, ctx, consumers):
         if attempt["attempt"] in checked:
             raise WorkflowError("Cyclic previous-attempt initialization evidence")
         checked.add(attempt["attempt"])
-        jobs = activity(store, attempt, backend, ctx, check_failed_inactivity=True)
+        jobs = activity(store, attempt, backend, ctx)
         observed.submissions.extend(item.submission for item in jobs)
         observed.unresolved |= any(item.state == "uncertain" for item in jobs)
         observed.consumers.update(consumers.get((attempt["task"], attempt["attempt"]), {}))

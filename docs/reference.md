@@ -1760,8 +1760,9 @@ external inputs, retained results, and required bookkeeping survive. Interrupted
 explicit cleanup resumes by repeating the same `--attempt` selection with
 `--delete`, even if the attempt is no longer current.
 
-For a failed Slurm Submission, explicit cleanup checks the admitting scheduler
-even when you select the local backend. If Slurm cannot verify the exact
+For a failed Slurm Submission, both default and explicit cleanup consult the
+admitting scheduler during preview and again before removal. This also applies
+when you select the local backend. If Slurm cannot verify the exact
 Submission's terminal state, cleanup requires a recorded recovery for that
 Submission. For the current attempt, use `gwflow recover TASK` after independently
 confirming whole-Task inactivity. A later observation of queued or running work

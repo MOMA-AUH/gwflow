@@ -240,6 +240,74 @@ class SlurmIdentityTests(LocalBackendTestCase):
         self.assertEqual(self.work_snapshot(*original), original)
         self.assertFalse(list(self.work.rglob("cleanup.json")))
 
+    def failed_completion_cleanup(self):
+        env = self.slurm_environment()
+        shutil.copy(FIXTURES / "job_fault.py", self.work)
+        (self.work / "job-fault.json").write_text(json.dumps({"compaction_fault": "error-before-consolidating"}))
+        self.cli("-b", "slurm", "run", env={**env, "GWFLOW_TEST_SLURM_JOB_FAULT": "sample__gwflow_complete"})
+        test_graphs.TaskGraphTests.settle(self)
+        failed, = (job for job in self.submissions() if "__gwflow_complete__" in job["name"])
+        workspace, = (self.work / "work/sample").iterdir()
+        source, = workspace.rglob("committed/joined.txt")
+        result = self.work / "results/sample/result.txt"
+        self.assertEqual(source.read_bytes(), b"leftright")
+        self.assertEqual(result.read_bytes(), b"leftright")
+        return env, failed, workspace, source, result
+
+    def test_ordinary_cleanup_protects_failed_completion_until_recovery(self):
+        env, failed, workspace, source, result = self.failed_completion_cleanup()
+        original = self.work_snapshot(workspace, source, result)
+        history = self.work / "slurm-observations.json"
+        expired = json.dumps({"sacct": {failed["id"]: {"missing": True}}})
+        history.write_text(expired)
+        for backend, flags in product(("slurm", "local"), ((), ("--delete",))):
+            with self.subTest(backend=backend, flags=flags):
+                report = self.cli("-b", backend, "clean", "sample", *flags, env=env, success=not flags)
+                self.assertIn("Blocked — unresolved submission: " + failed["name"], report)
+                self.assert_cleanup_preserved(original)
+
+        self.assertIn("Resolved submission " + failed["name"], self.cli("-b", "local", "recover", "sample", env=env))
+        self.assertIn("1 eligible", self.cli("-b", "local", "clean", "sample", env=env))
+        self.overrides(failed, failed["name"], "RUNNING")
+        report = self.cli("-b", "local", "clean", "sample", "--delete", env=env)
+        self.assertIn("Kept — active work: " + failed["name"], report)
+        self.assert_cleanup_preserved(original)
+
+        history.write_text(expired)
+        result.write_bytes(b"damaged")
+        self.assertIn("keep work for retry or repair", self.cli("-b", "local", "clean", "sample", "--delete", env=env))
+        self.assertEqual(source.read_bytes(), b"leftright")
+        self.assertIn("1 removed", self.cli("-b", "local", "clean", "--attempt", workspace.name, "--delete", env=env))
+        self.assertFalse(workspace.exists())
+        self.assertEqual(result.read_bytes(), b"damaged")
+
+    def test_ordinary_cleanup_rechecks_failed_completion_before_workspace_removal(self):
+        env, failed, workspace, source, result = self.failed_completion_cleanup()
+        original = self.work_snapshot(workspace, source, result)
+        for backend in ("slurm", "local"):
+            with self.subTest(backend=backend):
+                self.assertIn("1 eligible", self.cli("-b", backend, "clean", "sample", env=env))
+                # Both the initial inspection and the start of deletion see
+                # the exact terminal row. The workspace removal check loses it.
+                (self.work / "slurm-observations-after-second-sacct.json").write_text(json.dumps({
+                    "sacct": {failed["id"]: {"missing": True}}}))
+                report = self.cli("-b", backend, "clean", "sample", "--delete", env=env, success=False)
+                self.assertIn("after rechecking", report)
+                self.assertIn("Blocked — unresolved submission: " + failed["name"], report)
+                (self.work / "slurm-observations.json").unlink()
+                self.assert_cleanup_preserved(original)
+
+        moved = workspace.rename(self.work / "saved-workspace")
+        workspace.mkdir()
+        report = self.cli("-b", "slurm", "clean", "sample", "--delete", env=env, success=False)
+        self.assertIn("Disposable directory ownership changed", report)
+        workspace.rmdir()
+        moved.rename(workspace)
+        self.assert_cleanup_preserved(original)
+        self.assertIn("1 removed", self.cli("-b", "slurm", "clean", "sample", "--delete", env=env))
+        self.assertFalse(workspace.exists())
+        self.assertEqual(result.read_bytes(), b"leftright")
+
     def test_explicit_cleanup_protects_failed_slurm_work_until_recovery(self):
         env, failed = self.fail_slurm_computation(lose_ack=True)
         workspace, = (self.work / "work/sample").iterdir()
