@@ -29,7 +29,8 @@ _GROUP_RECORDS = {
                    'installation.json': 'installation', 'compaction.json': 'compaction'},
     'executions': {'definition.json': 'execution', 'success.json': 'target-success'},
     'admissions': {'intent.json': 'submission-intent', 'ack.json': 'submission-ack',
-                   'outcome.json': 'job-outcome', 'rejected.json': 'submission-rejected'},
+                   'outcome.json': 'job-outcome', 'rejected.json': 'submission-rejected',
+                   'slurm-failure.json': 'slurm-completion-failure'},
     'recoveries': {'recovery.json': 'operator-recovery'},
 }
 

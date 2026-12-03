@@ -58,10 +58,7 @@ def _producer_dependencies(store, attempt, submitted, backend, ctx):
         completion = submitted[name].get("gwflow_complete")
         if completion is None or completion.submission is None:
             raise WorkflowError(f"Producer {name} has no available Completion submission")
-        if completion.state in ("pending", "uncertain", "failed", "cancelled"):
-            raise WorkflowError(f"Producer {name} has a {completion.state} Completion submission: "
-                                f"{completion.submission}. Run again.")
-        if completion.state == "complete":
+        if completion.state != "active":
             admission.require_completed_producer(store, store.producer_attempt(attempt, name), completion, ctx)
         else:
             if completion.job_id is None:

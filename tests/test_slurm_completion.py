@@ -31,6 +31,12 @@ class SlurmCompletionTests(LocalBackendTestCase):
         task, = json.loads(result.stdout)["tasks"]
         return task
 
+    def assert_producer_computation_preserved(self, before, after):
+        self.assertEqual(after["attempt_id"], before["attempt_id"])
+        self.assertEqual(after["next_action"], "reuse")
+        self.assertEqual([job["submission_name"] for job in after["jobs"][:-1]],
+                         [job["submission_name"] for job in before["jobs"][:-1]])
+
     def test_exact_canceled_completion_overrides_compacted_results_on_either_backend(self):
         env, completion = self.completed_producer()
         attempt = self.status("slurm", "a", env)["attempt_id"]
@@ -99,10 +105,7 @@ class SlurmCompletionTests(LocalBackendTestCase):
         self.assertEqual((self.work / "results/c/result.txt").read_bytes(), b"a")
         self.assertCountEqual((self.work / "trace").read_text().splitlines(), ["a", "b", "c"])
         after = self.status("local", "a", env)
-        self.assertEqual(after["attempt_id"], producer["attempt_id"])
-        self.assertEqual(after["next_action"], "reuse")
-        self.assertEqual([job["submission_name"] for job in after["jobs"][:-1]],
-                         [job["submission_name"] for job in producer["jobs"][:-1]])
+        self.assert_producer_computation_preserved(producer, after)
 
     def test_checked_completion_survives_expired_history_and_recycled_ids(self):
         env, completion = self.completed_producer()
@@ -171,6 +174,16 @@ class SlurmCompletionTests(LocalBackendTestCase):
     def test_slurm_admission_rechecks_a_reused_producer_before_submitting_its_consumer(self):
         env, completion = self.completed_producer()
         self.assert_consumer_refused_after_accounting_changes("slurm", env, completion, "CANCELLED")
+        (self.work / "forgotten-slurm-history").touch()
+        recovered = self.cli("-b", "local", "recover", "a", env=env)
+        self.assertIn("Resolved submission " + completion["name"], recovered)
+        run = self.cli("-b", "local", "run", "a", env=env)
+        self.assertIn("Submitted 1 job across 1 Task", run)
+        self.finish()
+        self.cli("-b", "local", "run", "c", env=env)
+        self.finish()
+        self.assertEqual((self.work / "trace").read_text().splitlines(), ["a", "c"])
+        self.assertEqual((self.work / "results/c/result.txt").read_bytes(), b"a")
 
     def test_slurm_refusal_identifies_the_completion_whose_acknowledgement_is_being_reconciled(self):
         release = self.work / "release"
@@ -230,6 +243,14 @@ class SlurmCompletionTests(LocalBackendTestCase):
         self.assert_consumer_refused_after_accounting_changes("slurm", env, completion, "FAILED")
 
         before = self.submissions()
+        history = self.work / "slurm-observations.json"
+        terminal = history.read_text()
+        history.write_text(json.dumps({"sacct": {completion["id"]: {"missing": True}}}))
+        blocked = self.cli("-b", "slurm", "run", "c", env=env, success=False)
+        self.assertIn(completion["name"], blocked)
+        self.assertEqual(self.submissions(), before)
+        self.assertFalse((self.work / "results/c/result.txt").exists())
+        history.write_text(terminal)
         run = self.cli("-b", "slurm", "run", "a", env=env)
         self.assertIn("Submitted 1 job across 1 Task", run)
         self.settle()
@@ -237,10 +258,7 @@ class SlurmCompletionTests(LocalBackendTestCase):
         self.assertTrue(retry["name"].startswith("a__gwflow_complete__"))
         self.assertNotEqual(retry["name"], completion["name"])
         after = self.status("slurm", "a", env)
-        self.assertEqual(after["attempt_id"], producer["attempt_id"])
-        self.assertEqual(after["next_action"], "reuse")
-        self.assertEqual([job["submission_name"] for job in after["jobs"][:-1]],
-                         [job["submission_name"] for job in producer["jobs"][:-1]])
+        self.assert_producer_computation_preserved(producer, after)
         run = self.cli("-b", "slurm", "run", "c", env=env)
         self.assertIn("Submitted 2 jobs across 1 Task", run)
         self.settle()
