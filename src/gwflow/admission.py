@@ -412,9 +412,9 @@ def observe_for_plan(store, attempt, backend, ctx, *, for_submission):
 
 @_observations.observation()
 def require_completed_producer(store, attempt, completion, ctx):
-    if ctx.backend != "slurm" and completion.intent["backend"] == {"name": "slurm"}:
-        # This scheduler cannot encode a dependency on the Slurm job. Verify
-        # the observed Completion again just before admitting consumer work.
+    if completion.intent["backend"] == {"name": "slurm"}:
+        # A completed producer contributes no scheduler dependency. Recheck
+        # its exact Submission before the consumer can use its retained output.
         current = [completion]
         _, error = _refresh_slurm_observations(store, attempt, current, ctx)
         if error is not None or current[0].state != "complete":
