@@ -321,7 +321,13 @@ class SlurmIdentityTests(LocalBackendTestCase):
     def check_repair_after_cleanup_recheck(self, *, queue_unavailable):
         env, failed, files = self.failed_completion_cleanup("error-during-deletion")
         original = self.work_snapshot(*files)
-        changed = self.work / ("squeue-error" if queue_unavailable else "slurm-observations.json")
+        if queue_unavailable:
+            changed, contents = self.work / "squeue-error", ""
+            diagnostic = "Controlled scheduler query failure"
+        else:
+            changed = self.work / "slurm-observations.json"
+            contents = json.dumps({"sacct": {failed["id"]: {"missing": True}}})
+            diagnostic = "Blocked — unresolved submission: " + failed["name"]
         release = self.work / "cleanup-release"
         with subprocess.Popen(
             [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "gate_cleanup", "sample",
@@ -330,18 +336,12 @@ class SlurmIdentityTests(LocalBackendTestCase):
         ) as cleaner:
             try:
                 self.wait_for((self.work / "cleanup-held").exists)
-                if queue_unavailable:
-                    changed.touch()
-                else:
-                    changed.write_text(json.dumps({"sacct": {failed["id"]: {"missing": True}}}))
+                changed.write_text(contents)
             finally:
                 release.touch()
             stdout, stderr = cleaner.communicate(timeout=20)
         self.assertNotEqual(cleaner.returncode, 0, stdout + stderr)
-        if queue_unavailable:
-            self.assertIn("Controlled scheduler query failure", stdout + stderr)
-        else:
-            self.assertIn("Blocked — unresolved submission: " + failed["name"], stdout)
+        self.assertIn(diagnostic, stdout + stderr)
         self.assertEqual(self.work_snapshot(*original), original)
         changed.unlink()
         files.result.unlink()
