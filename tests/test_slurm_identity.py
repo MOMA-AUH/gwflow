@@ -779,6 +779,18 @@ class SlurmIdentityTests(LocalBackendTestCase):
         self.cli("-b", "slurm", "cancel", "*", env=self.environment, success=False)
         self.assertFalse(self.requests())
 
+    def test_checked_retry_remains_reusable_after_failed_computations_history_expires(self):
+        env, failed = self.fail_slurm_computation(lose_ack=False)
+        self.cli("-b", "slurm", "run", "sample", env=env)
+        test_graphs.TaskGraphTests.settle(self)
+        self.assertEqual((self.work / "results/sample/result.txt").read_bytes(), b"leftright")
+        (self.work / "forgotten-slurm-history").touch()
+        for backend in ("slurm", "local"):
+            with self.subTest(backend=backend):
+                task, = json.loads(self.cli_result("-b", backend, "status", "sample", "--json", env=env).stdout)["tasks"]
+                self.assertEqual(task["next_action"], "reuse", task["reason"])
+                self.assertNotIn(failed["name"], task["reason"]["message"])
+
     def test_incomplete_scheduler_row_does_not_hide_identifiable_siblings(self):
         job = self.held_submission()
         (self.work / "slurm-observations.json").write_text(json.dumps({

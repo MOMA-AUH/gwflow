@@ -28,6 +28,10 @@ class SlurmIdentityUnresolved(InspectionBlocker):
                          "establish whole-Task inactivity before using gwflow recover.")
 
 
+class SlurmSubmissionAbsent(SlurmIdentityUnresolved):
+    """A successful snapshot contains neither this Submission nor an ambiguous row."""
+
+
 class SlurmAccountingUnavailable(BackendError):
     """Accounting failed after a successful live queue snapshot."""
 
@@ -166,7 +170,11 @@ class ManagedSlurmOps(SlurmOps):
         accounting = self.accounting.get(job_id, set())
         records = queue | accounting
         if not records or any(name != submission for name, state in records):
-            raise SlurmIdentityUnresolved(f"job {job_id} is absent or belongs to another Submission")
+            error = SlurmIdentityUnresolved
+            if (self.query_error is None and submission not in self.unfinished_queue_names
+                    and all(name and name != submission for name, state in records)):
+                error = SlurmSubmissionAbsent
+            raise error(f"job {job_id} is absent or belongs to another Submission")
         # Live state supersedes accounting lag, but never a contradictory name.
         selected = queue or accounting
         if len(selected) != 1:

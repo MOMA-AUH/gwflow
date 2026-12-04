@@ -158,6 +158,10 @@ class SlurmCompletionTests(LocalBackendTestCase):
                     self.assertEqual((retained.read_bytes(), source.read_bytes()), (b"a", b"a"))
         with Client.connect(get_socket_path(self.work)) as client:
             self.assertEqual(set(client.status()), worker_jobs)
+        for backend in ("slurm", "local"):
+            wait = self.cli_result("-b", backend, "wait", "a", "--timeout", "8", env=env, success=False)
+            self.assertEqual(wait.returncode, 124, wait.stderr)
+            self.assertIn(earlier["name"], wait.stderr)
         forgotten = self.work / "forgotten-slurm-history"
         for history in ("expired", "recycled"):
             if history == "expired":
