@@ -220,6 +220,13 @@ gwflow checks the preceding attempt and consumers of those results again, includ
 consumers outside the Execution scope. If activity reappears after a fresh attempt
 has been selected, its initialization stops and the previous results remain in
 place. Once the conflict clears, an ordinary run resumes the selected attempt.
+If accounting for an earlier failed Submission has expired, investigate every
+job in the Task named in the refusal, including that exact Submission. Once you
+have independently confirmed whole-Task inactivity, run `gwflow recover TASK`,
+inspect `gwflow run TASK --dry-run`, and resume with ordinary run. Recovery
+records the earlier Submission and attempt identity in the selected attempt.
+If a downstream consumer blocks replacement, investigate and recover the named
+consumer before resuming the producer.
 A later failure after removal does not restore those results.
 When downstream consumers are considered by a later run, the changed producer
 attempt requires them to start fresh even if the new files have identical

@@ -1559,6 +1559,9 @@ submission. It preserves original submission evidence and records each
 intervention durably. It covers
 all unresolved admissions in the current recorded attempt, including earlier
 retry submissions in that attempt, and leaves historical attempts unchanged.
+During interrupted initialization the current attempt also records resolutions
+for earlier Submissions of the same Task that still protect the transition.
+Each such receipt identifies its source attempt and exact Submission.
 Repeated invocation with nothing unresolved explicitly reports a no-op. If a
 write or backend close fails, the report retains confirmed resolutions and marks
 any interrupted write as unconfirmed; investigate the error before repeating
@@ -1650,7 +1653,10 @@ attempt has expired, independently establish whole-Task inactivity and run
 replacement. If initialization was interrupted after a new attempt was
 selected, resuming it also checks the previous attempt. A failed Submission
 in that earlier attempt needs exact terminal scheduler evidence or a recovery
-record made while that attempt was selected.
+receipt. If its accounting has expired, investigate the reported Task and
+Submission, independently confirm whole-Task inactivity, then use
+`gwflow recover TASK` on the selected attempt. Preview and resume with an
+ordinary run. A separate consumer requires its own investigation and recovery.
 
 Initialization records the selected attempt and previous result ownership before
 removal, then records readiness before admission. An ordinary invocation resumes

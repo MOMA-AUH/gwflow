@@ -482,6 +482,7 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal[
                     observation.consumers = consumers.get((observation.name, observation.attempt["attempt"]), {})
                     if observation.action in ("fresh", "initialize", "transfer", "repair"):
                         activity = admission.replacement_activity(store, observation.attempt, backend, ctx, consumers)
+                        observation.replacement_submissions = activity.submissions
                         observation.consumers = activity.consumers
                         if activity.reason:
                             observation.action, observation.reason = "blocked", activity.reason

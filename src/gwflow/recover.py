@@ -13,7 +13,6 @@ from .diagnostics import report_error
 from ._frontend import _submission_guard, load_workflow, observation_deadline
 from .lifecycle import Store
 from .presentation import Report
-from .workflow import lifecycle_jobs
 
 
 @click.command()
@@ -45,10 +44,6 @@ def recover(ctx, task):
         outcomes = []
         interrupted = False
         try:
-            # Missing or malformed current intents require investigation, not
-            # repair through an inactivity assertion.
-            for local in lifecycle_jobs(attempt["executions"]):
-                admission.read_intent(store, attempt, local)
             with activity("Waiting for scheduler..."), ExitStack() as resources:
                 try:
                     with observation_deadline():

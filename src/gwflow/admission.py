@@ -215,10 +215,16 @@ def slurm_completion_failure(store, attempt, intent):
     return record["state"]
 
 
+def _recovery_path(intent, source_attempt):
+    group = "recoveries" if source_attempt is None else "transition-recoveries"
+    return f"{group}/{intent['admission']}/recovery.json"
+
+
 @_records.observing
-def read_recovery(store, attempt, intent):
-    path = f"recoveries/{intent['admission']}/recovery.json"
-    record = store.read(attempt, path, "operator-recovery", **identity(intent))
+def read_recovery(store, attempt, intent, *, source_attempt=None):
+    path = _recovery_path(intent, source_attempt)
+    expected = {} if source_attempt is None else {"source_attempt": source_attempt}
+    record = store.read(attempt, path, "operator-recovery", **identity(intent), **expected)
     if record is None and not store.exists(attempt, path):
         return None
     if (record is None or record.get("assertion") != "whole-task-inactive"
@@ -229,22 +235,33 @@ def read_recovery(store, attempt, intent):
 
 
 def resolve_submissions(store, attempt, backend, ctx):
-    observations = observe_submissions(store, attempt, backend, ctx.backend, for_recovery=True)
-    with _observations.observation():
-        active_names, _ = _observe_admitting_slurm(store, attempt, observations, backend, ctx, historical=True)
-        _mark_unresolved_slurm_failures(store, attempt, observations)
-    active = [item.submission for item in observations
-              if item.backend_state in (BackendStatus.SUBMITTED, BackendStatus.RUNNING)
-              or (item.intent["backend"] == {"name": "slurm"} and item.submission in active_names)]
-    if active:
-        raise WorkflowError("Recovery requires whole-Task inactivity; queued or running submissions: " + ", ".join(active))
-    unresolved = [item for item in observations if item.state == "uncertain"]
+    unresolved = []
+    for source in _replacement_attempts(store, attempt):
+        # An inactivity assertion cannot repair a missing current intent.
+        for local in lifecycle_jobs(source["executions"]):
+            read_intent(store, source, local)
+        source_id = source["attempt"] if source["attempt"] != attempt["attempt"] else None
+        observations = observe_submissions(store, source, backend, ctx.backend, for_recovery=True)
+        with _observations.observation():
+            active_names, _ = _observe_admitting_slurm(store, source, observations, backend, ctx, historical=True)
+            _mark_unresolved_slurm_failures(store, source, observations)
+        active = [item.submission for item in observations
+                  if item.backend_state in (BackendStatus.SUBMITTED, BackendStatus.RUNNING)
+                  or (item.intent["backend"] == {"name": "slurm"} and item.submission in active_names)]
+        if active:
+            raise WorkflowError("Recovery requires whole-Task inactivity; queued or running submissions: " + ", ".join(active))
+        for item in observations:
+            if item.state != "uncertain":
+                continue
+            if source_id is None or read_recovery(store, attempt, item.intent, source_attempt=source_id) is None:
+                unresolved.append((source_id, item))
     recovery, asserted_at = uuid4().hex, time.time_ns()
-    for item in unresolved:
+    for source_id, item in unresolved:
+        source_identity = {} if source_id is None else {"source_attempt": source_id}
         outcome = RecoveryOutcome(item.submission)
         yield outcome
-        store.publish(attempt, f"recoveries/{item.intent['admission']}/recovery.json", "operator-recovery",
-                      **identity(item.intent), recovery=recovery, asserted_at_ns=asserted_at,
+        store.publish(attempt, _recovery_path(item.intent, source_id), "operator-recovery",
+                      **identity(item.intent), **source_identity, recovery=recovery, asserted_at_ns=asserted_at,
                       assertion="whole-task-inactive", observed_job_id=item.job_id,
                       observed_backend_state=item.backend_state.name)
         outcome.confirmed = True
@@ -481,7 +498,7 @@ def require_completed_producer(store, attempt, completion, ctx):
 
 
 @_observations.observation()
-def activity(store, attempt, backend, ctx):
+def activity(store, attempt, backend, ctx, *, transition=None):
     ops = getattr(backend, "ops", None)
     selected_slurm = isinstance(ops, ManagedSlurmOps)
     jobs = observe(store, attempt, backend, ctx.backend, check_admitting_local=True,
@@ -492,10 +509,11 @@ def activity(store, attempt, backend, ctx):
     if selected_slurm:
         error = ops.query_error
     else:
-        _, error = _refresh_slurm_observations(store, attempt, observations, ctx, allow_missing_accounting=True)
+        ops, error = _refresh_slurm_observations(store, attempt, observations, ctx, allow_missing_accounting=True)
         if earlier:
-            _, earlier_error = _refresh_slurm_observations(store, attempt, earlier, ctx, historical=True,
-                                                          allow_missing_accounting=True)
+            earlier_ops, earlier_error = _refresh_slurm_observations(store, attempt, earlier, ctx, historical=True,
+                                                                    allow_missing_accounting=True)
+            ops = ops or earlier_ops
             error = error or earlier_error
     # Superseding a Submission already required inactivity. Expired history
     # cannot undo that decision, but any new exact activity still protects it.
@@ -510,7 +528,14 @@ def activity(store, attempt, backend, ctx):
         if slurm_jobs and not use_job_evidence:
             raise InspectionBlocker("submission_unresolved", f"Cannot establish activity on the admitting Slurm "
                                     f"backend: {error}. Restore scheduler access and retry.") from error
-    return [item for item in observations if item.state in ("active", "uncertain")]
+    conflicts = [item for item in observations if item.state in ("active", "uncertain")]
+    if transition is None or attempt["attempt"] == transition["attempt"]:
+        return conflicts
+    unfinished = ops.unfinished_queue_names if ops is not None else set()
+    return [item for item in conflicts if item.state == "active"
+            or item.backend_state in (BackendStatus.SUBMITTED, BackendStatus.RUNNING)
+            or item.intent["backend"] == {"name": "slurm"} and item.submission in unfinished
+            or read_recovery(store, transition, item.intent, source_attempt=attempt["attempt"]) is None]
 
 
 def require_compatible_activity(jobs, backend_name):
@@ -526,10 +551,10 @@ def _observe_admitting_slurm(store, attempt, observations, backend, ctx, *, hist
     ops = getattr(backend, "ops", None)
     if isinstance(ops, ManagedSlurmOps):
         return ops.active_queue_names, None
-    active_names, error = _refresh_slurm_observations(store, attempt, observations, ctx, historical=historical)
+    ops, error = _refresh_slurm_observations(store, attempt, observations, ctx, historical=historical)
     if error is not None and _wait_scheduler_errors.get() is None:
         report_error(error, "Observing the admitting Slurm backend")
-    return active_names, error
+    return ops.active_queue_names if ops is not None else set(), error
 
 
 def _mark_unresolved_slurm_failures(store, attempt, observations):
@@ -551,16 +576,16 @@ def _refresh_slurm_observations(store, attempt, observations, ctx, *, historical
     jobs = [(index, item) for index, item in enumerate(observations)
             if item.intent and item.intent["backend"] == {"name": "slurm"}]
     if not jobs:
-        return set(), None
+        return None, None
     try:
         slurm = _admitting_slurm(ctx)
         prepare_slurm_observations(store, attempt, (item.intent for _, item in jobs), slurm)
     except (BackendError, OSError) as error:
-        return set(), error
+        return None, error
     for index, item in jobs:
         observations[index] = _observe(store, attempt, slurm, "slurm", {item.local: item.intent}, historical=historical,
                                        tolerate_state_errors=True, allow_missing_accounting=allow_missing_accounting)[item.local]
-    return slurm.ops.active_queue_names, slurm.ops.query_error
+    return slurm.ops, slurm.ops.query_error
 
 
 def prepare_slurm_observations(store, attempt, intents, backend):
@@ -761,7 +786,7 @@ def consumer_activity(store, backend, ctx, *, producers=None, attempts=None):
                         if protected is None or binding in protected]
             if not bindings:
                 continue
-            active = activity(store, attempt, backend, ctx)
+            active = activity(store, attempt, backend, ctx, transition=selected)
             if active:
                 for binding in bindings:
                     tasks = consumers.setdefault(binding, {})
@@ -773,7 +798,6 @@ def consumer_activity(store, backend, ctx, *, producers=None, attempts=None):
 class ReplacementActivity:
     submissions: list
     consumers: dict
-    unresolved: bool = False
 
     @property
     def unresolved_consumer_submissions(self):
@@ -781,12 +805,13 @@ class ReplacementActivity:
 
     @property
     def reason_code(self):
-        return "submission_unresolved" if self.unresolved or self.unresolved_consumer_submissions else "activity_conflict"
+        unresolved = any(item.state == "uncertain" for item in self.submissions)
+        return "submission_unresolved" if unresolved or self.unresolved_consumer_submissions else "activity_conflict"
 
     @property
     def reason(self):
         if self.submissions:
-            return "Unresolved or active work blocks replacement: " + ", ".join(self.submissions)
+            return "Unresolved or active work blocks replacement: " + ", ".join(item.submission for item in self.submissions)
         if self.consumers:
             reason = "Active consumers block replacement: " + ", ".join(self.consumers)
             uncertain = self.unresolved_consumer_submissions
@@ -799,11 +824,11 @@ class ReplacementActivity:
 def replacement_activity(store, attempt, backend, ctx, consumers):
     """Observe the attempt and any previous results protected by initialization."""
     observed = ReplacementActivity([], {})
-    for attempt in _replacement_attempts(store, attempt):
-        jobs = activity(store, attempt, backend, ctx)
-        observed.submissions.extend(item.submission for item in jobs)
-        observed.unresolved |= any(item.state == "uncertain" for item in jobs)
-        observed.consumers.update(consumers.get((attempt["task"], attempt["attempt"]), {}))
+    for source in _replacement_attempts(store, attempt):
+        jobs = activity(store, source, backend, ctx, transition=attempt)
+        observed.submissions.extend(jobs)
+        for name, bound in consumers.get((source["task"], source["attempt"]), {}).items():
+            observed.consumers.setdefault(name, []).extend(bound)
     return observed
 
 

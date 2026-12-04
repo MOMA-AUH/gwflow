@@ -32,6 +32,7 @@ _GROUP_RECORDS = {
                    'outcome.json': 'job-outcome', 'rejected.json': 'submission-rejected',
                    'slurm-failure.json': 'slurm-completion-failure'},
     'recoveries': {'recovery.json': 'operator-recovery'},
+    'transition-recoveries': {'recovery.json': 'operator-recovery'},
 }
 
 
