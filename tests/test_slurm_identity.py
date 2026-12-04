@@ -28,6 +28,14 @@ class SlurmIdentityTests(LocalBackendTestCase):
     slurm_environment = test_graphs.TaskGraphTests.slurm_environment
     snapshot = test_inspection.LifecycleInspectionTests.snapshot
 
+    def declare_unstarted_task(self):
+        with (self.work / "workflow.py").open("a") as stream:
+            stream.write("other = empty_task(inputs=[])\n"
+                         "other_job = other.target('work', inputs=[], outputs=['out'])\n"
+                         "other_job << 'touch out'\n"
+                         "other.retain('out', source=other_job.output('out'), path='out')\n"
+                         "gwf.task(other, alias='other')\n")
+
     def held_submission(self, *, alias="sample", extra_task=False):
         held, release = self.work / "held", self.work / "release"
         self.configure_workflow(right_command=(
@@ -36,12 +44,7 @@ class SlurmIdentityTests(LocalBackendTestCase):
         workflow = self.work / "workflow.py"
         workflow.write_text(workflow.read_text().replace("alias='sample'", f"alias={alias!r}"))
         if extra_task:
-            with workflow.open("a") as stream:
-                stream.write("other = empty_task(inputs=[])\n"
-                             "other_job = other.target('work', inputs=[], outputs=['out'])\n"
-                             "other_job << 'touch out'\n"
-                             "other.retain('out', source=other_job.output('out'), path='out')\n"
-                             "gwf.task(other, alias='other')\n")
+            self.declare_unstarted_task()
         self.addCleanup(release.touch)
         self.environment = self.slurm_environment()
         self.cli("-b", "slurm", "run", env=self.environment)
@@ -801,12 +804,7 @@ class SlurmIdentityTests(LocalBackendTestCase):
         test_graphs.TaskGraphTests.settle(self)
         self.assertEqual((self.work / "results/sample/result.txt").read_bytes(), b"leftright")
         # A Task outside the selection is unstarted and would require another command.
-        with (self.work / "workflow.py").open("a") as workflow:
-            workflow.write("other = empty_task(inputs=[])\n"
-                           "target = other.target('work', inputs=[], outputs=['out'])\n"
-                           "target << 'touch out'\n"
-                           "other.retain('out', source=target.output('out'), path='out')\n"
-                           "gwf.task(other, alias='unrelated')\n")
+        self.declare_unstarted_task()
         records, submissions = self.snapshot(), self.submissions()
         with Client.connect(get_socket_path(self.work)) as client:
             worker_jobs = client.status()
@@ -821,7 +819,7 @@ class SlurmIdentityTests(LocalBackendTestCase):
                 self.assertEqual(waiting.returncode, 124, waiting.stderr)
                 self.assertEqual(waiting.stdout, "")
                 self.assertIn(failed["name"], waiting.stderr)
-                self.assertNotIn("unrelated", waiting.stderr)
+                self.assertNotIn("other:", waiting.stderr)
                 history.unlink()
                 unavailable = self.cli_result(*args, env={**env, "GWFLOW_TEST_SACCT_ERROR_JOB": failed["id"]}, success=False)
                 self.assertEqual(unavailable.returncode, 124, unavailable.stderr)
