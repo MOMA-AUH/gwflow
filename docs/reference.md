@@ -969,6 +969,11 @@ change that invalidates the awaited work ends the wait. Newly declared Tasks do
 not expand the scope. Success requires valid retained results and successful
 completion jobs, including record compaction.
 
+After operator recovery and a successful retry, waiting still checks the
+scheduler that admitted the earlier Submission. If that exact job is active
+again, either frontend backend selection keeps waiting. Once the job is
+terminal and the awaited attempts are reusable, waiting returns success.
+
 The first inspection starts immediately. Later inspections pause for 60 seconds.
 Use `gwflow wait report --interval 5` to change the pause to five seconds. Waiting
 has no time limit by default. Scheduler-query failures and unknown job outcomes keep waiting

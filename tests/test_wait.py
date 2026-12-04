@@ -78,7 +78,8 @@ class WaitTests(LocalBackendTestCase):
         workflow = self.work / 'workflow.py'
         child = ("import os, signal, time\nfrom pathlib import Path\n"
                  "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-                 "Path('detached-pid').write_text(str(os.getpid()))\ntime.sleep(60)\n")
+                 "pid = Path('detached-pid.pending')\npid.write_text(str(os.getpid()))\n"
+                 "pid.replace('detached-pid')\ntime.sleep(60)\n")
         workflow.write_text("import os, subprocess, sys, time\nfrom pathlib import Path\n"
                             "print('loading stdout', flush=True)\nprint('loading stderr', file=sys.stderr, flush=True)\n"
                             "os.write(1, b'loading descriptor\\n')\n"
