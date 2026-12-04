@@ -320,7 +320,14 @@ Each journey confirms actual local jobs are terminal and stops the baseline work
 before changing installations. The local scheduler keeps history only in memory
 and uses a new prefix for job IDs after each restart. Through the existing backend fixture, the
 journey therefore replays the terminal states observed before shutdown, keyed by
-exact old Submission names. New submissions go to the real candidate worker.
+exact old Submission names. New submissions go to the real candidate worker. Repair and interrupted transfer
+also consult the native admitting scheduler before removing installed results.
+For the two Repair journeys that replace an existing set, the pre-ledger
+bootstrap requires the same public operator recovery described above. The
+runner verifies that the old worker process group has exited, confirms the
+native frontend refuses replacement, and checks that recovery preserves prior
+records and retained outputs. A baseline with bounded termination receipts
+continues without this recovery.
 This models a scheduler retaining its history; it does not make production code
 treat unknown observations as inactivity. The recovery case separately expires
 that history to verify the recorded operator assertion. Rejected admissions in

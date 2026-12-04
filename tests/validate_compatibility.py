@@ -90,6 +90,22 @@ class InstalledCompatibilityTests(LocalBackendTestCase):
         } for directory in (".gwf/gwflow", "results")
                 for path in (self.work / directory).rglob("*") if path.is_file()}
 
+    def record_legacy_local_recovery(self, tasks, before):
+        old_records = self.logical_records()
+        for task in tasks:
+            self.assertIn("Resolved submission", self.cli("-b", "local", "recover", task))
+        recovered = self.logical_records()
+        self.assertEqual({name: recovered.get(name) for name in old_records}, old_records)
+        added = {name: record for name, record in recovered.items() if name not in old_records}
+        self.assertTrue(added)
+        self.assertEqual({record['kind'] for record in added.values()}, {'gwflow.operator-recovery'})
+        after = self.snapshot()
+        self.assertEqual({name: item for name, item in after.items() if name.startswith('results/')},
+                         {name: item for name, item in before.items() if name.startswith('results/')})
+        self.record({"legacy_termination_recovery": True, "added_recoveries": len(added),
+                     "old_records_unchanged": True, "retained_outputs_unchanged": True})
+        return after
+
     def submission_identities(self, task):
         # Dynamic identities are observed before handoff; the reference consumer
         # independently fixes the expected field names and lifecycle meanings.
@@ -167,24 +183,11 @@ class CompletedCompatibilityTests(InstalledCompatibilityTests):
             # #362 deliberately has no legacy receipt migration before 1.0.
             # The controlled synchronous jobs and process-group absence above
             # establish inactivity independently before explicit recovery.
-            old_records = self.logical_records()
             for arguments in (("run", "--dry-run"), ("run",)):
                 self.assertIn("cannot confirm computation descendants have stopped",
                               self.cli(*arguments, success=False))
                 self.assertEqual(self.snapshot(), before)
-            for name in names:
-                self.assertIn("Resolved submission", self.cli("recover", name))
-            recovered = self.logical_records()
-            self.assertEqual({name: recovered.get(name) for name in old_records}, old_records)
-            added = {name: record for name, record in recovered.items() if name not in old_records}
-            self.assertTrue(added)
-            self.assertEqual({record['kind'] for record in added.values()}, {'gwflow.operator-recovery'})
-            after_recovery = self.snapshot()
-            self.assertEqual({name: record for name, record in after_recovery.items() if name.startswith('results/')},
-                             {name: record for name, record in before.items() if name.startswith('results/')})
-            self.record({"legacy_termination_recovery": True, "added_recoveries": len(added),
-                         "old_records_unchanged": True, "retained_outputs_unchanged": True})
-            before = after_recovery
+            before = self.record_legacy_local_recovery(names, before)
         self.cli("status", "--details")
         preview = self.cli("run", "--dry-run")
         for name in names:
@@ -304,7 +307,11 @@ class IncompleteCompatibilityTests(InstalledCompatibilityTests):
         before = self.snapshot()
         self.stop_worker(self.worker)
         self.assertIsNotNone(self.worker.poll())
-        self.record({"all_jobs_inactive": True, "worker_exit": self.worker.returncode,
+        # These synchronous fixture commands never detach from the isolated
+        # worker group. Verify its descendants have also exited before recovery.
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(self.worker.pid, 0)
+        self.record({"all_jobs_inactive": True, "baseline_process_group_gone": True, "worker_exit": self.worker.returncode,
                      "job_states": {str(job): state.name for job, state in states.items()},
                      "accepted_submissions": accepted, "replayed_terminal_states": self.history,
                      "storage": self.storage_before, "snapshot": before})
@@ -592,6 +599,17 @@ class FinishingCompatibilityTests(IncompleteCompatibilityTests):
     def test_installed_results_finish_completion_after_upgrade(self):
         self.finishing_interruption("crash_after_results_install")
 
+    def recover_legacy_installation_jobs(self, *tasks):
+        # The scheduled installer rechecks the native admitting local worker.
+        # A pre-ledger baseline cannot supply its exact termination records.
+        if (self.work / '.gwf/local-termination/records.json').is_file():
+            return
+        before = self.snapshot()
+        refused = self.cli('-b', 'local', 'run', 'a', '--dry-run', success=False)
+        self.assertIn('cannot confirm computation descendants have stopped', refused)
+        self.assertEqual(self.snapshot(), before)
+        self.record_legacy_local_recovery(tasks, before)
+
     def test_interrupted_repair_preserves_computation_and_consumer_across_upgrade(self):
         self.add_consumer()
         self.run_complete()
@@ -603,6 +621,7 @@ class FinishingCompatibilityTests(IncompleteCompatibilityTests):
         generation = self.finishing_generation()
         self.assertEqual((result / "renamed.txt").read_text(), "damaged retained set")
         self.handoff()
+        self.recover_legacy_installation_jobs("c", "a")
         self.assertRegex(self.cli("run", "--dry-run"), r"Task c\s+Defer\s+")
         self.cli("run")
         self.finish()
@@ -634,6 +653,7 @@ class FinishingCompatibilityTests(IncompleteCompatibilityTests):
         result = self.work / "results/samples/a/report"
         (result / "renamed.txt").unlink()
         self.handoff()
+        self.recover_legacy_installation_jobs("a")
         self.assertRegex(self.cli("run", "--dry-run"), r"Task a\s+Repair\s+")
         self.cli("run")
         self.finish()
