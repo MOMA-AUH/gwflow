@@ -184,3 +184,41 @@ class TransferActivityTests(LocalBackendTestCase):
 
     def test_conflicting_slurm_option_keeps_its_effective_dependency_and_protects_results(self):
         self.queued_consumer(supplied_dependency=True)
+
+    def storage_change_during_query(self, *, change_input):
+        workflow = self.work / 'workflow.py'
+        workflow.write_text(workflow.read_text().replace('empty_task(inputs=[])', "empty_task(inputs=['input.txt'])", 1))
+        self.cli('-b', 'slurm', 'run', 'a', env=self.env)
+        self.settle()
+        before = self.attempt()
+        result = self.work / 'results/samples/a/report'
+        identity = result.stat().st_ino
+        (result / 'renamed.txt').write_text('damaged before Repair')
+        (self.work / 'hold-installation-query').touch()
+        try:
+            self.cli('-b', 'slurm', 'run', 'a', env=self.env)
+            self.wait_for((self.work / 'installation-query-held').exists)
+            if change_input:
+                source = self.work / 'input.txt'
+            else:
+                source, = (self.work / '.gwf/gwflow/staging').rglob('renamed.txt')
+            offline = source.with_suffix('.offline')
+            source.rename(offline)
+        finally:
+            (self.work / 'release-installation-query').touch()
+        self.settle()
+        self.assertEqual((result / 'renamed.txt').read_text(), 'damaged before Repair')
+        self.assertEqual(result.stat().st_ino, identity)
+        self.assertEqual((result / 'nested/two.txt').read_text(), 'second')
+        offline.rename(source)
+        self.cli('-b', 'slurm', 'run', 'a', env=self.env)
+        self.settle()
+        self.assert_results(result)
+        self.assertEqual(self.attempt(), before)
+        self.assertEqual((self.work / 'trace').read_text().splitlines(), ['compute'])
+
+    def test_prepared_file_offline_during_query_keeps_installed_set(self):
+        self.storage_change_during_query(change_input=False)
+
+    def test_input_offline_during_query_keeps_installed_set(self):
+        self.storage_change_during_query(change_input=True)

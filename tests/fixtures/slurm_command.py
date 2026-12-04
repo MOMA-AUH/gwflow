@@ -9,6 +9,7 @@ import re
 import shlex
 from pathlib import Path
 import sys
+import time
 
 from gwf.backends.local import Client, LocalStatus, get_socket_path
 from gwf.executors import deserialize
@@ -96,6 +97,13 @@ if command == "sbatch":
         raise SystemExit("Controlled lost Slurm acknowledgement")
     print(job_id)
 elif command in ("squeue", "sacct"):
+    if command == "squeue" and any("%E" in arg for arg in sys.argv) and (work / "hold-installation-query").exists():
+        (work / "installation-query-held").touch()
+        deadline = time.monotonic() + 30
+        while not (work / "release-installation-query").exists():
+            if time.monotonic() > deadline:
+                raise SystemExit("Timed out waiting for installation query fixture")
+            time.sleep(0.025)
     next_snapshot = work / f"slurm-observations-after-{command}.json"
     if next_snapshot.exists():
         # This call uses the overrides already read under the fixture lock.
