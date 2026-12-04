@@ -982,10 +982,16 @@ class Store:
             raise WorkflowError("Missing previous-attempt evidence for initialization")
         return record
 
-    def finish_initialization(self, attempt):
+    def finish_initialization(self, attempt, check_result_removal):
+        record = self.initialization(attempt)
+        if record["result_identity"] is not None:
+            check_result_removal(attempt)
+        # Scheduler queries can take time. Verify current filesystem evidence
+        # and inputs after the query, immediately before installing or removing work.
         self.validate_roots()
         self.validate_result_ownership({attempt["task"]: attempt["result_dir"]})
-        record = self.initialization(attempt)
+        if self.initialization(attempt) != record:
+            raise WorkflowError("Task initialization evidence changed before result removal")
         if self.current(attempt["task"], attempt["result_dir"]) != attempt:
             raise WorkflowError("Task selection changed during initialization")
         if self.read(attempt, "ready.json", "ready") is not None:
@@ -1006,7 +1012,7 @@ class Store:
                      workspace_identity=_files.identity(self.workspace(attempt)))
         return attempt
 
-    def initialize(self, observation, result_dir, *, tracking, managed_tmpdir, producers):
+    def select_fresh_attempt(self, observation, result_dir, *, tracking, managed_tmpdir, producers):
         self.validate_roots()
         self.validate_result_ownership({observation.name: result_dir})
         if self.current(observation.name, result_dir) != observation.attempt:
@@ -1028,7 +1034,7 @@ class Store:
         inputs.check_representation_files(observation.structure, self.locations, refresh=True)
         _files.publish(self._task_dir(observation.name) / "current.json",
                        _record("current", **self.identity(attempt)))
-        return self.finish_initialization(attempt)
+        return attempt
 
     def recorded_scheduler_directory(self, *, default=None):
         if self.owner is None:

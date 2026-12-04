@@ -215,7 +215,12 @@ manual deletion of bookkeeping. Existing files without valid ownership evidence
 remain protected from adoption.
 
 A fresh attempt removes the selected Task's previous retained results before
-replacement jobs are submitted. A later failure does not restore those results.
+replacement jobs are submitted. Immediately before removing each result directory,
+gwflow checks the preceding attempt and consumers of those results again, including
+consumers outside the Execution scope. If activity reappears after a fresh attempt
+has been selected, its initialization stops and the previous results remain in
+place. Once the conflict clears, an ordinary run resumes the selected attempt.
+A later failure after removal does not restore those results.
 When downstream consumers are considered by a later run, the changed producer
 attempt requires them to start fresh even if the new files have identical
 metadata. Let the producer's work settle, then preview and run the consumers or

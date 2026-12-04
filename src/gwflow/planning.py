@@ -474,8 +474,8 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal[
         with report_activity("Checking Task dependencies..."):
             recorded = store.recorded_tasks()
             store.validate_result_ownership(workflow._result_dirs, attempts=recorded)
-            changing_results = {task.name for task in tasks if task.attempt is not None
-                                and task.action in ("fresh", "initialize", "transfer", "repair")}
+            changing_results = [task.attempt for task in tasks if task.attempt is not None
+                                and task.action in ("fresh", "initialize", "transfer", "repair")]
             consumers = admission.consumer_activity(store, backend, ctx, producers=changing_results, attempts=recorded)
             for observation in tasks:
                 if observation.attempt is not None:

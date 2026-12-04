@@ -9,7 +9,7 @@ from gwf.core import get_spec_hashes
 from gwf.exceptions import WorkflowError
 from gwf.log_storage import get_log_paths
 
-from . import _files, admission, transfer
+from . import _files, _observations, admission, transfer
 from .backends import create_backend
 from .activity import activity as report_activity
 from .lifecycle import producer_names
@@ -84,7 +84,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
     recreate = sorted(key for key in needed_roots if plan.store.root_needs_recreation(key))
     if replacements or transfers or recreate:
         with report_activity("Waiting for scheduler..."), create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend:
-            producers = None if recreate else {task.name for task in [*replacements, *transfers]}
+            producers = None if recreate else [task.attempt for task in [*replacements, *transfers]]
             consumers = admission.consumer_activity(plan.store, backend, ctx, producers=producers)
             for task in [*replacements, *transfers]:
                 activity = admission.replacement_activity(plan.store, task.attempt, backend, ctx, consumers)
@@ -104,18 +104,26 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
         if recreate:
             for key in recreate:
                 plan.store.recreate_root(key)
+
+    def check_result_removal(attempt):
+        # Selection is durable by this point. Take a new scheduler snapshot for
+        # this removal, including recorded consumers outside the Execution scope.
+        with _observations.planning_pass(), create_backend(ctx.backend, ctx.working_dir, ctx.config) as backend:
+            consumers = admission.consumer_activity(plan.store, backend, ctx, producers=[attempt])
+            activity = admission.replacement_activity(plan.store, attempt, backend, ctx, consumers)
+            if activity.reason:
+                raise WorkflowError(f"Task {attempt['task']}: {activity.reason}")
+
     selected = []
     for task in plan.tasks:
         if task.action in ("fresh", "initialize", "prepare", "continue", "retry", "transfer", "repair", "compact"):
             attempt = task.attempt
             if task.action == "fresh":
-                attempt = plan.store.initialize(task, workflow._result_dirs[task.name],
-                                                tracking=True,
-                                                managed_tmpdir=workflow.managed_tmpdir,
-                                                producers={name: plan.store.recorded_current(name)["attempt"]
-                                                           for name in producer_names(task.structure)})
-            elif task.action == "initialize":
-                attempt = plan.store.finish_initialization(attempt)
+                attempt = plan.store.select_fresh_attempt(
+                    task, workflow._result_dirs[task.name], tracking=True, managed_tmpdir=workflow.managed_tmpdir,
+                    producers={name: plan.store.recorded_current(name)["attempt"] for name in producer_names(task.structure)})
+            if task.action in ("fresh", "initialize"):
+                attempt = plan.store.finish_initialization(attempt, check_result_removal)
             elif task.action == "repair":
                 attempt = plan.store.start_repair(attempt, transfer.inspect_repair(plan.store, attempt).sources)
             selected.append((task, attempt))
