@@ -146,6 +146,9 @@ class PlanningObservationTests(LocalBackendTestCase):
                 self.assertRegex(second["output"], r"(?m)^c\s+blocked")
                 self.assertIn("submission outcome unknown", second["output"])
                 write_record(selected, original)
+                # Each scenario starts without the preceding injected admission.
+                archive, = writes.keys() - {str(selected)}
+                remove_record(Path(archive))
 
 
 class ProducerEvidenceTests(LocalBackendTestCase):
