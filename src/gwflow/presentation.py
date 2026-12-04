@@ -545,14 +545,16 @@ class Report:
         self.recovery_notices(tasks)
 
     def recovery_notices(self, tasks):
-        affected = []
+        affected = {}
         for task in tasks:
-            unresolved = [item.submission for item in task.submissions.values() if item.state == "uncertain"]
-            if not unresolved:
-                continue
-            affected.append(task.name)
-            self.status_line(f"Task {task.name}: unresolved submissions:", style="bold yellow")
-            for submission in unresolved:
+            own = [*task.submissions.values(), *task.replacement_submissions]
+            for name, jobs in [(task.name, own), *task.consumers.items()]:
+                unresolved = [item.submission for item in jobs if item.state == "uncertain"]
+                if unresolved:
+                    affected.setdefault(name, []).extend(unresolved)
+        for name, submissions in affected.items():
+            self.status_line(f"Task {name}: unresolved submissions:", style="bold yellow")
+            for submission in dict.fromkeys(submissions):
                 self.status_line("  " + submission)
         if not affected:
             return

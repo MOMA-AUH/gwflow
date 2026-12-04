@@ -186,6 +186,87 @@ class FreshAttemptTests(LocalBackendTestCase):
             self.assertEqual(set(client.status()), worker_jobs)
         return stdout + stderr
 
+    def test_slurm_recovers_pending_replacement_with_permanently_missing_accounting(self):
+        self.check_pending_replacement_recovery("slurm", "before_recovery_record", 112)
+
+    def test_local_recovers_pending_replacement_with_permanently_missing_accounting(self):
+        self.check_pending_replacement_recovery("local", "after_recovery_record", 113)
+
+    def test_pending_replacement_does_not_resolve_an_expired_superseded_submission(self):
+        first_run = shlex.quote(str(self.work / "first-run"))
+        self.configure_workflow(producer_prefixes={"a": f"if ! test -f {first_run}; then touch {first_run}; exit 7; fi; "})
+        env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
+        self.cli("-b", "slurm", "run", "a", env=env)
+        self.settle()
+        failed = next(job for job in map(json.loads, (self.work / "slurm-submitted.jsonl").read_text().splitlines())
+                      if job["name"].startswith("a__compute__"))
+        self.cli("-b", "slurm", "run", "a", env=env)
+        self.settle()
+        before = self.replacement_state("a", env)
+        self.assertEqual(before["output"][1], b"a")
+        completion = [job for job in map(json.loads, before["submissions"].splitlines())
+                      if job["name"].startswith("a__gwflow_complete__")][-1]
+        self.gated_replacement("slurm", env, "a", ["--force", "a"],
+                               {"squeue": {completion["id"]: {"state": "RUNNING"}}})
+        (self.work / "slurm-observations.json").write_text(json.dumps({"sacct": {failed["id"]: {"missing": True}}}))
+        selected = self.replacement_state("a", env)
+        self.assertIn("No unresolved submissions", self.cli("-b", "slurm", "recover", "a", env=env))
+        self.assertEqual(self.replacement_state("a", env), selected)
+        self.assertIn("Submitted 3 jobs across 1 Task", self.cli("-b", "slurm", "run", "a", env=env))
+        self.settle()
+
+    def check_pending_replacement_recovery(self, backend, phase, code):
+        env, failed, before = self.failed_slurm_completion_with_results()
+        expired = {"sacct": {failed["id"]: {"missing": True}}}
+        refused = self.gated_replacement(backend, env, "a", ["--force", "a"], expired)
+        self.assertIn(failed["name"], refused)
+        selected = self.replacement_state("a", env)
+        self.assertNotEqual(selected["attempt"], before["attempt"])
+        self.assertEqual(selected["output"], before["output"])
+        self.assertEqual(selected["submissions"], before["submissions"])
+        history = self.work / "slurm-observations.json"
+        previous = next((self.work / ".gwf/gwflow").glob("owners/*/tasks/a/attempts/" + before["attempt"]))
+        archive = {path: path.read_bytes() for path in previous.rglob("*.json")}
+        with Client.connect(get_socket_path(self.work)) as client:
+            worker_jobs = set(client.status())
+        for flags in ([], ["--force"]):
+            output = self.cli("-b", backend, "run", "a", *flags, env=env, success=False)
+            self.assertIn(failed["name"], output)
+            self.assertIn(f"gwflow --backend {backend} recover a", output)
+            self.assertEqual(self.replacement_state("a", env), selected)
+
+        interrupted = subprocess.run(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), phase, "a",
+             "-b", backend, "recover", "a"], cwd=self.work, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(interrupted.returncode, code, interrupted.stdout + interrupted.stderr)
+        report = self.cli("-b", backend, "recover", "a", env=env)
+        self.assertIn("Resolved submission " + failed["name"] if code == 112 else "No unresolved submissions", report)
+        receipt = read_record(record_path(self.work, "a", "*/" + failed["name"].rsplit("__", 1)[-1] + "/recovery.json"))
+        self.assertEqual(receipt["submission"], failed["name"])
+        self.assertEqual(receipt["attempt"], selected["attempt"])
+        self.assertEqual(receipt["source_attempt"], before["attempt"])
+        self.assertEqual(receipt["assertion"], "whole-task-inactive")
+        self.assertEqual(self.replacement_state("a", env), selected)
+        self.assertEqual({path: path.read_bytes() for path in previous.rglob("*.json")}, archive)
+        with Client.connect(get_socket_path(self.work)) as client:
+            self.assertEqual(set(client.status()), worker_jobs)
+
+        sibling = next(job for job in map(json.loads, selected["submissions"].splitlines())
+                       if job["name"].startswith("a__compute__"))
+        for job in (failed, sibling):
+            history.write_text(json.dumps({**expired, "squeue": {job["id"]: {"state": "RUNNING"}}}))
+            for arguments in (("recover", "a"), ("run", "a")):
+                refused = self.cli("-b", backend, *arguments, env=env, success=False)
+                self.assertIn(job["name"], refused)
+                self.assertEqual(self.replacement_state("a", env), selected)
+        history.write_text(json.dumps(expired))
+        self.assertIn("Submitted 3 jobs across 1 Task", self.cli("-b", backend, "run", "a", env=env))
+        self.settle()
+        after = self.replacement_state("a", env)
+        self.assertEqual(after["attempt"], selected["attempt"])
+        self.assertEqual(after["output"][1], b"a")
+        self.assertNoSubmissions(self.cli("-b", backend, "run", "a", env=env))
+
     def test_slurm_rechecks_previous_completion_after_selecting_the_new_attempt(self):
         self.check_previous_completion_after_selection("slurm", "local")
 
@@ -239,6 +320,12 @@ class FreshAttemptTests(LocalBackendTestCase):
         history.write_text(json.dumps({"sacct": {failed["id"]: {"missing": True}}}))
         unresolved = self.cli("-b", "slurm", "run", "a", env=env, success=False)
         self.assertIn(failed["name"], unresolved)
+        self.assertEqual(self.replacement_state("a", env), selected)
+        self.assertIn("No unresolved submissions", self.cli("-b", backend, "recover", "a", env=env))
+        refused = self.cli("-b", backend, "run", "a", env=env, success=False)
+        self.assertIn("Active consumers block replacement: c", refused)
+        self.assertIn(failed["name"], refused)
+        self.assertIn(f"gwflow --backend {backend} recover c", refused)
         self.assertEqual(self.replacement_state("a", env), selected)
         self.assertIn(failed["name"], self.cli("-b", "local", "recover", "c", env=env))
         resumed = self.cli("-b", "local", "run", "a", env=env)
