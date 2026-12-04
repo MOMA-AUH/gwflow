@@ -24,8 +24,9 @@ fcntl.flock(lock, fcntl.LOCK_EX)
 mapping_path = work / "slurm-local-jobs.json"
 mapping = json.loads(mapping_path.read_text()) if mapping_path.exists() else {}
 submitted_path = work / "slurm-submitted.jsonl"
-names = {item["id"]: item["name"] for item in
-         (map(json.loads, submitted_path.read_text().splitlines()) if submitted_path.exists() else [])}
+submissions = {item["id"]: item for item in
+               (map(json.loads, submitted_path.read_text().splitlines()) if submitted_path.exists() else [])}
+names = {job_id: item["name"] for job_id, item in submissions.items()}
 override_path = work / "slurm-observations.json"
 overrides = json.loads(override_path.read_text()) if override_path.exists() else {}
 
@@ -144,7 +145,12 @@ elif command in ("squeue", "sacct"):
                     reported = active_states.get(state_name, state_name) if any("%t" in arg for arg in sys.argv) else state_name
                     reported = override.get("reported_state", reported)
                     reported_id = override.get("reported_id", job_id)
-                    print(f"{reported_id}|{reported}|{name}")
+                    columns = [reported_id, reported, name]
+                    if any("%E" in arg for arg in sys.argv):
+                        selected_dependency = next((arg.split("=", 1)[1] for arg in reversed(submissions[job_id]["args"])
+                                                    if arg.startswith("--dependency=")), "(null)")
+                        columns.append(override.get("dependency", selected_dependency))
+                    print("|".join(columns))
                     for extra in override.get("extra_rows", []):
                         print(extra)
                 continue

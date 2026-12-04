@@ -55,7 +55,7 @@ class ManagedSlurmOps(SlurmOps):
         self.queried_ids = set()
         self.accounting = {}
         self.queue = None
-        self.pending_only = {}
+        self.installation_queue = None
         self.active_queue_names = set()
         self.unfinished_queue_names = set()
         self.query_error = None
@@ -73,12 +73,8 @@ class ManagedSlurmOps(SlurmOps):
             args.extend((f"--output={_slurm_log_pattern(stdout)}", f"--error={_slurm_log_pattern(stderr)}"))
         elif self.log_mode == "none":
             args.extend(("--output=/dev/null", "--error=/dev/null"))
-        if dependencies:
-            # Keep the managed dependency effective even when slurm_args names
-            # another one. Installation relies on this exact afterok chain.
-            args.append("--dependency=afterok:" + ":".join(dependencies))
         submission.options = {**target.options, SUBMISSION_ARGS_OPTION: args}
-        return super().submit_target(submission, [])
+        return super().submit_target(submission, dependencies)
 
     def compile_script(self, target):
         with render_exec_script(target) as script:
@@ -110,15 +106,19 @@ class ManagedSlurmOps(SlurmOps):
                     continue
                 self.query_error = BackendError("Malformed Slurm job identity in scheduler response")
                 continue
+            if live and self.installation_queue is not None:
+                rows = self.installation_queue.setdefault(fields[0], set())
+                if len(fields) == 4:
+                    rows.add(tuple(fields[1:]))
+                    fields = fields[:3]
+                else:
+                    rows.add(("", "", ""))
             if len(fields) != 3:
                 records.setdefault(fields[0], set()).add(("", BackendStatus.UNKNOWN))
                 continue
             job_id, state, name = fields
             words = state.split()
             state = words[0] if words else ""
-            if live:
-                # gwf also maps staging-out and resizing allocations to SUBMITTED.
-                self.pending_only[job_id] = self.pending_only.get(job_id, True) and state in ("PD", "PENDING")
             value = (name, SLURM_JOB_STATES[SLURM_LONG_STATES.get(state, state)])
             records.setdefault(job_id, set()).add(value)
         return records
@@ -137,7 +137,8 @@ class ManagedSlurmOps(SlurmOps):
                 # Operator display preferences must not narrow the activity snapshot.
                 environment = {key: value for key, value in os.environ.items()
                                if not key.startswith("SQUEUE_") and key != "SLURM_CLUSTERS"}
-                self.queue = self._records(call("squeue", "--noheader", "--format=%i|%t|%j", "--all", "--local",
+                fields = "%i|%t|%j|%E" if self.installation_queue is not None else "%i|%t|%j"
+                self.queue = self._records(call("squeue", "--noheader", "--format=" + fields, "--all", "--local",
                                                 environ=environment), live=True)
                 for records in self.queue.values():
                     for name, state in records:
@@ -165,6 +166,34 @@ class ManagedSlurmOps(SlurmOps):
                     return
         except (BackendError, OSError) as error:
             self.query_error = error
+
+    def queued_behind(self, completion_id, completion):
+        """Find pending jobs whose live mandatory afterok chain reaches this installer."""
+        queue = self.installation_queue or {}
+        installer = queue.get(completion_id, set())
+        if len(installer) != 1 or next(iter(installer))[:2] != ("R", completion):
+            return {}
+        dependants = {}
+        for job_id, rows in queue.items():
+            if len(rows) != 1:
+                continue
+            state, name, dependencies = next(iter(rows))
+            if state != "PD" or "?" in dependencies:
+                continue
+            for clause in dependencies.split(","):
+                kind, *jobs = clause.split(":")
+                if kind == "afterok":
+                    for job in jobs:
+                        upstream = job.removesuffix("(unfulfilled)")
+                        if is_slurm_job_id(upstream):
+                            dependants.setdefault(upstream, []).append((job_id, name))
+        waiting, remaining = {}, [completion_id]
+        while remaining:
+            for job_id, name in dependants.pop(remaining.pop(), ()):
+                if job_id not in waiting:
+                    waiting[job_id] = name
+                    remaining.append(job_id)
+        return waiting
 
     def observe_submission(self, job_id, *, submission, allow_missing_accounting=False):
         key = (job_id, submission, allow_missing_accounting)

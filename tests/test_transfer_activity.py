@@ -63,9 +63,11 @@ class TransferActivityTests(LocalBackendTestCase):
         with Client.connect(get_socket_path(self.work)) as client:
             client.submit(Target('hold_slot', [], [], {}, working_dir=str(self.work), spec=command), deps=[])
         admission_env = self.env
+        gate = 'installation' if repair else 'manifest'
         if backend == 'slurm':
             shutil.copy(FIXTURES / 'job_fault.py', self.work)
-            (self.work / 'job-fault.json').write_text(json.dumps({'gate_after_manifest': True}))
+            option = 'gate_after_installation_intent' if repair else 'gate_after_manifest'
+            (self.work / 'job-fault.json').write_text(json.dumps({option: True}))
             admission_env = {**self.env, 'GWFLOW_TEST_SLURM_JOB_FAULT': 'a__gwflow_complete'}
         try:
             receipt = self.cli('-b', backend, 'run', 'a', '--details', env=admission_env)
@@ -73,13 +75,13 @@ class TransferActivityTests(LocalBackendTestCase):
             self.assertEqual(receipt.count(': confirmed submitted'), 1)
             if backend == 'slurm':
                 release.touch()
-                self.wait_for((self.work / 'manifest-held').exists)
+                self.wait_for((self.work / (gate + '-held')).exists)
             overrides = self.work / 'slurm-observations.json'
             live = {'name': observed['name'], 'state': 'RUNNING'}
             accounting = {'name': 'different-submission', 'state': 'COMPLETED'} if uncertain else live
             overrides.write_text(json.dumps({'squeue': {observed['id']: live}, 'sacct': {observed['id']: accounting}}))
         finally:
-            (self.work / 'manifest-release').touch()
+            (self.work / (gate + '-release')).touch()
             release.touch()
         self.settle()
         self.assertEqual(retained.read_text(), 'damaged retained set')
@@ -123,17 +125,16 @@ class TransferActivityTests(LocalBackendTestCase):
     def test_repair_keeps_earlier_producer_completion_as_a_blocker(self):
         self.check_replacement(repair=True, backend='slurm', uncertain=False, blocking_job='a__gwflow_complete')
 
-    def queued_consumer(self, *, changed_state=None):
+    def queued_consumer(self, *, changed_state=None, changed_dependency=None, change_job="c__gwflow_prepare", supplied_dependency=False):
         self.cli('-b', 'slurm', 'run', 'a', env=self.env)
         self.settle()
         before = self.attempt()
-        original = list(map(json.loads, (self.work / 'slurm-submitted.jsonl').read_text().splitlines()))
-        previous = next(job for job in original if job['name'].startswith('a__gwflow_complete__'))
-        # An ordinary Slurm option names an already finished job. The managed
-        # afterok for the current Repair must remain the effective dependency.
-        workflow = self.work / 'workflow.py'
-        workflow.write_text(workflow.read_text().replace('Workflow()',
-            "Workflow(preparation_defaults={'slurm_args': ['--dependency=afterok:" + previous['id'] + "']})"))
+        if supplied_dependency:
+            earlier = list(map(json.loads, (self.work / 'slurm-submitted.jsonl').read_text().splitlines()))
+            previous = next(job for job in earlier if job['name'].startswith('a__gwflow_complete__'))
+            workflow = self.work / 'workflow.py'
+            workflow.write_text(workflow.read_text().replace('Workflow()',
+                "Workflow(preparation_defaults={'slurm_args': ['--dependency=afterok:" + previous['id'] + "']})"))
         result = self.work / 'results/samples/a/report'
         (result / 'renamed.txt').write_text('damaged before Repair')
         shutil.copy(FIXTURES / 'job_fault.py', self.work)
@@ -145,14 +146,17 @@ class TransferActivityTests(LocalBackendTestCase):
             completion = [job for job in jobs if job['name'].startswith('a__gwflow_complete__')][-1]
             preparation = next(job for job in jobs if job['name'].startswith('c__gwflow_prepare__'))
             dependencies = [arg for arg in preparation['args'] if arg.startswith('--dependency=')]
-            self.assertEqual(dependencies[-1], '--dependency=afterok:' + completion['id'])
+            expected = previous if supplied_dependency else completion
+            self.assertEqual(dependencies[-1], '--dependency=afterok:' + expected['id'])
             self.assertFalse((self.work / 'results/c').exists())
-            if changed_state:
+            if changed_state or changed_dependency:
+                observed = next(job for job in jobs if job['name'].startswith(change_job + '__'))
+                change = {'reported_state': changed_state} if changed_state else {'dependency': changed_dependency}
                 (self.work / 'slurm-observations.json').write_text(json.dumps({
-                    'squeue': {preparation['id']: {'state': 'PENDING', 'reported_state': changed_state}}}))
+                    'squeue': {observed['id']: {'state': 'PENDING', **change}}}))
         finally:
             (self.work / 'manifest-release').touch()
-        if changed_state:
+        if changed_state or changed_dependency or supplied_dependency:
             self.settle()
             self.assertEqual((result / 'renamed.txt').read_text(), 'damaged before Repair')
             _, stderr = get_log_paths(self.work, 'a__gwflow_complete')
@@ -171,3 +175,12 @@ class TransferActivityTests(LocalBackendTestCase):
         # gwf groups Slurm staging-out with submitted jobs, but this consumer
         # already has an allocation. Its former dependency cannot excuse it.
         self.queued_consumer(changed_state='SO')
+
+    def test_pending_consumer_without_remaining_dependency_protects_results(self):
+        self.queued_consumer(changed_dependency='(null)')
+
+    def test_pending_consumer_with_changed_indirect_dependency_protects_results(self):
+        self.queued_consumer(changed_dependency='afterok:99999(unfulfilled)', change_job='c__join')
+
+    def test_conflicting_slurm_option_keeps_its_effective_dependency_and_protects_results(self):
+        self.queued_consumer(supplied_dependency=True)

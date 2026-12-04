@@ -177,9 +177,11 @@ def published_record(frame, event, arg):
             gate("baseline")
         elif filename == "manifest.json" and options.get("gate_after_manifest"):
             gate("manifest")
+        elif filename == "installation.json" and options.get("gate_after_installation_intent"):
+            gate("installation")
 
 
-if options.get("gate_after_baseline") or options.get("gate_after_manifest"):
+if any(options.get(key) for key in ("gate_after_baseline", "gate_after_manifest", "gate_after_installation_intent")):
     sys.setprofile(published_record)
 # The backend passes the original interpreter's '-m gwflow.execution' arguments.
 sys.argv = [sys.argv[3], *sys.argv[4:]]

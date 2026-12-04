@@ -1,7 +1,6 @@
 """Observe and finish owned retained-result transfers."""
 
 import errno
-from contextlib import nullcontext
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -11,6 +10,7 @@ from uuid import uuid4
 from gwf.exceptions import WorkflowError
 
 from . import _files, admission
+from ._frontend import _submission_guard
 from .lifecycle import _valid_metadata
 
 
@@ -195,12 +195,15 @@ def finish(store, attempt):
     recovery = inspect(store, attempt)
     manifest = (recovery.manifest if recovery.action in ("install", "complete")
                 else _prepare(store, attempt, recovery.ownership, recovery.removal))
-    guard = admission.installation_guard(store, attempt) if recovery.removal is not None else nullcontext()
-    with guard:
+    if recovery.removal is None:
         _install(store, attempt, recovery, manifest)
+    else:
+        directory = store.recorded_scheduler_directory(default=str(store.working_dir))
+        with _submission_guard(directory, store.working_dir, waiting_message=None):
+            _install(store, attempt, recovery, manifest, scheduler_dir=directory)
 
 
-def _install(store, attempt, recovery, manifest):
+def _install(store, attempt, recovery, manifest, *, scheduler_dir=None):
     store.validate_roots()
     if store.current(attempt["task"], attempt["result_dir"]) != attempt:
         raise WorkflowError("Current Task attempt changed before results commit")
@@ -219,6 +222,8 @@ def _install(store, attempt, recovery, manifest):
                           copy=manifest["copy"], staged_identity=manifest["staged_identity"],
                           destination=manifest["destination"], removal=recovery.removal)
         if recovery.removal is not None:
+            admission.require_installation_inactive(store, attempt, scheduler_dir)
+            store.validate_roots()
             _files.remove_directory(store.result_dir(attempt), recovery.removal)
         _files.commit_directory(staging, store.result_dir(attempt), expected=manifest["staged_identity"])
     destination_metadata = _files.metadata(store.result_dir(attempt), manifest["outputs"])

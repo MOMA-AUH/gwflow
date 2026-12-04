@@ -1697,8 +1697,9 @@ consumers. This also applies when resuming an interrupted transfer. If activity
 is unresolved, the old set and the prepared copy remain available. Once the
 conflict clears, `gwflow run` retries Completion on the same attempt. A consumer
 verified as queued behind that exact Completion can stay queued during installation.
-On Slurm, the managed `afterok` dependency takes precedence over a conflicting
-`slurm_args` dependency option when submitting a job that must wait.
+Slurm must still report a mandatory `afterok` dependency, directly or through
+pending jobs, on the running Completion. A changed or cleared dependency that
+allows the consumer to start independently keeps the old results protected.
 
 If the required work or its success evidence is missing or invalid, run starts a
 fresh attempt and recomputes. Changed commands also require fresh computation
