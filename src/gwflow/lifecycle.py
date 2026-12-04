@@ -983,9 +983,15 @@ class Store:
         return record
 
     def finish_initialization(self, attempt, check_result_removal):
+        record = self.initialization(attempt)
+        if record["result_identity"] is not None:
+            check_result_removal(attempt)
+        # Scheduler queries can take time. Verify current filesystem evidence
+        # and inputs after the query, immediately before installing or removing work.
         self.validate_roots()
         self.validate_result_ownership({attempt["task"]: attempt["result_dir"]})
-        record = self.initialization(attempt)
+        if self.initialization(attempt) != record:
+            raise WorkflowError("Task initialization evidence changed before result removal")
         if self.current(attempt["task"], attempt["result_dir"]) != attempt:
             raise WorkflowError("Task selection changed during initialization")
         if self.read(attempt, "ready.json", "ready") is not None:
@@ -997,7 +1003,6 @@ class Store:
         if _files.exists(destination):
             if record["result_identity"] is None:
                 raise WorkflowError("Unexpected unowned results appeared during initialization")
-            check_result_removal(attempt)
             _files.remove_directory(destination, record["result_identity"])
         _files.mkdir(self.workspace(attempt))
         for local in ordered_targets(attempt["structure"]):

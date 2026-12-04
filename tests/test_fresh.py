@@ -10,7 +10,7 @@ import sys
 
 from gwf.backends.local import Client, get_socket_path
 
-from record_fixtures import read_record, record_path, write_record
+from record_fixtures import read_record, record_path, remove_record, write_record
 
 from support import TASK_FACTORY, FIXTURES, LocalBackendTestCase
 import test_managed
@@ -186,10 +186,16 @@ class FreshAttemptTests(LocalBackendTestCase):
             self.assertEqual(set(client.status()), worker_jobs)
         return stdout + stderr
 
-    def test_replacement_checks_previous_completion_after_selecting_the_new_attempt(self):
+    def test_slurm_rechecks_previous_completion_after_selecting_the_new_attempt(self):
+        self.check_previous_completion_after_selection("slurm", "local")
+
+    def test_local_rechecks_previous_completion_after_selecting_the_new_attempt(self):
+        self.check_previous_completion_after_selection("local", "slurm")
+
+    def check_previous_completion_after_selection(self, backend, resume_backend):
         env, failed, before = self.failed_slurm_completion_with_results()
         active = {"squeue": {failed["id"]: {"state": "COMPLETING"}}}
-        refused = self.gated_replacement("slurm", env, "a", ["--force", "a"], active)
+        refused = self.gated_replacement(backend, env, "a", ["--force", "a"], active)
         self.assertIn(failed["name"], refused)
         selected = self.replacement_state("a", env)
         self.assertNotEqual(selected["attempt"], before["attempt"])
@@ -199,7 +205,7 @@ class FreshAttemptTests(LocalBackendTestCase):
         history.unlink()
         (self.work / "slurm-observations-after-second-sacct.json").write_text(json.dumps(
             {"sacct": {failed["id"]: {"missing": True}}}))
-        resumed = self.cli("-b", "local", "run", "a", env=env, success=False)
+        resumed = self.cli("-b", resume_backend, "run", "a", env=env, success=False)
         self.assertIn(failed["name"], resumed)
         self.assertNoSubmissions(resumed)
         self.assertEqual(self.replacement_state("a", env), selected)
@@ -212,13 +218,19 @@ class FreshAttemptTests(LocalBackendTestCase):
         self.assertEqual(after["output"][1], b"a")
         self.assertNoSubmissions(self.cli("-b", "slurm", "run", "a", env=env))
 
-    def test_changed_producer_rechecks_its_unselected_consumer_before_removal(self):
+    def test_local_rechecks_unselected_consumer_before_removing_changed_producer_results(self):
+        self.check_changed_producer_consumer("local")
+
+    def test_slurm_rechecks_unselected_consumer_before_removing_changed_producer_results(self):
+        self.check_changed_producer_consumer("slurm")
+
+    def check_changed_producer_consumer(self, backend):
         env, failed = self.failed_slurm_consumer()
         before = self.replacement_state("a", env)
         workflow = self.work / "workflow.py"
         workflow.write_text(workflow.read_text().replace("printf a", "printf changed"))
         active = {"squeue": {failed["id"]: {"state": "RUNNING"}}}
-        refused = self.gated_replacement("local", env, "a", ["a"], active)
+        refused = self.gated_replacement(backend, env, "a", ["a"], active)
         self.assertIn("Active consumers block replacement: c", refused)
         selected = self.replacement_state("a", env)
         self.assertEqual(selected["output"], before["output"])
@@ -263,6 +275,44 @@ class FreshAttemptTests(LocalBackendTestCase):
         after = self.replacement_state("a", env)
         self.assertEqual(after["output"], before["output"])
         self.assertEqual(after["submissions"], before["submissions"])
+
+    def test_replacement_preserves_results_if_input_disappears_during_the_final_query(self):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().replace("empty_task(inputs=[])", "empty_task(inputs=['input.txt'])", 1))
+        env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
+        self.cli("-b", "slurm", "run", "a", env=env)
+        self.finish()
+        before = self.replacement_state("a", env)
+        # Withdraw the ordinary input in the first accounting query after the
+        # new attempt's current pointer has been published and the gate released.
+        wrapper_dir = self.work / "accounting-wrapper"
+        wrapper_dir.mkdir()
+        wrapper = wrapper_dir / "sacct"
+        original = shlex.quote(shutil.which("sacct", path=env["PATH"]))
+        wrapper.write_text(f'#!/bin/sh\ncd {shlex.quote(str(self.work))} || exit 1\n'
+                           'if test -f frontend-release && test -f input.txt; then mv input.txt input-offline; fi\n'
+                           f'exec {original} "$@"\n')
+        wrapper.chmod(0o700)
+        env["PATH"] = str(wrapper_dir) + os.pathsep + env["PATH"]
+        refused = self.gated_replacement("slurm", env, "a", ["--force", "a"], {})
+        self.assertIn(str(self.work / "input.txt"), refused)
+        self.assertTrue((self.work / "input-offline").exists())
+        after = self.replacement_state("a", env)
+        self.assertEqual(after["output"], before["output"])
+        self.assertEqual(after["submissions"], before["submissions"])
+
+    def test_consumer_bound_to_an_older_producer_generation_does_not_block_replacement(self):
+        env, _ = self.failed_slurm_consumer()
+        earlier_admission = record_path(self.work, "c", "submissions/*/compute-intent.json")
+        self.cli("-b", "slurm", "run", "a", "--force", env=env)
+        self.settle()
+        interrupted = subprocess.run(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "before_removal", "c",
+             "-b", "slurm", "run", "--force", "c"], cwd=self.work, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(interrupted.returncode, 92, interrupted.stdout + interrupted.stderr)
+        remove_record(earlier_admission)
+        before = self.replacement_state("a", env)
+        self.assert_task_replaced("a", env, before)
 
     def test_selected_force_refreshes_consumers_even_with_identical_metadata(self):
         self.check_selected_force()

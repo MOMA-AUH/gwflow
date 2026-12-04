@@ -84,7 +84,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
     recreate = sorted(key for key in needed_roots if plan.store.root_needs_recreation(key))
     if replacements or transfers or recreate:
         with report_activity("Waiting for scheduler..."), create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend:
-            producers = None if recreate else {task.name for task in [*replacements, *transfers]}
+            producers = None if recreate else [task.attempt for task in [*replacements, *transfers]]
             consumers = admission.consumer_activity(plan.store, backend, ctx, producers=producers)
             for task in [*replacements, *transfers]:
                 activity = admission.replacement_activity(plan.store, task.attempt, backend, ctx, consumers)
@@ -109,7 +109,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
         # Selection is durable by this point. Take a new scheduler snapshot for
         # this removal, including recorded consumers outside the Execution scope.
         with _observations.planning_pass(), create_backend(ctx.backend, ctx.working_dir, ctx.config) as backend:
-            consumers = admission.consumer_activity(plan.store, backend, ctx, producers={attempt["task"]})
+            consumers = admission.consumer_activity(plan.store, backend, ctx, producers=[attempt])
             activity = admission.replacement_activity(plan.store, attempt, backend, ctx, consumers)
             if activity.reason:
                 raise WorkflowError(f"Task {attempt['task']}: {activity.reason}")

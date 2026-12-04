@@ -748,18 +748,22 @@ def _replacement_attempts(store, attempt):
 def consumer_activity(store, backend, ctx, *, producers=None, attempts=None):
     """Recorded bindings protect producers even when a consumer is not loaded."""
     consumers = {}
-    if producers is not None and not producers:
-        return consumers
+    protected = None
+    if producers is not None:
+        protected = {(producer["task"], producer["attempt"]) for current in producers
+                     for producer in _replacement_attempts(store, current)}
+        if not protected:
+            return consumers
     current = store.recorded_tasks() if attempts is None else attempts
     for selected in current:
         for attempt in _replacement_attempts(store, selected):
-            bindings = {producer: expected for producer, expected in attempt["producers"].items()
-                        if producers is None or producer in producers}
+            bindings = [binding for binding in attempt["producers"].items()
+                        if protected is None or binding in protected]
             if not bindings:
                 continue
             active = activity(store, attempt, backend, ctx)
             if active:
-                for binding in bindings.items():
+                for binding in bindings:
                     tasks = consumers.setdefault(binding, {})
                     tasks.setdefault(attempt["task"], []).extend(active)
     return consumers
