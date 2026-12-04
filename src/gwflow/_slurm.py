@@ -55,6 +55,7 @@ class ManagedSlurmOps(SlurmOps):
         self.queried_ids = set()
         self.accounting = {}
         self.queue = None
+        self.pending_only = {}
         self.active_queue_names = set()
         self.unfinished_queue_names = set()
         self.query_error = None
@@ -72,8 +73,12 @@ class ManagedSlurmOps(SlurmOps):
             args.extend((f"--output={_slurm_log_pattern(stdout)}", f"--error={_slurm_log_pattern(stderr)}"))
         elif self.log_mode == "none":
             args.extend(("--output=/dev/null", "--error=/dev/null"))
+        if dependencies:
+            # Keep the managed dependency effective even when slurm_args names
+            # another one. Installation relies on this exact afterok chain.
+            args.append("--dependency=afterok:" + ":".join(dependencies))
         submission.options = {**target.options, SUBMISSION_ARGS_OPTION: args}
-        return super().submit_target(submission, dependencies)
+        return super().submit_target(submission, [])
 
     def compile_script(self, target):
         with render_exec_script(target) as script:
@@ -88,7 +93,7 @@ class ManagedSlurmOps(SlurmOps):
         self.tracked_ids.update(tracked_jobs)
         return {}
 
-    def _records(self, output):
+    def _records(self, output, *, live=False):
         records: dict[str, set[tuple[str, BackendStatus]]] = {}
         for line in output.splitlines():
             if not line.strip():
@@ -111,6 +116,9 @@ class ManagedSlurmOps(SlurmOps):
             job_id, state, name = fields
             words = state.split()
             state = words[0] if words else ""
+            if live:
+                # gwf also maps staging-out and resizing allocations to SUBMITTED.
+                self.pending_only[job_id] = self.pending_only.get(job_id, True) and state in ("PD", "PENDING")
             value = (name, SLURM_JOB_STATES[SLURM_LONG_STATES.get(state, state)])
             records.setdefault(job_id, set()).add(value)
         return records
@@ -130,7 +138,7 @@ class ManagedSlurmOps(SlurmOps):
                 environment = {key: value for key, value in os.environ.items()
                                if not key.startswith("SQUEUE_") and key != "SLURM_CLUSTERS"}
                 self.queue = self._records(call("squeue", "--noheader", "--format=%i|%t|%j", "--all", "--local",
-                                                environ=environment))
+                                                environ=environment), live=True)
                 for records in self.queue.values():
                     for name, state in records:
                         if state in (BackendStatus.SUBMITTED, BackendStatus.RUNNING):

@@ -1,6 +1,7 @@
 """Observe and finish owned retained-result transfers."""
 
 import errno
+from contextlib import nullcontext
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ from uuid import uuid4
 
 from gwf.exceptions import WorkflowError
 
-from . import _files
+from . import _files, admission
 from .lifecycle import _valid_metadata
 
 
@@ -194,6 +195,12 @@ def finish(store, attempt):
     recovery = inspect(store, attempt)
     manifest = (recovery.manifest if recovery.action in ("install", "complete")
                 else _prepare(store, attempt, recovery.ownership, recovery.removal))
+    guard = admission.installation_guard(store, attempt) if recovery.removal is not None else nullcontext()
+    with guard:
+        _install(store, attempt, recovery, manifest)
+
+
+def _install(store, attempt, recovery, manifest):
     store.validate_roots()
     if store.current(attempt["task"], attempt["result_dir"]) != attempt:
         raise WorkflowError("Current Task attempt changed before results commit")
