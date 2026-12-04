@@ -74,6 +74,7 @@ class JobObservation:
     backend_state: BackendStatus = BackendStatus.UNKNOWN
     identity_conflict: bool = False
     slurm_history_absent: bool = False
+    slurm_failure_receipt: dict | None = None
 
     @property
     def submission(self):
@@ -212,7 +213,7 @@ def slurm_completion_failure(store, attempt, intent):
         return None
     if record is None or record.get("state") not in ("failed", "cancelled"):
         raise WorkflowError(f"Malformed Slurm Completion failure for {intent['submission']}")
-    return record["state"]
+    return record
 
 
 def _recovery_path(intent, source_attempt):
@@ -435,6 +436,11 @@ def cancellation_diagnostic_identity(store, attempt, candidate):
         # The caller already reports the observation failure. Preserve only
         # the records validated so far, without obscuring that original error.
         pass
+    if item.intent and candidate.local == "gwflow_complete":
+        try:
+            item.slurm_failure_receipt = slurm_completion_failure(store, attempt, item.intent)
+        except (WorkflowError, OSError):
+            pass
     return item
 
 
@@ -744,7 +750,7 @@ def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=Fa
         elif local == "gwflow_complete" and state in (BackendStatus.FAILED, BackendStatus.CANCELLED):
             status = "cancelled" if state == BackendStatus.CANCELLED else "failed"
         elif failure is not None:
-            status = failure
+            status = failure["state"]
         elif checked:
             status = "complete"
         elif rejection is not None:
@@ -763,7 +769,8 @@ def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=Fa
             status = "failed" if recovery is not None else "uncertain"
         observations[local] = JobObservation(local, status, intent, job_id,
                                              saved_id is None and job_id is not None and not mismatch, state,
-                                             mismatch and recovery is None, slurm_history_absent)
+                                             mismatch and recovery is None, slurm_history_absent,
+                                             slurm_failure_receipt=failure)
     return observations
 
 

@@ -145,6 +145,8 @@ class LocalResourceTests(ProcessProbe, LocalBackendTestCase):
         self.wait_for(lambda: "Retry" in self.cli("run", "first", "--dry-run"))
         self.cli("run", "second")
         self.finish_second()
+        # Retained files become visible before the Completion finishes compaction.
+        self.settle()
         self.cli("cancel", "second")
         self.assertIn("Reuse", self.cli("run", "second", "--dry-run"))
 
