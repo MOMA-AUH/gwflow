@@ -732,18 +732,36 @@ def acknowledge(store, attempt, intent, job_id):
                   **identity(intent), job_id=job_id)
 
 
+def _replacement_attempts(store, attempt):
+    """Include predecessors until the selected initialization has finished."""
+    checked = set()
+    while attempt is not None:
+        if attempt["attempt"] in checked:
+            raise WorkflowError("Cyclic previous-attempt initialization evidence")
+        checked.add(attempt["attempt"])
+        yield attempt
+        if store.read(attempt, "ready.json", "ready") is not None:
+            break
+        attempt = store.initialization_previous(attempt)
+
+
 def consumer_activity(store, backend, ctx, *, producers=None, attempts=None):
     """Recorded bindings protect producers even when a consumer is not loaded."""
     consumers = {}
-    for attempt in store.recorded_tasks() if attempts is None else attempts:
-        bindings = {producer: expected for producer, expected in attempt["producers"].items()
-                    if producers is None or producer in producers}
-        if not bindings:
-            continue
-        active = activity(store, attempt, backend, ctx)
-        if active:
-            for producer, expected in bindings.items():
-                consumers.setdefault((producer, expected), {})[attempt["task"]] = active
+    if producers is not None and not producers:
+        return consumers
+    current = store.recorded_tasks() if attempts is None else attempts
+    for selected in current:
+        for attempt in _replacement_attempts(store, selected):
+            bindings = {producer: expected for producer, expected in attempt["producers"].items()
+                        if producers is None or producer in producers}
+            if not bindings:
+                continue
+            active = activity(store, attempt, backend, ctx)
+            if active:
+                for binding in bindings.items():
+                    tasks = consumers.setdefault(binding, {})
+                    tasks.setdefault(attempt["task"], []).extend(active)
     return consumers
 
 
@@ -777,16 +795,11 @@ class ReplacementActivity:
 def replacement_activity(store, attempt, backend, ctx, consumers):
     """Observe the attempt and any previous results protected by initialization."""
     observed = ReplacementActivity([], {})
-    checked = set()
-    while attempt is not None:
-        if attempt["attempt"] in checked:
-            raise WorkflowError("Cyclic previous-attempt initialization evidence")
-        checked.add(attempt["attempt"])
+    for attempt in _replacement_attempts(store, attempt):
         jobs = activity(store, attempt, backend, ctx)
         observed.submissions.extend(item.submission for item in jobs)
         observed.unresolved |= any(item.state == "uncertain" for item in jobs)
         observed.consumers.update(consumers.get((attempt["task"], attempt["attempt"]), {}))
-        attempt = store.initialization_previous(attempt) if store.read(attempt, "ready.json", "ready") is None else None
     return observed
 
 

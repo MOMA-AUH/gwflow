@@ -982,7 +982,7 @@ class Store:
             raise WorkflowError("Missing previous-attempt evidence for initialization")
         return record
 
-    def finish_initialization(self, attempt):
+    def finish_initialization(self, attempt, check_result_removal):
         self.validate_roots()
         self.validate_result_ownership({attempt["task"]: attempt["result_dir"]})
         record = self.initialization(attempt)
@@ -997,6 +997,7 @@ class Store:
         if _files.exists(destination):
             if record["result_identity"] is None:
                 raise WorkflowError("Unexpected unowned results appeared during initialization")
+            check_result_removal(attempt)
             _files.remove_directory(destination, record["result_identity"])
         _files.mkdir(self.workspace(attempt))
         for local in ordered_targets(attempt["structure"]):
@@ -1006,7 +1007,7 @@ class Store:
                      workspace_identity=_files.identity(self.workspace(attempt)))
         return attempt
 
-    def initialize(self, observation, result_dir, *, tracking, managed_tmpdir, producers):
+    def select_fresh_attempt(self, observation, result_dir, *, tracking, managed_tmpdir, producers):
         self.validate_roots()
         self.validate_result_ownership({observation.name: result_dir})
         if self.current(observation.name, result_dir) != observation.attempt:
@@ -1028,7 +1029,7 @@ class Store:
         inputs.check_representation_files(observation.structure, self.locations, refresh=True)
         _files.publish(self._task_dir(observation.name) / "current.json",
                        _record("current", **self.identity(attempt)))
-        return self.finish_initialization(attempt)
+        return attempt
 
     def recorded_scheduler_directory(self, *, default=None):
         if self.owner is None:
