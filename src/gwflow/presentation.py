@@ -643,6 +643,7 @@ class Report:
             "foreign_active": "Active on the admitting Slurm backend. Select it with '-b slurm' before 'cancel'.",
             "recorded_success": "Recorded successful work; live state unavailable.",
             "recorded_failure": "Recorded failure; live state unavailable.",
+            "recorded_cancellation": "Recorded cancellation. Current inactivity is unverified.",
             "not_admitted": "Not admitted",
             "preview": "Would request cancellation",
             "unconfirmed": "Request outcome unconfirmed",

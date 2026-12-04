@@ -116,6 +116,8 @@ def cancel_jobs(store, attempt, candidates, backend, ctx, dry_run):
                 state = "recorded_success"
             elif item.state == "failed":
                 state = "recorded_failure"
+            elif item.state == "cancelled":
+                state = "recorded_cancellation"
             else:
                 state = "not_admitted"
             yield CancellationOutcome(local, state, item)
