@@ -12,6 +12,7 @@ from .backends import create_backend
 from .activity import activity
 from .diagnostics import report_error
 from ._frontend import _submission_guard, load_workflow
+from ._slurm import is_slurm_job_id
 from .lifecycle import Store
 from .presentation import Report, output_options
 from .selection import task_selection
@@ -23,6 +24,17 @@ class CancellationOutcome:
     state: str
     observation: admission.JobObservation | None = None
     reason: str = ""
+
+    @property
+    def recorded_cancellation(self):
+        receipt = self.observation.slurm_failure_receipt if self.observation is not None else None
+        return receipt if receipt and receipt["state"] == "cancelled" else None
+
+    @property
+    def recorded_cancellation_job_id(self):
+        receipt = self.recorded_cancellation
+        job_id = receipt.get("job_id") if receipt else None
+        return job_id if is_slurm_job_id(job_id) else None
 
     @property
     def failed(self):

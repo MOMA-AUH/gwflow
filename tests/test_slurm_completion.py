@@ -7,6 +7,7 @@ import sys
 
 from gwf.backends.local import Client, get_socket_path
 
+from record_fixtures import record_path, remove_record
 from support import FIXTURES, LocalBackendTestCase
 import test_fresh
 import test_managed_recovery
@@ -67,9 +68,13 @@ class SlurmCompletionTests(LocalBackendTestCase):
                     self.assertIn(diagnostic, result.stderr)
                     self.assertEqual(result.stdout, "")
 
-    def test_cancellation_receipt_keeps_recorded_outcome_after_accounting_expires(self):
+    def recorded_cancellation(self):
         env, completion = self.completed_producer()
         self.assert_consumer_refused_after_accounting_changes("slurm", env, completion, "CANCELLED")
+        return env, completion
+
+    def test_cancellation_receipt_keeps_recorded_outcome_after_accounting_expires(self):
+        env, completion = self.recorded_cancellation()
         for backend in ("slurm", "local"):
             self.overrides(completion, completion["name"], "CANCELLED")
             terminal = self.cli("-b", backend, "cancel", "a", "c", "--dry-run", "--details", env=env)
@@ -87,8 +92,7 @@ class SlurmCompletionTests(LocalBackendTestCase):
                     self.assertEqual(self.requests(), [])
 
     def test_mixed_cancellation_keeps_recorded_outcome_and_addresses_only_verified_work(self):
-        env, completion = self.completed_producer()
-        self.assert_consumer_refused_after_accounting_changes("slurm", env, completion, "CANCELLED")
+        env, completion = self.recorded_cancellation()
         prepare, compute, _ = self.submissions()
         (self.work / "slurm-observations.json").write_text(json.dumps({
             "squeue": {completion["id"]: {"name": "another-job", "state": "RUNNING"},
@@ -113,6 +117,47 @@ class SlurmCompletionTests(LocalBackendTestCase):
                         self.assertIn("Would request cancellation" if flags else "1 cancellation request accepted", result.stdout)
                     expected = [compute["name"]] if backend == "slurm" and not flags else []
                     self.assertEqual([request["name"] for request in self.requests()], expected)
+
+    def test_earlier_cancellation_keeps_its_receipt_and_incomplete_identity_after_retry(self):
+        env, completion = self.recorded_cancellation()
+        attempt = self.status("slurm", "a", env)["attempt_id"]
+        self.cli("-b", "slurm", "run", "a", env=env)
+        self.finish()
+        self.assertEqual(self.status("slurm", "a", env)["attempt_id"], attempt)
+        self.assertNotEqual(self.submissions()[-1]["name"], completion["name"])
+        (self.work / "slurm-observations.json").write_text(json.dumps({"sacct": {completion["id"]: {"missing": True}}}))
+        for backend in ("slurm", "local"):
+            for flags in (["--dry-run"], ["--details"]):
+                with self.subTest(backend=backend, flags=flags):
+                    result = self.cli_result("-b", backend, "cancel", "a", *flags, env=env, success=False)
+                    self.assertIn("Cancellation incomplete: 1 job", result.stderr)
+                    self.assertIn("Recorded cancellation. Current inactivity is unverified.", result.stdout)
+                    self.assertIn("Unresolved job identity", result.stdout)
+                    self.assertIn("Submission: " + completion["name"], result.stdout)
+                    self.assertIn("Backend job: " + completion["id"], result.stdout)
+                    self.assertEqual(self.requests(), [])
+
+    def test_cancellation_receipt_retains_its_job_id_when_ack_and_tracking_are_unavailable(self):
+        env, completion = self.recorded_cancellation()
+        admission = completion["name"].rsplit("__", 1)[-1]
+        remove_record(record_path(self.work, "a", f"admissions/{admission}/ack.json"))
+        (self.work / ".gwf/slurm-backend-tracked.json").write_text("{}")
+        (self.work / "slurm-observations.json").write_text(json.dumps({"sacct": {completion["id"]: {"missing": True}}}))
+        for backend in ("slurm", "local"):
+            for flags in (["--dry-run"], ["--details"]):
+                with self.subTest(backend=backend, flags=flags):
+                    result = self.cli("-b", backend, "cancel", "a", *flags, env=env)
+                    self.assertIn("Recorded cancellation. Current inactivity is unverified.", result)
+                    self.assertIn("Submission: " + completion["name"], result)
+                    self.assertIn("Backend job: " + completion["id"], result)
+                    self.assertEqual(self.requests(), [])
+        self.overrides(completion, completion["name"], "RUNNING")
+        for backend in ("slurm", "local"):
+            result = self.cli_result("-b", backend, "cancel", "a", "--details", env=env, success=False)
+            self.assertIn("Unresolved job identity", result.stdout)
+            self.assertIn("Recorded cancellation. Current inactivity is unverified.", result.stdout)
+            self.assertIn("Backend job: " + completion["id"] + " (at recorded cancellation)", result.stdout)
+            self.assertEqual(self.requests(), [])
 
     def test_only_slurm_can_cancel_a_still_active_compacted_completion(self):
         env, completion = self.completed_producer()

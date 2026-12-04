@@ -1150,11 +1150,15 @@ jobs individually. Recorded success without current inactivity evidence says
 "Recorded successful work; live state unavailable." It does not establish that
 the job has stopped.
 
-If gwflow previously observed Slurm cancel a producer's Completion and its
+If gwflow previously observed a canceled producer Completion on Slurm and its
 accounting row has expired, the receipt identifies the recorded cancellation,
 the exact Submission and its saved backend job ID. Current inactivity is
-unverified. Preview and actual cancellation send no request for that recorded
-outcome. Other selected jobs keep their individual outcomes.
+unverified. This also applies to an earlier Completion Submission after a
+same-attempt retry. When cancellation cannot verify its identity, the receipt
+includes the recorded outcome alongside the unresolved identity and the
+command returns an incomplete result. A job ID recovered from the saved
+cancellation is for display only. Other selected jobs keep their individual
+outcomes.
 
 Add `--details` to the original cancellation invocation for every per-job outcome
 and available full attempt, submission, and backend job identities. Default

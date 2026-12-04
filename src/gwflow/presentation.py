@@ -689,6 +689,8 @@ class Report:
                 description = f"Confirmed inactive ({item.observation.backend_state.name.lower()})"
             elif item.state == "unresolved":
                 description = f"Unresolved job identity: {item.reason}; no request"
+                if item.recorded_cancellation:
+                    description += ". " + descriptions["recorded_cancellation"]
             elif item.state == "failed":
                 description = f"Cancellation request failed: {item.reason}"
             else:
@@ -702,6 +704,9 @@ class Report:
                     self.status_line(f"    Submission: {item.observation.submission or missing}")
                     if item.observation.job_id is not None:
                         self.status_line(f"    Backend job: {item.observation.job_id}")
+                    recorded_id = item.recorded_cancellation_job_id
+                    if recorded_id is not None and recorded_id != item.observation.job_id:
+                        self.status_line(f"    Backend job: {recorded_id} (at recorded cancellation)")
 
     def status(self, rows, total, *, expand=False):
         self.status_line(summary(rows, total), style="bold cyan")

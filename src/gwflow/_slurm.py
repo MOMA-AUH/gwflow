@@ -36,6 +36,10 @@ class SlurmAccountingUnavailable(BackendError):
     """Accounting failed after a successful live queue snapshot."""
 
 
+def is_slurm_job_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value) is not None
+
+
 def _slurm_log_pattern(path):
     value = os.fspath(path)
     if "\n" in value:
@@ -90,7 +94,7 @@ class ManagedSlurmOps(SlurmOps):
             if not line.strip():
                 continue
             fields = line.split("|")
-            if not re.fullmatch(r"[1-9][0-9]*", fields[0]):
+            if not is_slurm_job_id(fields[0]):
                 # squeue also lists other users' arrays and heterogeneous jobs.
                 # Its array expressions can be truncated before the closing
                 # bracket by Slurm's display limit (SLURM_BITSTR_LEN).
@@ -117,8 +121,7 @@ class ManagedSlurmOps(SlurmOps):
         return self.query_error
 
     def prepare_observations(self, job_ids, *, allow_missing_accounting=False):
-        self.tracked_ids.update(job_id for job_id in job_ids
-                                if isinstance(job_id, str) and re.fullmatch(r"[1-9][0-9]*", job_id))
+        self.tracked_ids.update(job_id for job_id in job_ids if is_slurm_job_id(job_id))
         if self._observation_error(allow_missing_accounting) is not None:
             return
         try:
@@ -159,7 +162,7 @@ class ManagedSlurmOps(SlurmOps):
         key = (job_id, submission, allow_missing_accounting)
         if key in self.verified:
             return self.verified[key]
-        if not isinstance(job_id, str) or not re.fullmatch(r"[1-9][0-9]*", job_id):
+        if not is_slurm_job_id(job_id):
             raise SlurmIdentityUnresolved("no supported numeric job ID")
         self.prepare_observations([job_id], allow_missing_accounting=allow_missing_accounting)
         if self._observation_error(allow_missing_accounting) is not None:
