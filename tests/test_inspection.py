@@ -319,8 +319,10 @@ class FinishingInspectionTests(LocalBackendTestCase):
         self.assertIn("Submitted 1 job across 1 Task.", actual)
         self.wait_for((self.work / "manifest-held").exists)
         try:
+            jobs = json.loads(self.cli_result("status", "a", "--json", "--details").stdout)["tasks"][0]["jobs"]
+            repair_submission, = (job["submission_name"] for job in jobs if job["name"] == "a__gwflow_complete")
             for state, backend, environment in (
-                ("queued", ("-b", "recovery_fixture"), self.inject(queued_prefix="a__gwflow_complete")),
+                ("queued", ("-b", "recovery_fixture"), self.inject(submission_states={repair_submission: "SUBMITTED"})),
                 ("finishing", (), None),
             ):
                 before = self.snapshot()

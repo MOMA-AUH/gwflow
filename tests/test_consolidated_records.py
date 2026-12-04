@@ -53,10 +53,12 @@ class ConsolidatedRecordTests(LocalBackendTestCase):
         self.assertIn(submission, history)
         self.assertIn("historical-output", self.cli("logs", submission, "--no-pager"))
         self.assertEqual(before, {path.name: path.read_bytes() for path in root.iterdir()})
-        # Expired scheduler history must leave durable outcomes inspectable.
-        env = self.inject(job_states={"sample": "UNKNOWN"})
-        self.assertIn("reusable", self.cli("-b", "recovery_fixture", "status", env=env))
-        self.assertIn(submission, self.cli("-b", "recovery_fixture", "logs", "sample", "--history", env=env))
+        # Restart the admitting scheduler so only durable termination and
+        # attempt evidence remain for the checked retry and its earlier jobs.
+        self.stop_worker(self.worker)
+        self.worker = self.start_worker()
+        self.assertIn("reusable", self.cli("status", "--details"))
+        self.assertIn(submission, self.cli("logs", "sample", "--history"))
         self.cli("run", "--force")
         self.settle()
         self.assertIn(submission, self.cli("logs", "sample", "--history"))
