@@ -323,6 +323,11 @@ class CancellationAdmission:
     historical: bool = False
 
 
+def _earlier_admission_tokens(store, attempt, current_intents):
+    selected = {intent["admission"] for intent in current_intents if intent is not None}
+    return [token for token in store.records(attempt).names("admissions") if token not in selected]
+
+
 def cancellation_admissions(store, attempt):
     """Select current and earlier admissions, retaining independent record failures."""
     selected = []
@@ -333,15 +338,12 @@ def cancellation_admissions(store, attempt):
         except Exception as error:
             candidate.error = error
         selected.append(candidate)
-    current_submissions = {item.intent["submission"] for item in selected if item.intent is not None}
-    for token in store.records(attempt).names("admissions"):
+    # Valid current pointers already verify their archived copy. An unreadable
+    # pointer keeps its error and its independent archive remains observable.
+    for token in _earlier_admission_tokens(store, attempt, (item.intent for item in selected)):
         candidate = CancellationAdmission(f"admission {token}", historical=True)
         try:
             candidate.intent = _archived_intent(store, attempt, token)
-            # Archives establish their own immutable identity. They cannot
-            # resolve an unreadable current pointer, whose failure stays visible.
-            if candidate.intent["submission"] in current_submissions:
-                continue
             candidate.local = candidate.intent["job"].removeprefix(attempt["task"] + "__").rsplit("__", 1)[0]
         except Exception as error:
             candidate.error = error
@@ -407,17 +409,17 @@ def cancellation_diagnostic_identity(store, attempt, candidate):
 
 @_observations.observation()
 def _superseded_observations(store, attempt, backend, name, *, check_admitting_local=False, allow_missing_accounting=False):
-    """Recovery never overrides later activity, including after a retry."""
+    """Observe every earlier admission in this attempt, including ordinary retries."""
     previous = []
-    for token in store.records(attempt).names("recoveries"):
-        intent = _archived_intent(store, attempt, token)
-        local = intent["job"].removeprefix(attempt["task"] + "__").rsplit("__", 1)[0]
-        if intent == read_intent(store, attempt, local):
-            continue
-        previous.append((local, intent))
+    with store.records(attempt).access():
+        selected = (read_intent(store, attempt, local) for local in lifecycle_jobs(attempt["executions"]))
+        for token in _earlier_admission_tokens(store, attempt, selected):
+            intent = _archived_intent(store, attempt, token)
+            local = intent["job"].removeprefix(attempt["task"] + "__").rsplit("__", 1)[0]
+            previous.append((local, intent))
     prepare_slurm_observations(store, attempt, (intent for _, intent in previous), backend)
     return [_observe(store, attempt, backend, name, {local: intent}, check_admitting_local=check_admitting_local,
-                     allow_missing_accounting=allow_missing_accounting)[local]
+                     historical=True, allow_missing_accounting=allow_missing_accounting)[local]
             for local, intent in previous]
 
 
@@ -425,7 +427,7 @@ def _superseded_observations(store, attempt, backend, name, *, check_admitting_l
 def superseded_activity(store, attempt, backend, ctx, *, for_submission=False):
     observations = _superseded_observations(store, attempt, backend, ctx.backend, check_admitting_local=for_submission)
     if for_submission:
-        _observe_admitting_slurm(store, attempt, observations, backend, ctx)
+        _observe_admitting_slurm(store, attempt, observations, backend, ctx, historical=True)
         _mark_unresolved_slurm_failures(store, attempt, observations)
     return [item for item in observations if item.state in ("active", "uncertain")]
 
@@ -477,12 +479,16 @@ def activity(store, attempt, backend, ctx):
                    allow_missing_accounting=True)
     earlier = _superseded_observations(store, attempt, backend, ctx.backend, check_admitting_local=True,
                                        allow_missing_accounting=True)
-    observations = [*jobs.values(), *earlier]
+    observations = list(jobs.values())
     if selected_slurm:
         error = ops.query_error
     else:
-        _, error = _refresh_slurm_observations(store, attempt, observations, ctx,
-                                               allow_missing_accounting=True)
+        _, error = _refresh_slurm_observations(store, attempt, observations, ctx, allow_missing_accounting=True)
+        if earlier:
+            _, earlier_error = _refresh_slurm_observations(store, attempt, earlier, ctx, historical=True,
+                                                          allow_missing_accounting=True)
+            error = error or earlier_error
+    observations.extend(earlier)
     _mark_unresolved_slurm_failures(store, attempt, observations)
     if error is not None:
         slurm_jobs = [item for item in observations if item.intent and item.intent["backend"] == {"name": "slurm"}]

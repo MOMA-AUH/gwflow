@@ -1719,7 +1719,10 @@ gwflow clean A B --delete
 
 Default cleanup removes only current completed work whose retained results still
 match checked Completion and whose jobs are inactive. Failed, partial, superseded,
-transferring, and repairable work is kept. Active jobs are skipped; unresolved
+transferring, and repairable work is kept. Activity checks include earlier
+Submissions in the attempt, including ordinary retries. If an earlier
+Submission becomes active again, status and run identify it, and both cleanup
+and replacement preserve its work. Active jobs are skipped; unresolved
 submissions and insufficient ownership cause requested deletion to fail. A prior
 preview does not authorize a later deletion: ownership, result validity, and
 activity are checked again under the same frontend guard as submission. If

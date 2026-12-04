@@ -392,7 +392,7 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal[
                         if superseded:
                             code = ("submission_unresolved" if any(item.state == "uncertain" for item in superseded)
                                     else "activity_conflict")
-                            raise InspectionBlocker(code, "Unresolved or active recovered submissions: " +
+                            raise InspectionBlocker(code, "Unresolved or active earlier submissions: " +
                                                     ", ".join(item.submission for item in superseded))
                         if uncertain:
                             raise InspectionBlocker("submission_unresolved", "unresolved submission: " + ", ".join(uncertain))

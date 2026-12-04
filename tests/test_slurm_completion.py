@@ -125,6 +125,60 @@ class SlurmCompletionTests(LocalBackendTestCase):
         self.assertIn("-b slurm", result.stdout)
         self.assertEqual(self.requests(), [])
 
+    def test_ordinary_completion_retry_keeps_work_while_earlier_submission_is_active(self):
+        env, earlier = self.completed_producer()
+        attempt = self.status("slurm", "a", env)["attempt_id"]
+        self.overrides(earlier, earlier["name"], "CANCELLED")
+        self.cli("-b", "slurm", "run", "a", env=env)
+        self.finish()
+        admitted = self.submissions()
+        with Client.connect(get_socket_path(self.work)) as client:
+            worker_jobs = set(client.status())
+        self.assertNotEqual(admitted[-1]["name"], earlier["name"])
+        retained = self.work / "results/a/result.txt"
+        source, = (self.work / "work/a" / attempt).rglob("private.txt")
+        for backend in ("slurm", "local"):
+            for state in ("PENDING", "RUNNING", "COMPLETING"):
+                with self.subTest(backend=backend, state=state):
+                    self.overrides(earlier, earlier["name"], state)
+                    task = self.status(backend, "a", env)
+                    self.assertEqual(task["next_action"], "blocked")
+                    self.assertEqual(task["attempt_id"], attempt)
+                    self.assertIn(earlier["name"], task["reason"]["message"])
+                    preview = self.cli("-b", backend, "run", "a", "--dry-run", env=env, success=False)
+                    self.assertIn(earlier["name"], preview)
+                    kept = self.cli("-b", backend, "clean", "a", "--delete", env=env)
+                    self.assertIn(earlier["name"], kept)
+                    refused = self.cli("-b", backend, "clean", "--attempt", attempt, "--delete", env=env, success=False)
+                    self.assertIn(earlier["name"], refused)
+                    refused = self.cli("-b", backend, "run", "a", "--force", env=env, success=False)
+                    self.assertIn(earlier["name"], refused)
+                    self.assertNoSubmissions(refused)
+                    self.assertEqual(self.submissions(), admitted)
+                    self.assertEqual((retained.read_bytes(), source.read_bytes()), (b"a", b"a"))
+        with Client.connect(get_socket_path(self.work)) as client:
+            self.assertEqual(set(client.status()), worker_jobs)
+        forgotten = self.work / "forgotten-slurm-history"
+        for history in ("expired", "recycled"):
+            if history == "expired":
+                forgotten.touch()
+            else:
+                forgotten.unlink()
+                self.overrides(earlier, "unrelated-job", "RUNNING")
+            for backend in ("slurm", "local"):
+                with self.subTest(backend=backend, history=history):
+                    self.assertEqual(self.status(backend, "a", env)["next_action"], "reuse")
+                    preview = self.cli("-b", backend, "clean", "--attempt", attempt, env=env)
+                    self.assertIn("1 eligible", preview)
+        self.overrides(earlier, earlier["name"], "COMPLETED")
+        self.assertIn("1 removed", self.cli("-b", "local", "clean", "a", "--delete", env=env))
+        self.assertFalse(source.exists())
+        self.assertEqual(retained.read_bytes(), b"a")
+        run = self.cli("-b", "slurm", "run", "a", "--force", env=env)
+        self.assertIn("Submitted 3 jobs across 1 Task", run)
+        self.finish()
+        self.assertNotEqual(self.status("slurm", "a", env)["attempt_id"], attempt)
+
     def test_local_cancel_keeps_conflicting_slurm_identities_unresolved(self):
         env, completion = self.completed_producer()
         (self.work / "slurm-observations.json").write_text(json.dumps({
