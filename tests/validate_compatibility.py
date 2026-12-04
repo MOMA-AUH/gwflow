@@ -315,12 +315,18 @@ class IncompleteCompatibilityTests(InstalledCompatibilityTests):
                      "job_states": {str(job): state.name for job, state in states.items()},
                      "accepted_submissions": accepted, "replayed_terminal_states": self.history,
                      "storage": self.storage_before, "snapshot": before})
+        ledger = self.work / '.gwf/local-termination/records.json'
+        self.baseline_has_bounded_receipts = ledger.is_file()
+        if self.baseline_has_bounded_receipts:
+            baseline_receipts = ledger.read_bytes()
         self.select_installation("candidate")
         self.environment["PYTHONPATH"] = str(self.work)
         self.inject()
         self.worker = self.start_worker()
         self.cli("status", "--details")
         self.assertEqual(self.snapshot(), before)
+        if self.baseline_has_bounded_receipts:
+            self.assertEqual(ledger.read_bytes(), baseline_receipts)
         self.assert_same_storage()
 
     def assert_same_storage(self):
@@ -602,7 +608,7 @@ class FinishingCompatibilityTests(IncompleteCompatibilityTests):
     def recover_legacy_installation_jobs(self, *tasks):
         # The scheduled installer rechecks the native admitting local worker.
         # A pre-ledger baseline cannot supply its exact termination records.
-        if (self.work / '.gwf/local-termination/records.json').is_file():
+        if self.baseline_has_bounded_receipts:
             return
         before = self.snapshot()
         refused = self.cli('-b', 'local', 'run', 'a', '--dry-run', success=False)
