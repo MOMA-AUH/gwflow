@@ -791,6 +791,52 @@ class SlurmIdentityTests(LocalBackendTestCase):
                 self.assertEqual(task["next_action"], "reuse", task["reason"])
                 self.assertNotIn(failed["name"], task["reason"]["message"])
 
+    def test_wait_observes_recovered_slurm_submission_after_a_successful_retry(self):
+        env, failed = self.fail_slurm_computation(lose_ack=False)
+        history = self.work / "slurm-observations.json"
+        history.write_text(json.dumps({"sacct": {failed["id"]: {"missing": True}}}))
+        attempt = self.sample_attempt(env)
+        self.assertIn("Resolved submission " + failed["name"], self.cli("-b", "local", "recover", "sample", env=env))
+        self.cli("-b", "local", "run", "sample", env=env)
+        test_graphs.TaskGraphTests.settle(self)
+        self.assertEqual((self.work / "results/sample/result.txt").read_bytes(), b"leftright")
+        # A Task outside the selection is unstarted and would require another command.
+        with (self.work / "workflow.py").open("a") as workflow:
+            workflow.write("other = empty_task(inputs=[])\n"
+                           "target = other.target('work', inputs=[], outputs=['out'])\n"
+                           "target << 'touch out'\n"
+                           "other.retain('out', source=target.output('out'), path='out')\n"
+                           "gwf.task(other, alias='unrelated')\n")
+        records, submissions = self.snapshot(), self.submissions()
+        with Client.connect(get_socket_path(self.work)) as client:
+            worker_jobs = client.status()
+        for backend in ("local", "slurm"):
+            with self.subTest(backend=backend):
+                self.overrides(failed, failed["name"], "RUNNING")
+                status, = json.loads(self.cli_result("-b", backend, "status", "sample", "--json", env=env).stdout)["tasks"]
+                self.assertEqual((status["attempt_id"], status["next_action"]), (attempt, "blocked"))
+                self.assertIn(failed["name"], status["reason"]["message"])
+                args = ("-b", backend, "wait", "sample", "--interval", "0.2", "--timeout", "8")
+                waiting = self.cli_result(*args, env=env, success=False)
+                self.assertEqual(waiting.returncode, 124, waiting.stderr)
+                self.assertEqual(waiting.stdout, "")
+                self.assertIn(failed["name"], waiting.stderr)
+                self.assertNotIn("unrelated", waiting.stderr)
+                history.unlink()
+                unavailable = self.cli_result(*args, env={**env, "GWFLOW_TEST_SACCT_ERROR_JOB": failed["id"]}, success=False)
+                self.assertEqual(unavailable.returncode, 124, unavailable.stderr)
+                self.assertIn("Scheduler unavailable", unavailable.stderr)
+                self.assertEqual(unavailable.stdout, "")
+                status, = json.loads(self.cli_result("-b", backend, "status", "sample", "--json", env=env).stdout)["tasks"]
+                self.assertEqual((status["attempt_id"], status["next_action"]), (attempt, "reuse"))
+                complete = self.cli_result(*args, env=env)
+                self.assertIn("All awaited Task attempts are complete", complete.stderr)
+                self.assertEqual(complete.stdout, "")
+                self.assertEqual(self.snapshot(), records)
+                self.assertEqual(self.submissions(), submissions)
+                with Client.connect(get_socket_path(self.work)) as client:
+                    self.assertEqual(client.status(), worker_jobs)
+
     def test_incomplete_scheduler_row_does_not_hide_identifiable_siblings(self):
         job = self.held_submission()
         (self.work / "slurm-observations.json").write_text(json.dumps({
