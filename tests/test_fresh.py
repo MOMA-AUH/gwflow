@@ -192,6 +192,29 @@ class FreshAttemptTests(LocalBackendTestCase):
     def test_local_recovers_pending_replacement_with_permanently_missing_accounting(self):
         self.check_pending_replacement_recovery("local", "after_recovery_record", 113)
 
+    def test_pending_replacement_does_not_resolve_an_expired_superseded_submission(self):
+        first_run = shlex.quote(str(self.work / "first-run"))
+        self.configure_workflow(producer_prefixes={"a": f"if ! test -f {first_run}; then touch {first_run}; exit 7; fi; "})
+        env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
+        self.cli("-b", "slurm", "run", "a", env=env)
+        self.settle()
+        failed = next(job for job in map(json.loads, (self.work / "slurm-submitted.jsonl").read_text().splitlines())
+                      if job["name"].startswith("a__compute__"))
+        self.cli("-b", "slurm", "run", "a", env=env)
+        self.settle()
+        before = self.replacement_state("a", env)
+        self.assertEqual(before["output"][1], b"a")
+        completion = [job for job in map(json.loads, before["submissions"].splitlines())
+                      if job["name"].startswith("a__gwflow_complete__")][-1]
+        self.gated_replacement("slurm", env, "a", ["--force", "a"],
+                               {"squeue": {completion["id"]: {"state": "RUNNING"}}})
+        (self.work / "slurm-observations.json").write_text(json.dumps({"sacct": {failed["id"]: {"missing": True}}}))
+        selected = self.replacement_state("a", env)
+        self.assertIn("No unresolved submissions", self.cli("-b", "slurm", "recover", "a", env=env))
+        self.assertEqual(self.replacement_state("a", env), selected)
+        self.assertIn("Submitted 3 jobs across 1 Task", self.cli("-b", "slurm", "run", "a", env=env))
+        self.settle()
+
     def check_pending_replacement_recovery(self, backend, phase, code):
         env, failed, before = self.failed_slurm_completion_with_results()
         expired = {"sacct": {failed["id"]: {"missing": True}}}

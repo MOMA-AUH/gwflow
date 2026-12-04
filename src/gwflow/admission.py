@@ -241,13 +241,19 @@ def resolve_submissions(store, attempt, backend, ctx):
         for local in lifecycle_jobs(source["executions"]):
             read_intent(store, source, local)
         source_id = source["attempt"] if source["attempt"] != attempt["attempt"] else None
-        observations = observe_submissions(store, source, backend, ctx.backend, for_recovery=True)
-        with _observations.observation():
-            active_names, _ = _observe_admitting_slurm(store, source, observations, backend, ctx, historical=True)
-            _mark_unresolved_slurm_failures(store, source, observations)
+        if source_id is None:
+            observations = observe_submissions(store, source, backend, ctx.backend, for_recovery=True)
+            with _observations.observation():
+                active_names, _ = _observe_admitting_slurm(store, source, observations, backend, ctx, historical=True)
+                _mark_unresolved_slurm_failures(store, source, observations)
+        else:
+            observations, ops, error = _replacement_observations(store, source, backend, ctx, for_recovery=True)
+            if error is not None:
+                report_error(error, "Observing the admitting Slurm backend")
+            active_names = ops.active_queue_names if ops is not None else set()
         active = [item.submission for item in observations
                   if item.backend_state in (BackendStatus.SUBMITTED, BackendStatus.RUNNING)
-                  or (item.intent["backend"] == {"name": "slurm"} and item.submission in active_names)]
+                  or (item.intent and item.intent["backend"] == {"name": "slurm"} and item.submission in active_names)]
         if active:
             raise WorkflowError("Recovery requires whole-Task inactivity; queued or running submissions: " + ", ".join(active))
         for item in observations:
@@ -305,7 +311,8 @@ def require_dependencies(store, attempt, intent):
 
 
 @_observations.observation()
-def observe(store, attempt, backend, name, *, check_admitting_local=False, allow_missing_accounting=False):
+def observe(store, attempt, backend, name, *, check_admitting_local=False, allow_missing_accounting=False,
+            for_recovery=False):
     """Inspect current admissions using the selected scheduler and recorded evidence."""
     # Resolve the selected admissions before reuse: the attempt's execution
     # identity alone does not identify a resubmission of the same job.
@@ -317,9 +324,11 @@ def observe(store, attempt, backend, name, *, check_admitting_local=False, allow
     check_admitting_local = check_admitting_local and any(
         intent and intent["backend"].get("name") == "local" and intent["backend"] != selected
         for intent in intents.values())
-    key = (store, id(backend), name, json.dumps(selected, sort_keys=True), check_admitting_local, allow_missing_accounting,
+    key = (store, id(backend), name, json.dumps(selected, sort_keys=True), check_admitting_local,
+           allow_missing_accounting, for_recovery,
            json.dumps(attempt, sort_keys=True), json.dumps(intents, sort_keys=True), version)
     return _observations.reuse("jobs", key, lambda: _observe(store, attempt, backend, name, intents,
+                                                             for_recovery=for_recovery,
                                                              check_admitting_local=check_admitting_local,
                                                              allow_missing_accounting=allow_missing_accounting))
 
@@ -332,10 +341,8 @@ def observe_submissions(store, attempt, backend, name, *, for_recovery=False):
     prepare_slurm_observations(store, attempt, intents, backend)
     for intent in intents:
         local = intent["job"].removeprefix(attempt["task"] + "__").rsplit("__", 1)[0]
-        with observation_deadline() if for_recovery else nullcontext():
-            observations.extend(_observe(store, attempt, backend, name, {local: intent},
-                                         tolerate_state_errors=for_recovery, historical=True,
-                                         check_admitting_local=for_recovery).values())
+        observations.extend(_observe(store, attempt, backend, name, {local: intent}, historical=True,
+                                     for_recovery=for_recovery, check_admitting_local=for_recovery).values())
     return observations
 
 
@@ -432,7 +439,8 @@ def cancellation_diagnostic_identity(store, attempt, candidate):
 
 
 @_observations.observation()
-def _superseded_observations(store, attempt, backend, name, *, check_admitting_local=False, allow_missing_accounting=False):
+def _superseded_observations(store, attempt, backend, name, *, check_admitting_local=False, allow_missing_accounting=False,
+                             for_recovery=False):
     """Observe every earlier admission in this attempt, including ordinary retries."""
     previous = []
     with store.records(attempt).access():
@@ -443,6 +451,7 @@ def _superseded_observations(store, attempt, backend, name, *, check_admitting_l
             previous.append((local, intent))
     prepare_slurm_observations(store, attempt, (intent for _, intent in previous), backend)
     return [_observe(store, attempt, backend, name, {local: intent}, check_admitting_local=check_admitting_local,
+                     for_recovery=for_recovery,
                      historical=True, allow_missing_accounting=allow_missing_accounting)[local]
             for local, intent in previous]
 
@@ -498,13 +507,13 @@ def require_completed_producer(store, attempt, completion, ctx):
 
 
 @_observations.observation()
-def activity(store, attempt, backend, ctx, *, transition=None):
+def _replacement_observations(store, attempt, backend, ctx, *, for_recovery=False):
     ops = getattr(backend, "ops", None)
     selected_slurm = isinstance(ops, ManagedSlurmOps)
     jobs = observe(store, attempt, backend, ctx.backend, check_admitting_local=True,
-                   allow_missing_accounting=True)
+                   allow_missing_accounting=True, for_recovery=for_recovery)
     earlier = _superseded_observations(store, attempt, backend, ctx.backend, check_admitting_local=True,
-                                       allow_missing_accounting=True)
+                                       allow_missing_accounting=True, for_recovery=for_recovery)
     observations = list(jobs.values())
     if selected_slurm:
         error = ops.query_error
@@ -519,6 +528,12 @@ def activity(store, attempt, backend, ctx, *, transition=None):
     # cannot undo that decision, but any new exact activity still protects it.
     observations.extend(item for item in earlier if not item.slurm_history_absent)
     _mark_unresolved_slurm_failures(store, attempt, observations)
+    return observations, ops, error
+
+
+@_observations.observation()
+def activity(store, attempt, backend, ctx, *, transition=None):
+    observations, ops, error = _replacement_observations(store, attempt, backend, ctx)
     if error is not None:
         slurm_jobs = [item for item in observations if item.intent and item.intent["backend"] == {"name": "slurm"}]
         # A failed accounting batch cannot overrule the verified live queue,
@@ -631,7 +646,7 @@ def _admitting_local_state(store, intent, *, live, rejected):
 
 
 def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=False, historical=False,
-             check_admitting_local=False, allow_missing_accounting=False):
+             check_admitting_local=False, allow_missing_accounting=False, for_recovery=False):
     prepare_slurm_observations(store, attempt, intents.values(), backend)
     observations = {}
     for local, intent in intents.items():
@@ -675,7 +690,7 @@ def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=Fa
         local_without_backend = not same_backend and intent["backend"].get("name") == "local"
         if same_backend or local_without_backend:
             try:
-                with observation_deadline() if _wait_scheduler_errors.get() is not None else nullcontext():
+                with observation_deadline() if for_recovery or _wait_scheduler_errors.get() is not None else nullcontext():
                     if local_without_backend:
                         state = _admitting_local_state(store, intent, live=check_admitting_local,
                                                        rejected=rejection is not None)
@@ -707,7 +722,7 @@ def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=Fa
                 # A missing backend ID already has structured unresolved-job
                 # guidance. Keep that observation uncertain even when checked
                 # output exists, instead of replacing it with a query error.
-                elif (not tolerate_state_errors and not (termination_unresolved and job_id is None)
+                elif (not for_recovery and not tolerate_state_errors and not (termination_unresolved and job_id is None)
                       and not isinstance(error, SlurmIdentityUnresolved)):
                     recovery = read_recovery(store, attempt, intent)
                     if recovery is None:
