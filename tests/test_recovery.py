@@ -10,6 +10,7 @@ import sys
 
 from gwf.backends.local import Client, get_socket_path
 
+from record_fixtures import record_path, remove_record
 from support import FIXTURES, LocalBackendTestCase
 import test_graphs
 import test_fresh
@@ -415,6 +416,24 @@ class OperatorRecoveryTests(LocalBackendTestCase):
         self.assertEqual(self.task_attempts()["sample"], attempt)
         self.assertTrue((self.work / "work/sample" / attempt).exists())
         self.assertEqual((self.work / "results/sample/result.txt").read_text(), "leftright")
+
+    def test_recovered_submission_with_missing_admission_archive_blocks_cleanup(self):
+        self.interrupt_computation()
+        self.cli("-b", "recovery_fixture", "recover", "sample", env=self.inject(job_states={"sample": "UNKNOWN"}))
+        recovery = next(json.loads(path.read_text()) for path in self.work.rglob("recovery.json")
+                        if "__right__" in path.read_text())
+        self.cli("run")
+        self.settle()
+        archive = "admissions/" + recovery["admission"]
+        for kind in ("intent", "ack", "outcome"):
+            try:
+                path = record_path(self.work, "sample", f"{archive}/{kind}.json")
+            except StopIteration:
+                continue
+            remove_record(path)
+        preview = self.cli("clean", "sample")
+        self.assertIn("1 blocked", preview)
+        self.assertIn(recovery["admission"], preview)
 
     def test_blocked_reports_explain_investigation_and_the_inactivity_assertion(self):
         self.cli("-b", "recovery_fixture", "run", env=self.inject(reject_prefix="sample__gwflow_prepare"), success=False)

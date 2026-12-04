@@ -131,7 +131,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
             for task, attempt in selected:
                 superseded = admission.superseded_activity(plan.store, attempt, backend, ctx, for_submission=True)
                 if superseded:
-                    raise WorkflowError(f"Task {task.name}: unresolved or active recovered submissions prevent submission: "
+                    raise WorkflowError(f"Task {task.name}: unresolved or active earlier submissions prevent submission: "
                                         + ", ".join(item.submission for item in superseded))
                 observed = {} if task.action == "fresh" else dict(task.submissions)
                 selected_backend = admission.backend_identity(backend, ctx.backend)

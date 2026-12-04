@@ -53,6 +53,11 @@ class PlanningObservationTests(LocalBackendTestCase):
         ack = attempt / "admissions" / original["admission"] / "ack.json"
         return selected, original, {str(selected): changed, str(archive): changed}, str(ack)
 
+    def restore_admission_scenario(self, writes, original_path, original):
+        write_record(original_path, original)
+        for path in writes.keys() - {str(original_path)}:
+            remove_record(Path(path))
+
     def scenario(self, commands, actions, *, env=None):
         path = self.work / "scenario.json"
         path.write_text(json.dumps({"commands": commands, "actions": actions}))
@@ -107,7 +112,9 @@ class PlanningObservationTests(LocalBackendTestCase):
                 self.assertNotEqual(result["exit_code"], 0)
                 self.assertRegex(result["output"], r"Task a\s+Blocked\s+")
                 self.assertIn("active consumers", result["output"])
-                write_record(attempt_path, json.loads(original))
+                self.assertIn(intent["submission"], result["output"])
+                self.restore_admission_scenario(writes, attempt_path, json.loads(original))
+                self.assertRegex(self.cli("run", "c", "--dry-run"), r"Task c\s+Reuse")
 
     def test_submission_rechecks_observations_after_planning_on_the_same_store(self):
         self.run_complete()
@@ -145,7 +152,7 @@ class PlanningObservationTests(LocalBackendTestCase):
                 self.assertEqual(second["exit_code"], 0)
                 self.assertRegex(second["output"], r"(?m)^c\s+blocked")
                 self.assertIn("submission outcome unknown", second["output"])
-                write_record(selected, original)
+                self.restore_admission_scenario(writes, selected, original)
 
 
 class ProducerEvidenceTests(LocalBackendTestCase):

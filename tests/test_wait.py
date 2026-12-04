@@ -600,7 +600,7 @@ class WaitTests(LocalBackendTestCase):
         self.settle()
         environment = self.inject(submission_states={old_submission: 'RUNNING'})
         process = self.start_wait('-b', 'recovery_fixture', 'wait', '--interval', '0.1', 'a', env=environment)
-        self.wait_for(lambda: 'recovered submissions' in self.wait_messages())
+        self.wait_for(lambda: old_submission in self.wait_messages())
         self.assertIsNone(process.poll(), self.wait_messages())
         self.inject()
         self.assertEqual(process.wait(timeout=15), 0, self.wait_messages())
