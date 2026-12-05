@@ -486,6 +486,29 @@ def superseded_activity(store, attempt, backend, ctx, *, for_submission=False):
     return [item for item in observations if not item.slurm_history_absent and item.state in ("active", "uncertain")]
 
 
+@contextmanager
+def _submission_observer(backend, ctx):
+    """Refresh the selected adapter while preserving its observation contract."""
+    if ctx.backend in ("local", "slurm"):
+        selected = backend_identity(backend, ctx.backend)
+        with create_backend(ctx.backend, selected.get("working_dir", ctx.working_dir), ctx.config) as fresh:
+            yield fresh
+    elif isinstance(backend, TrackingBackend) and isinstance(backend.ops, LocalOps):
+        # A local-backed plugin can also report exact historical Submissions
+        # through status(target). Preserve that API and its chosen worker.
+        # Refresh the live states it otherwise cached when the frontend began.
+        tracked = set(backend._tracked_jobs.values())
+        states = backend.ops.get_job_states(tracked)
+        previous = backend._job_states
+        backend._job_states = {job: states.get(job, BackendStatus.UNKNOWN) for job in tracked}
+        try:
+            yield backend
+        finally:
+            backend._job_states = previous
+    else:
+        yield backend
+
+
 def require_inactive_history(store, attempt, backend, ctx, *, before_submit=False, check_finisher=False):
     """Protect an admission from earlier work and a still-selected dependent Completion."""
     with ExitStack() as resources:
@@ -497,12 +520,7 @@ def require_inactive_history(store, attempt, backend, ctx, *, before_submit=Fals
                 finisher = selected["gwflow_complete"] if check_finisher else None
                 if finisher is None and not _earlier_admission_tokens(store, attempt, selected.values()):
                     return
-            # Query the admitting scheduler directly. Plugins backed by native
-            # workers need not allow a second simultaneous plugin instance.
-            selected = backend_identity(backend, ctx.backend)
-            if selected["name"] in ("local", "slurm"):
-                directory = selected.get("working_dir", ctx.working_dir)
-                backend = resources.enter_context(create_backend(selected["name"], directory, ctx.config))
+            backend = resources.enter_context(_submission_observer(backend, ctx))
         conflicts = superseded_activity(store, attempt, backend, ctx, for_submission=True)
         if conflicts:
             raise WorkflowError(f"Task {attempt['task']}: unresolved or active earlier submissions prevent submission: "
@@ -540,8 +558,9 @@ def producer_dependency(store, attempt, completion, backend, ctx):
         _, error = _refresh_slurm_observations(store, attempt, current, ctx)
         completion = current[0]
     elif completion.state == "active" and completion.intent["backend"]["name"] == "local":
-        with create_backend("local", completion.intent["backend"]["working_dir"], ctx.config) as local:
-            completion = _observe(store, attempt, local, "local", {"gwflow_complete": completion.intent})["gwflow_complete"]
+        with _submission_observer(backend, ctx) as observer:
+            completion = _observe(store, attempt, observer, ctx.backend,
+                                  {"gwflow_complete": completion.intent}, check_admitting_local=True)["gwflow_complete"]
     if error is None and original.state == "active" and completion.state == "active":
         if (completion.job_id is None or completion.job_id != original.job_id
                 or completion.intent["backend"] != backend_identity(backend, ctx.backend)):
