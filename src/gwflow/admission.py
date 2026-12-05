@@ -117,7 +117,7 @@ class RecoveryOutcome:
 
 
 def backend_identity(backend, name):
-    if isinstance(backend, TrackingBackend):
+    if isinstance(backend, (TrackingBackend, _LocalPluginObservation)):
         if isinstance(backend.ops, LocalOps):
             return {"name": "local", "working_dir": str(Path(backend.ops.working_dir).resolve())}
         if isinstance(backend.ops, SlurmOps):
@@ -486,25 +486,43 @@ def superseded_activity(store, attempt, backend, ctx, *, for_submission=False):
     return [item for item in observations if not item.slurm_history_absent and item.state in ("active", "uncertain")]
 
 
+class _LocalPluginObservation:
+    """Combine the selected plugin's history with its worker's current identities."""
+
+    def __init__(self, plugin, worker):
+        self.plugin = plugin
+        self.ops = worker
+
+    def get_tracked_id(self, target):
+        return self.plugin.get_tracked_id(target)
+
+    def observe_submission(self, job_id, *, submission):
+        worker = self.ops
+        if worker.managed and job_id in worker.known_jobs:
+            # Positive native activity, a conflicting name, or unresolved
+            # termination outrank archived terminal state from an old session.
+            if (worker.submission_names.get(job_id) != submission or job_id in worker.unresolved
+                    or submission in worker.active_submissions):
+                return worker.observe_submission(job_id, submission=submission)
+        target = Target(submission, [], [], {})
+        state = self.plugin.status(target)
+        if state == BackendStatus.UNKNOWN and job_id in worker.known_jobs:
+            return worker.observe_submission(job_id, submission=submission)
+        return state
+
+
 @contextmanager
 def _submission_observer(backend, ctx):
     """Refresh the selected adapter while preserving its observation contract."""
-    if ctx.backend in ("local", "slurm"):
+    ops = getattr(backend, "ops", None)
+    if ctx.backend in ("local", "slurm") or isinstance(ops, ManagedSlurmOps):
         selected = backend_identity(backend, ctx.backend)
-        with create_backend(ctx.backend, selected.get("working_dir", ctx.working_dir), ctx.config) as fresh:
+        with create_backend(selected["name"], selected.get("working_dir", ctx.working_dir), ctx.config) as fresh:
             yield fresh
-    elif isinstance(backend, TrackingBackend) and isinstance(backend.ops, LocalOps):
-        # A local-backed plugin can also report exact historical Submissions
-        # through status(target). Preserve that API and its chosen worker.
-        # Refresh the live states it otherwise cached when the frontend began.
-        tracked = set(backend._tracked_jobs.values())
-        states = backend.ops.get_job_states(tracked)
-        previous = backend._job_states
-        backend._job_states = {job: states.get(job, BackendStatus.UNKNOWN) for job in tracked}
-        try:
-            yield backend
-        finally:
-            backend._job_states = previous
+    elif isinstance(backend, TrackingBackend) and isinstance(ops, LocalOps):
+        with closing(ManagedLocalOps(ops.working_dir)) as worker:
+            worker.get_job_states(())
+            yield _LocalPluginObservation(backend, worker)
     else:
         yield backend
 
@@ -778,7 +796,8 @@ def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=Fa
                                                                  backend_state=active, identity_conflict=mismatch)
                             continue
                         if rejection is None:
-                            state = ops.observe_submission(job_id, submission=intent["submission"])
+                            observer = backend if isinstance(backend, _LocalPluginObservation) else ops
+                            state = observer.observe_submission(job_id, submission=intent["submission"])
                     elif isinstance(ops, ManagedSlurmOps):
                         state = ops.observe_submission(job_id, submission=intent["submission"],
                                                        allow_missing_accounting=allow_missing_accounting)

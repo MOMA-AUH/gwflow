@@ -35,7 +35,9 @@
     "test_recovery.OperatorRecoveryTests.test_slurm_retry_rechecks_recovered_local_submission_before_admission",
     "test_recovery.OperatorRecoveryTests.test_slurm_continuation_rechecks_recovered_preparation_before_admission",
     "test_fresh.FreshAttemptTests.test_computation_retry_requires_its_workspace_at_admission",
-    "test_fresh.FreshAttemptTests.test_retry_uses_the_local_directory_of_the_admitting_plugin"
+    "test_fresh.FreshAttemptTests.test_retry_uses_the_local_directory_of_the_admitting_plugin",
+    "test_fresh.FreshAttemptTests.test_registered_slurm_adapter_observes_earlier_computation_at_retry_admission",
+    "test_fresh.FreshAttemptTests.test_running_local_plugin_submission_overrides_archived_terminal_state_at_retry"
   ],
   "Consumer admission": [
     "test_slurm_completion.SlurmCompletionTests.test_consumer_rechecks_active_producer_before_attaching_recycled_id",

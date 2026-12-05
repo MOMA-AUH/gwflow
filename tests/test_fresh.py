@@ -811,6 +811,16 @@ class FreshAttemptTests(LocalBackendTestCase):
         env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
         self.cli("-b", "slurm", "run", "a", "b", env=env)
         self.settle()
+        if backend == "slurm_alias":
+            package = self.work / "slurm_alias-1.dist-info"
+            package.mkdir()
+            (package / "entry_points.txt").write_text("[gwf.backends]\nslurm_alias = alias_backend:setup\n")
+            (self.work / "alias_backend.py").write_text(
+                "from gwflow._slurm import ManagedSlurmBackend, ManagedSlurmOps\n"
+                "def create(working_dir):\n"
+                "    return ManagedSlurmBackend(working_dir, name='slurm', ops=ManagedSlurmOps(working_dir))\n"
+                "setup = (create, -1)\n")
+            env["PYTHONPATH"] = str(self.work)
         before = self.replacement_state("b", env)
         earlier = next(job for job in map(json.loads, before["submissions"].splitlines())
                        if job["name"].startswith(f"a__{blocking_local}__"))
@@ -845,6 +855,34 @@ class FreshAttemptTests(LocalBackendTestCase):
 
     def test_staging_out_completion_blocks_computation_retry(self):
         self.check_earlier_computation_at_retry_admission("slurm", "gwflow_complete", reported_state="SO")
+
+    def test_registered_slurm_adapter_observes_earlier_computation_at_retry_admission(self):
+        self.check_earlier_computation_at_retry_admission("slurm_alias")
+
+    def test_running_local_plugin_submission_overrides_archived_terminal_state_at_retry(self):
+        held, release = (self.work / name for name in ("compute-held", "compute-release"))
+        gate = f"touch {shlex.quote(str(held))}; while ! test -f {shlex.quote(str(release))}; do sleep .05; done; "
+        self.configure_workflow(producer_prefixes={"a": gate})
+        self.cli("-b", "recovery_fixture", "run", "a", env=self.inject(record_acceptances=True))
+        self.wait_for(held.exists)
+        accepted = self.work / "backend-acceptances.jsonl"
+        before = accepted.read_bytes()
+        jobs = [json.loads(row) for row in before.splitlines()]
+        compute, = (job for job in jobs if job["name"].startswith("a__compute__"))
+        completion, = (job for job in jobs if job["name"].startswith("a__gwflow_complete__"))
+        env = self.inject(record_acceptances=True, submission_states={compute["name"]: "FAILED", completion["name"]: "CANCELLED"})
+        try:
+            refused = self.cli("-b", "recovery_fixture", "run", "a", "--details", env=env, success=False)
+            self.assertIn(compute["name"], refused)
+            self.assertNoSubmissions(refused)
+            self.assertEqual(accepted.read_bytes(), before)
+            self.assertFalse((self.work / "results/a/result.txt").exists())
+        finally:
+            release.touch()
+            self.settle()
+        self.cli("run", "a")
+        self.settle()
+        self.assertEqual((self.work / "results/a/result.txt").read_bytes(), b"a")
 
     def test_retry_uses_the_local_directory_of_the_admitting_plugin(self):
         permit = shlex.quote(str(self.work / "retry-permitted"))
