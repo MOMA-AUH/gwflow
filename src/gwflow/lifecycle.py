@@ -351,11 +351,16 @@ class Store:
         if _device(staging) != _device(results):
             raise WorkflowError("Results staging must share the results filesystem; configure results_staging_root")
 
-    def validate_roots(self):
-        for path in self.locations.values():
+    def preserve_roots(self):
+        return _files.preserve_roots(self.locations[key] for key in ("work", "results", "staging"))
+
+    def validate_roots(self, *, required=()):
+        for key, path in self.locations.items():
             if _files.exists(path):
                 with _files.directory(path):
                     pass
+            elif key in required:
+                raise WorkflowError(f"Missing managed {key} root; rerun gwflow run to recreate it")
 
     def root_needs_recreation(self, key):
         return self.owner is not None and (self.owner.get(f"{key}_recreation") is not None
@@ -385,13 +390,12 @@ class Store:
         if _files.read_json(self.owner_path) != self.owner:
             raise WorkflowError(f"{key.capitalize()}-root recreation ownership evidence changed")
         source = Path(pending["source"])
-        if _files.exists(root):
-            if not _files.same_directory(_files.identity(root), pending["identity"]) or _files.exists(source):
-                raise WorkflowError(f"{key.capitalize()}-root recreation destination changed")
-        else:
+        if not _files.exists(root):
             if not _files.same_directory(_files.identity(source), pending["identity"]):
                 raise WorkflowError(f"{key.capitalize()}-root recreation staging ownership changed")
-            _files.commit_directory(source, root, expected=pending["identity"])
+            _files.commit_directory(source, root, expected=pending["identity"], exclusive=True)
+        if not _files.same_directory(_files.identity(root), pending["identity"]) or _files.exists(source):
+            raise WorkflowError(f"{key.capitalize()}-root recreation destination changed")
         del self.owner[f"{key}_recreation"]
         _files.publish(self.owner_path, self.owner)
         self.validate_roots()
@@ -1007,6 +1011,7 @@ class Store:
         if self.exists(attempt, "admissions"):
             raise WorkflowError("Unready Task has submission evidence; initialization cannot remove results")
         inputs.check_fresh_inputs(attempt["structure"], self.locations, refresh=True)
+        self.validate_roots(required=("work", "results", "staging"))
         destination = self.result_dir(attempt)
         if _files.exists(destination):
             if record["result_identity"] is None:

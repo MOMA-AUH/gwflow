@@ -4,6 +4,8 @@ import json
 import shlex
 import shutil
 
+from gwf.log_storage import get_log_paths
+
 from support import FIXTURES, LocalBackendTestCase
 import test_storage
 
@@ -62,6 +64,35 @@ class TransferRecoveryTests(LocalBackendTestCase):
         self.assertEqual(self.attempt(), before)
         self.assertEqual((self.work / "trace").read_text().splitlines(), ["compute"])
         self.assert_results(self.work / "results/samples/a/report")
+
+    def check_offline_root(self, key, gate, option):
+        self.cli("-b", "recovery_fixture", "run", env=self.fault(**{option: True}))
+        self.wait_for((self.work / (gate + "-held")).exists)
+        owner = self.work / ".gwf/gwflow/owner.json"
+        recorded = owner.read_bytes()
+        root = self.work / ("results" if key == "results" else ".gwf/gwflow/staging")
+        try:
+            root.rename(self.work / "saved-root")
+        finally:
+            (self.work / (gate + "-release")).touch()
+        self.settle()
+        self.assertFalse(root.exists())
+        self.assertEqual(owner.read_bytes(), recorded)
+        _, stderr = get_log_paths(self.work, "a__gwflow_complete")
+        self.assertIn(f"Missing managed {key} root", stderr.read_text())
+        self.assertEqual((self.work / "trace").read_text().splitlines(), ["compute"])
+        before = self.attempt()
+        self.assertIn("Submitted 1 job across 1 Task", self.cli("run"))
+        self.settle()
+        self.assertEqual(self.attempt(), before)
+        self.assertEqual((self.work / "trace").read_text().splitlines(), ["compute"])
+        self.assert_results(self.work / "results/samples/a/report")
+
+    def test_completion_cannot_recreate_staging_root_before_copy(self):
+        self.check_offline_root("staging", "preparation", "gate_before_preparation")
+
+    def test_completion_cannot_recreate_results_root_after_copy(self):
+        self.check_offline_root("results", "manifest", "gate_after_manifest")
 
     def test_installed_transfer_finishes_completion_after_work_removal(self):
         self.installed_interruption("crash_after_results_install")

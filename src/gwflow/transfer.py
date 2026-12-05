@@ -155,6 +155,7 @@ def inspect(store, attempt):
 
 
 def _prepare(store, attempt, previous, removal):
+    store.validate_roots(required=("staging", "results"))
     sources = _sources(store, attempt, check_files=True)
     directory = store.ensure_staging(attempt)
     if previous is not None and _files.exists(Path(previous["staging"])):
@@ -204,7 +205,7 @@ def finish(store, attempt):
 
 
 def _check_installation(store, attempt, manifest, *, repair, installed):
-    store.validate_roots()
+    store.validate_roots(required=("results",) if installed else ("results", "staging"))
     if store.current(attempt["task"], attempt["result_dir"]) != attempt:
         raise WorkflowError("Current Task attempt changed before results commit")
     store.validate_result_ownership({attempt["task"]: attempt["result_dir"]})

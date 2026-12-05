@@ -1529,6 +1529,9 @@ replacement directory. Before installing each root or finishing an interrupted
 installation, it checks for active or unresolved Submissions across all recorded
 Tasks, including Tasks outside the Execution scope. A blocked run preserves the
 recorded directory for retry. An unexplained replacement root is rejected.
+Recreation requires atomic no-replace directory rename on the root's
+filesystem. If a required root goes offline during a run, retry after restoring
+storage access so the frontend can assess recreation.
 If the work or staging root was missing, retained results can still exist.
 Removing a previous retained set during fresh initialization, Repair or resumed
 transfer requires a separate check of its producer and consumers. A missing

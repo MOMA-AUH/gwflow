@@ -8,6 +8,7 @@ import sys
 import time
 
 from gwflow.cli import main
+from gwflow import _files
 from gwflow.lifecycle import Store
 
 
@@ -187,8 +188,6 @@ def rename(source, destination, **kwargs):
     if phase == "restoration_during_install" and any(
             part.startswith(".restoring-") for part in directory(kwargs, "src_dir_fd").parts):
         os._exit(118)
-    if phase == "after_work_install" and directory(kwargs, "dst_dir_fd") == work and destination == "work":
-        os._exit(97)
     return result
 
 
@@ -261,6 +260,17 @@ os.replace, os.unlink, os.rename, os.rmdir = replace, unlink, rename, rmdir
 os.mkdir = mkdir
 os.open, os.fsync = open_file, fsync
 os.link = link
+if phase in ("after_work_install", "occupied_at_root_install"):
+    rename_new = _files._rename_new_directory
+
+    def install_root(source, destination, src, dst):
+        if phase == "occupied_at_root_install":
+            raise FileExistsError(errno.EEXIST, "injected occupied destination", destination)
+        rename_new(source, destination, src, dst)
+        if destination == "work":
+            os._exit(97)
+
+    _files._rename_new_directory = install_root
 if phase == "gate_resumed_root":
     recreate = Store.recreate_root
 

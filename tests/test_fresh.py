@@ -167,7 +167,7 @@ class FreshAttemptTests(LocalBackendTestCase):
         self.settle()
         self.assertEqual(self.replacement_state("a", env)["attempt"], selected["attempt"])
 
-    def gated_replacement(self, backend, env, task, arguments, observations, *, phase="gate_before_removal"):
+    def gated_replacement(self, backend, env, task, arguments, observations, *, phase="gate_before_removal", when_held=None):
         with Client.connect(get_socket_path(self.work)) as client:
             worker_jobs = set(client.status())
         with subprocess.Popen(
@@ -178,6 +178,8 @@ class FreshAttemptTests(LocalBackendTestCase):
             try:
                 self.wait_for((self.work / "frontend-held").exists)
                 (self.work / "slurm-observations.json").write_text(json.dumps(observations))
+                if when_held:
+                    when_held()
             finally:
                 (self.work / "frontend-release").touch()
             stdout, stderr = process.communicate(timeout=30)
@@ -720,6 +722,51 @@ class FreshAttemptTests(LocalBackendTestCase):
         self.cli("run", "--force", "a")
         self.finish()
         self.assertEqual(root.stat().st_ino, json.loads(recorded)["work_recreation"]["identity"]["inode"])
+
+    def test_root_going_offline_defers_result_removal_until_guarded_recreation(self):
+        env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
+        self.cli("-b", "slurm", "run", "a", "b", env=env)
+        self.settle()
+        before = self.replacement_state("a", env)
+        job = next(item for item in map(json.loads, before["submissions"].splitlines())
+                   if item["name"].startswith("b__compute__"))
+        root = self.work / "work"
+        owner = self.work / ".gwf/gwflow/owner.json"
+        recorded = owner.read_bytes()
+        refused = self.gated_replacement("slurm", env, "a", ["--force", "a"],
+            {"squeue": {job["id"]: {"state": "RUNNING"}}}, when_held=lambda: root.rename(self.work / "saved-work"))
+        self.assertIn("Missing managed work root", refused)
+        retry = self.cli("-b", "slurm", "run", "a", env=env, success=False)
+        self.assertIn(job["name"], retry)
+        self.assertFalse(root.exists())
+        self.assertEqual(owner.read_bytes(), recorded)
+        selected = self.replacement_state("a", env)
+        self.assertEqual(selected["output"], before["output"])
+        self.assertEqual(selected["submissions"], before["submissions"])
+        (self.work / "slurm-observations.json").unlink()
+        self.assertIn("Submitted 3 jobs across 1 Task", self.cli("-b", "slurm", "run", "a", env=env))
+        self.settle()
+        self.assertEqual(self.replacement_state("a", env)["attempt"], selected["attempt"])
+
+    def test_occupied_root_install_preserves_pending_directory_and_results(self):
+        self.run_complete()
+        root = self.work / "work"
+        root.rename(self.work / "saved-work")
+        # Model the filesystem refusing the exclusive installation. No other
+        # process or concurrent filesystem mutation is needed for this check.
+        result = subprocess.run(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "occupied_at_root_install",
+             "a", "run", "--force", "a"], cwd=self.work, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Managed destination already exists", result.stderr)
+        self.assertNoSubmissions(result.stdout + result.stderr)
+        owner = self.work / ".gwf/gwflow/owner.json"
+        pending = json.loads(owner.read_text())["work_recreation"]
+        self.assertEqual(Path(pending["source"]).stat().st_ino, pending["identity"]["inode"])
+        self.assertFalse(root.exists())
+        self.assertEqual((self.work / "results/a/result.txt").read_text(), "a")
+        self.run_complete("--force", "a")
+        self.assertEqual(root.stat().st_ino, pending["identity"]["inode"])
 
     def test_work_root_recreation_interruptions_preserve_results_and_restart(self):
         self.run_complete()

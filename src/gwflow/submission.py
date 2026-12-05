@@ -83,6 +83,11 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
     has_pending = any(task.pending for task in plan.tasks)
     if has_pending:
         plan.store.check_scheduler_directory(ctx.working_dir, claim=True)
+    with plan.store.preserve_roots():
+        _submit_initialized_plan(plan, workflow, ctx, has_pending=has_pending, outcomes=outcomes, progress=progress)
+
+
+def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, progress):
     replacements = [task for task in plan.tasks if task.action in ("fresh", "initialize") and task.attempt is not None]
     transfers = [task for task in plan.tasks if task.action in ("transfer", "repair")]
     needed_roots = {"results", "staging"} if has_pending else set()
@@ -185,7 +190,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                     outcome = outcomes[task.name, local]
                     outcome.attempt = attempt["attempt"]
                     try:
-                        plan.store.validate_roots()
+                        plan.store.validate_roots(required=needed_roots)
                         dependencies, references = [], []
                         for previous in admission.predecessors(attempt, local):
                             item = observed[previous]
