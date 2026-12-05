@@ -68,6 +68,13 @@ def _producer_dependencies(store, attempt, submitted, backend, ctx):
     return dependencies
 
 
+def _require_inactive_roots(store, roots, backend, ctx, consumers):
+    for attempt in store.recorded_tasks():
+        activity = admission.replacement_activity(store, attempt, backend, ctx, consumers)
+        if activity.reason:
+            raise WorkflowError(f"Cannot recreate {', '.join(roots)} root: {activity.reason}")
+
+
 def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
     if plan.blocked:
         raise WorkflowError("; ".join(f"Task {task.name}: {task.reason}" for task in plan.blocked))
@@ -97,13 +104,15 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                 elif plan.store.result_removal(task.attempt) != task.removal:
                     raise WorkflowError(f"Task {task.name}: results ownership changed after planning")
             if recreate:
-                for attempt in plan.store.recorded_tasks():
-                    activity = admission.replacement_activity(plan.store, attempt, backend, ctx, consumers)
-                    if activity.reason:
-                        raise WorkflowError("Cannot recreate " + ", ".join(recreate) + " root: " + activity.reason)
-        if recreate:
-            for key in recreate:
-                plan.store.recreate_root(key)
+                _require_inactive_roots(plan.store, recreate, backend, ctx, consumers)
+
+        def recheck_root(key):
+            with _observations.planning_pass(), create_backend(ctx.backend, ctx.working_dir, ctx.config) as backend:
+                consumers = admission.consumer_activity(plan.store, backend, ctx)
+                _require_inactive_roots(plan.store, [key], backend, ctx, consumers)
+
+        for key in recreate:
+            plan.store.recreate_root(key, recheck_root)
 
     def check_result_removal(attempt):
         # Selection is durable by this point. Take a new scheduler snapshot for

@@ -8,6 +8,7 @@ import sys
 import time
 
 from gwflow.cli import main
+from gwflow.lifecycle import Store
 
 
 work, phase, task = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
@@ -161,6 +162,9 @@ def replace(source, destination, **kwargs):
     if (destination == "owner.json" and phase == "before_work_install"
             and json.loads((parent / destination).read_text()).get("work_recreation")):
         os._exit(96)
+    if (destination == "owner.json" and phase == "gate_root_intent"
+            and json.loads((parent / destination).read_text()).get(f"{task}_recreation")):
+        gate("frontend")
     if selected and destination == "current.json" and phase == "before_removal":
         os._exit(92)
     if selected and destination == "current.json" and phase == "gate_before_removal":
@@ -257,4 +261,13 @@ os.replace, os.unlink, os.rename, os.rmdir = replace, unlink, rename, rmdir
 os.mkdir = mkdir
 os.open, os.fsync = open_file, fsync
 os.link = link
+if phase == "gate_resumed_root":
+    recreate = Store.recreate_root
+
+    def gate_recreation(store, key, *args, **kwargs):
+        if key == task and store.owner.get(f"{key}_recreation"):
+            gate("frontend")
+        return recreate(store, key, *args, **kwargs)
+
+    Store.recreate_root = gate_recreation
 main()

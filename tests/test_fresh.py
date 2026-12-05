@@ -3,6 +3,7 @@
 from collections import Counter
 import json
 import os
+from pathlib import Path
 import shlex
 import shutil
 import subprocess
@@ -166,11 +167,11 @@ class FreshAttemptTests(LocalBackendTestCase):
         self.settle()
         self.assertEqual(self.replacement_state("a", env)["attempt"], selected["attempt"])
 
-    def gated_replacement(self, backend, env, task, arguments, observations):
+    def gated_replacement(self, backend, env, task, arguments, observations, *, phase="gate_before_removal"):
         with Client.connect(get_socket_path(self.work)) as client:
             worker_jobs = set(client.status())
         with subprocess.Popen(
-            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "gate_before_removal", task,
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), phase, task,
              "-b", backend, "run", *arguments], cwd=self.work, env=env, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True,
         ) as process:
@@ -601,6 +602,124 @@ class FreshAttemptTests(LocalBackendTestCase):
         self.assertEqual(after["b"], before["b"])
         self.assertNotEqual(after["c"], before["c"])
         self.assertEqual(Counter((self.work / "trace").read_text().splitlines()), {"a": 2, "b": 1, "c": 2})
+
+    def check_root_recreation_activity(self, key, *, resumed=False, uncertain=False):
+        env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
+        self.cli("-b", "slurm", "run", "a", "b", env=env)
+        self.settle()
+        book = self.work / ".gwf/gwflow"
+        owner = book / "owner.json"
+        before_owner = json.loads(owner.read_text())
+        root = Path(before_owner["locations"][key])
+        saved = self.work / "saved-root"
+        root.rename(saved)
+        results = saved if key == "results" else self.work / "results"
+        work = saved if key == "work" else self.work / "work"
+        protected = [results / name / "result.txt" for name in ("a", "b")]
+        protected += list(work.glob("b/**/private.txt"))
+        self.assertGreater(len(protected), 2)
+        before_files = {path: (path.stat().st_ino, path.read_bytes()) for path in protected}
+        pointers = {path: path.read_bytes() for path in book.glob("owners/*/tasks/*/current.json")}
+        self.assertEqual(len(pointers), 2)
+        submitted = self.work / "slurm-submitted.jsonl"
+        before_jobs = submitted.read_bytes()
+        blocker = next(job for job in map(json.loads, before_jobs.splitlines()) if job["name"].startswith("b__compute__"))
+        args = ["a", "--force"]
+        if resumed:
+            interrupted = subprocess.run(
+                [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "after_work_install",
+                 "a", "-b", "slurm", "run", *args], cwd=self.work, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(interrupted.returncode, 97, interrupted.stdout + interrupted.stderr)
+            installed_intent = owner.read_bytes()
+
+        live = {"name": blocker["name"], "state": "RUNNING"}
+        history = {"name": "other-submission", "state": "COMPLETED"} if uncertain else live
+        refused = self.gated_replacement("slurm", env, key, args,
+            {"squeue": {blocker["id"]: live}, "sacct": {blocker["id"]: history}},
+            phase="gate_resumed_root" if resumed else "gate_root_intent")
+        self.assertIn(f"Cannot recreate {key} root", refused)
+        self.assertIn(blocker["name"], refused)
+        evidence = json.loads(owner.read_text())
+        pending = evidence.pop(f"{key}_recreation")
+        self.assertEqual(evidence, before_owner)
+        source = Path(pending["source"])
+        self.assertEqual(root.is_dir(), resumed)
+        self.assertEqual(source.is_dir(), not resumed)
+        self.assertEqual((root if resumed else source).stat().st_ino, pending["identity"]["inode"])
+        if resumed:
+            self.assertEqual(owner.read_bytes(), installed_intent)
+        self.assertEqual({path: path.read_bytes() for path in pointers}, pointers)
+        self.assertEqual({path: (path.stat().st_ino, path.read_bytes()) for path in protected}, before_files)
+        self.assertEqual(submitted.read_bytes(), before_jobs)
+        (self.work / "slurm-observations.json").unlink()
+        self.assertIn("Submitted 3 jobs across 1 Task", self.cli("-b", "slurm", "run", *args, env=env))
+        self.settle()
+        self.assertEqual(json.loads(owner.read_text()), before_owner)
+        self.assertEqual(root.stat().st_ino, pending["identity"]["inode"])
+        self.assertFalse(source.exists())
+        self.assertEqual((self.work / "results/a/result.txt").read_bytes(), b"a")
+        self.assertEqual(Counter((self.work / "trace").read_text().splitlines()), {"a": 2, "b": 1})
+
+    def test_work_root_install_checks_activity_outside_selection(self):
+        self.check_root_recreation_activity("work")
+
+    def test_results_root_install_checks_unresolved_activity(self):
+        self.check_root_recreation_activity("results", uncertain=True)
+
+    def test_staging_root_install_checks_activity_outside_selection(self):
+        self.check_root_recreation_activity("staging")
+
+    def test_resumed_work_root_install_rechecks_unresolved_activity(self):
+        self.check_root_recreation_activity("work", resumed=True, uncertain=True)
+
+    def test_completed_root_install_does_not_authorize_later_result_removal(self):
+        env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
+        self.cli("-b", "slurm", "run", "a", env=env)
+        self.settle()
+        before = self.replacement_state("a", env)
+        job = next(item for item in map(json.loads, before["submissions"].splitlines())
+                   if item["name"].startswith("a__compute__"))
+        root = self.work / "work"
+        root.rename(self.work / "saved-work")
+        refused = self.gated_replacement("slurm", env, "a", ["--force", "a"],
+                                         {"squeue": {job["id"]: {"state": "RUNNING"}}})
+        self.assertIn(job["name"], refused)
+        self.assertTrue(root.is_dir())
+        self.assertNotIn("work_recreation", json.loads((self.work / ".gwf/gwflow/owner.json").read_text()))
+        selected = self.replacement_state("a", env)
+        self.assertNotEqual(selected["attempt"], before["attempt"])
+        self.assertEqual(selected["output"], before["output"])
+        self.assertEqual(selected["submissions"], before["submissions"])
+        (self.work / "slurm-observations.json").unlink()
+        self.assertIn("Submitted 3 jobs across 1 Task", self.cli("-b", "slurm", "run", "a", env=env))
+        self.settle()
+        self.assertEqual(self.replacement_state("a", env)["attempt"], selected["attempt"])
+        self.assertEqual((self.work / "results/a/result.txt").read_text(), "a")
+
+    def test_resumed_root_install_refuses_unexplained_destination(self):
+        self.run_complete()
+        before = self.attempts()
+        root = self.work / "work"
+        root.rename(self.work / "saved-work")
+        interrupted = subprocess.run(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "before_work_install",
+             "a", "run", "--force", "a"], cwd=self.work, capture_output=True, text=True, timeout=30)
+        self.assertEqual(interrupted.returncode, 96, interrupted.stdout + interrupted.stderr)
+        owner = self.work / ".gwf/gwflow/owner.json"
+        recorded = owner.read_bytes()
+        root.mkdir()
+        (root / "note.txt").write_text("unowned")
+        refused = self.cli("run", "--force", "a", success=False)
+        self.assertIn("Work-root recreation destination changed", refused)
+        self.assertNoSubmissions(refused)
+        self.assertEqual((root / "note.txt").read_text(), "unowned")
+        self.assertEqual(owner.read_bytes(), recorded)
+        self.assertEqual(self.attempts(), before)
+        self.assertEqual((self.work / "results/a/result.txt").read_text(), "a")
+        root.rename(self.work / "unmanaged-work")
+        self.cli("run", "--force", "a")
+        self.finish()
+        self.assertEqual(root.stat().st_ino, json.loads(recorded)["work_recreation"]["identity"]["inode"])
 
     def test_work_root_recreation_interruptions_preserve_results_and_restart(self):
         self.run_complete()

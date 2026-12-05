@@ -361,14 +361,16 @@ class Store:
         return self.owner is not None and (self.owner.get(f"{key}_recreation") is not None
                                           or not _files.exists(self.locations[key]))
 
-    def recreate_root(self, key):
+    def recreate_root(self, key, check_activity):
         """Install a durably identified empty root before any result invalidation."""
         self.validate_roots()
-        if not self.root_needs_recreation(key):
-            return
+        if _files.read_json(self.owner_path) != self.owner:
+            raise WorkflowError(f"{key.capitalize()}-root recreation ownership evidence changed")
         root = self.locations[key]
         pending = self.owner.get(f"{key}_recreation")
         if pending is None:
+            if _files.exists(root):
+                raise WorkflowError(f"{key.capitalize()}-root recreation destination changed")
             operation = uuid4().hex
             source = root.with_name(f".{root.name}-gwflow-{operation}")
             with _files.directory(source.parent, create=True) as parent:
@@ -377,6 +379,11 @@ class Store:
             pending = {"operation": operation, "source": str(source), "identity": _files.identity(source)}
             self.owner = {**self.owner, f"{key}_recreation": pending}
             _files.publish(self.owner_path, self.owner)
+        check_activity(key)
+        self._validate_locations()
+        self.validate_roots()
+        if _files.read_json(self.owner_path) != self.owner:
+            raise WorkflowError(f"{key.capitalize()}-root recreation ownership evidence changed")
         source = Path(pending["source"])
         if _files.exists(root):
             if not _files.same_directory(_files.identity(root), pending["identity"]) or _files.exists(source):
