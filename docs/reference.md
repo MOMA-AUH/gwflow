@@ -1597,6 +1597,9 @@ any interrupted write as unconfirmed; investigate the error before repeating
 recovery. Backend-observation failures remain visible. Resolution applies only
 to those admissions; new submissions and later positive activity remain subject
 to ordinary checks.
+Immediately before sending a retry or continuation to the backend, the frontend
+checks earlier Submissions of that attempt again. Before admitting a consumer,
+it also checks earlier Submissions of the exact bound producer attempt.
 
 Status and run list every affected Task and complete unresolved submission name,
 then give one shared investigation notice and context-preserving recovery commands.
@@ -1819,7 +1822,10 @@ explicit cleanup resumes by repeating the same `--attempt` selection with
 `--delete`, even if the attempt is no longer current.
 
 For a failed Slurm Submission, both default and explicit cleanup consult the
-admitting scheduler during preview and again before removal. This also applies
+admitting scheduler during preview and again after recording the particular
+owned directory selected for removal. If new activity blocks the first directory
+of a new cleanup operation, the command withdraws its intent and preserves the
+workspace for Repair. The admitting-scheduler check also applies
 when you select the local backend. If Slurm cannot verify the exact
 Submission's terminal state, cleanup requires a recorded recovery for that
 Submission. For the current attempt, use `gwflow recover TASK` after independently

@@ -275,6 +275,121 @@ class SlurmCompletionTests(LocalBackendTestCase):
         self.finish()
         self.assertNotEqual(self.status("slurm", "a", env)["attempt_id"], attempt)
 
+    def check_retried_producer_across_commands(self, *, assisted):
+        env = self.slurm_environment()
+        self.stop_worker(self.worker)
+        self.worker = self.start_worker(env=env)
+        if assisted:
+            permit = shlex.quote(str(self.work / "permit-retry"))
+            self.configure_workflow(producer_prefixes={"a": f"if ! test -f {permit}; then touch {permit}; exit 7; fi; "})
+        self.cli("-b", "slurm", "run", "a", env=env)
+        self.settle()
+        local = "compute" if assisted else "gwflow_complete"
+        earlier = next(job for job in self.submissions() if job["name"].startswith(f"a__{local}__"))
+        attempt = self.status("slurm", "a", env)["attempt_id"]
+        if assisted:
+            (self.work / "slurm-observations.json").write_text(json.dumps({"sacct": {earlier["id"]: {"missing": True}}}))
+            recovery = self.cli("-b", "local", "recover", "a", env=env)
+            self.assertIn("Resolved submission " + earlier["name"], recovery)
+        else:
+            self.overrides(earlier, earlier["name"], "CANCELLED")
+        count = "2 jobs" if assisted else "1 job"
+        self.assertIn(f"Submitted {count} across 1 Task", self.cli("-b", "slurm", "run", "a", env=env))
+        self.settle()
+        current = self.status("slurm", "a", env)
+        latest = next(job for job in current["jobs"] if job["name"] == f"a__{local}")
+        self.assertNotEqual(latest["submission_name"], earlier["name"])
+        self.assertEqual(current["attempt_id"], attempt)
+        result = self.work / "results/a/result.txt"
+        self.assertEqual(result.read_bytes(), b"a")
+        result.write_bytes(b"damaged retained file")
+        source, = (self.work / "work/a" / attempt).rglob("committed/private.txt")
+        snapshot = [(path.stat().st_ino, path.read_bytes()) for path in (result, source)]
+        admitted = self.submissions()
+        self.overrides(earlier, earlier["name"], "RUNNING")
+        for backend in ("slurm", "local"):
+            with self.subTest(backend=backend):
+                task = self.status(backend, "a", env)
+                self.assertEqual((task["attempt_id"], task["next_action"]), (attempt, "blocked"))
+                self.assertIn(earlier["name"], task["reason"]["message"])
+                for args in (("run", "a"), ("run", "a", "--force"), ("run", "c"), ("recover", "a"),
+                             ("clean", "--attempt", attempt, "--delete")):
+                    refusal = self.cli_result("-b", backend, *args, env=env, success=False)
+                    self.assertEqual(refusal.returncode, 1)
+                    self.assertIn(earlier["name"], refusal.stdout + refusal.stderr)
+                    self.assertNoSubmissions(refusal.stdout + refusal.stderr)
+                kept = self.cli("-b", backend, "clean", "a", "--delete", env=env)
+                self.assertIn("Kept — active work: " + earlier["name"], kept)
+                wait = self.cli_result("-b", backend, "wait", "a", "--timeout", "8", env=env, success=False)
+                self.assertEqual(wait.returncode, 124, wait.stderr)
+                self.assertIn(earlier["name"], wait.stderr)
+                preview = self.cli_result("-b", backend, "cancel", "a", "--dry-run", "--details", env=env,
+                                          success=backend == "slurm")
+                self.assertEqual(preview.returncode, 0 if backend == "slurm" else 1)
+                self.assertIn(earlier["name"], preview.stdout)
+                self.assertIn("Backend job: " + earlier["id"], preview.stdout)
+                self.assertEqual(self.requests(), [])
+                self.assertEqual(self.submissions(), admitted)
+                self.assertEqual([(path.stat().st_ino, path.read_bytes()) for path in (result, source)], snapshot)
+
+        self.assertIn("Submitted 3 jobs across 1 Task", self.cli("-b", "slurm", "run", "b", env=env))
+        self.settle()
+        self.assertEqual((self.work / "results/b/result.txt").read_bytes(), b"b")
+        self.assertEqual([job["name"].split("__")[0] for job in self.submissions()[len(admitted):]], ["b"] * 3)
+        self.overrides(earlier, earlier["name"], "COMPLETED")
+        repair = self.cli("-b", "slurm", "run", "a", "--details", env=env)
+        self.assertIn("a__gwflow_complete: confirmed submitted", repair)
+        self.assertEqual(repair.count(": confirmed submitted"), 1)
+        self.settle()
+        self.assertEqual((result.read_bytes(), source.read_bytes()), (b"a", b"a"))
+        self.assertIn("Submitted 3 jobs across 1 Task", self.cli("-b", "slurm", "run", "c", env=env))
+        self.settle()
+        self.assertEqual((self.work / "results/c/result.txt").read_bytes(), b"a")
+        (self.work / "forgotten-slurm-history").touch()
+        finished = self.submissions()
+        for backend in ("slurm", "local"):
+            task = self.status(backend, "a", env)
+            self.assertEqual((task["attempt_id"], task["next_action"]), (attempt, "reuse"))
+            self.cli("-b", backend, "wait", "c", "--timeout", "8", env=env)
+        self.assertEqual(self.submissions(), finished)
+
+    def test_ordinary_retry_protects_repair_and_consumer_while_independent_work_proceeds(self):
+        self.check_retried_producer_across_commands(assisted=False)
+
+    def test_operator_assisted_retry_protects_repair_and_consumer_while_independent_work_proceeds(self):
+        self.check_retried_producer_across_commands(assisted=True)
+
+    def test_consumer_admission_rechecks_earlier_completion_of_reused_producer(self):
+        env, earlier = self.completed_producer()
+        self.overrides(earlier, earlier["name"], "CANCELLED")
+        self.assertIn("Submitted 1 job across 1 Task", self.cli("-b", "slurm", "run", "a", env=env))
+        self.settle()
+        admitted = self.submissions()
+        with Client.connect(get_socket_path(self.work)) as client:
+            worker_jobs = set(client.status())
+        with subprocess.Popen(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "gate_submission_selection", "c",
+             "-b", "local", "run", "c"], cwd=self.work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as process:
+            try:
+                self.wait_for((self.work / "submission-held").exists)
+                self.overrides(earlier, earlier["name"], "RUNNING")
+            finally:
+                (self.work / "submission-release").touch()
+            stdout, stderr = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, 1, stdout + stderr)
+        self.assertIn(earlier["name"], stdout + stderr)
+        self.assertNoSubmissions(stdout + stderr)
+        self.assertEqual(self.submissions(), admitted)
+        with Client.connect(get_socket_path(self.work)) as client:
+            self.assertEqual(set(client.status()), worker_jobs)
+        self.assertFalse((self.work / "results/c/result.txt").exists())
+        self.assertEqual((self.work / "results/a/result.txt").read_bytes(), b"a")
+        self.overrides(earlier, earlier["name"], "COMPLETED")
+        self.assertIn("Submitted 3 jobs across 1 Task", self.cli("-b", "local", "run", "c", env=env))
+        self.settle()
+        self.assertEqual((self.work / "results/c/result.txt").read_bytes(), b"a")
+
     def test_local_cancel_keeps_conflicting_slurm_identities_unresolved(self):
         env, completion = self.completed_producer()
         (self.work / "slurm-observations.json").write_text(json.dumps({

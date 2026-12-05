@@ -805,6 +805,41 @@ class FreshAttemptTests(LocalBackendTestCase):
         self.settle()
         self.assertEqual((self.work / "results/a/result.txt").read_text(), "a")
 
+    def check_earlier_computation_at_retry_admission(self, backend):
+        permit = shlex.quote(str(self.work / "retry-permitted"))
+        self.configure_workflow(producer_prefixes={"a": f"if ! test -f {permit}; then touch {permit}; exit 7; fi; "})
+        env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
+        self.cli("-b", "slurm", "run", "a", "b", env=env)
+        self.settle()
+        before = self.replacement_state("b", env)
+        earlier = next(job for job in map(json.loads, before["submissions"].splitlines())
+                       if job["name"].startswith("a__compute__"))
+        attempt = self.replacement_state("a", env)["attempt"]
+        refused = self.gated_replacement(backend, env, "a", ["a"],
+            {"squeue": {earlier["id"]: {"state": "RUNNING"}}}, phase="gate_admission_compute")
+        self.assertIn(earlier["name"], refused)
+        self.assertEqual(self.replacement_state("b", env), before)
+        self.assertFalse((self.work / "results/a/result.txt").exists())
+        (self.work / "slurm-observations.json").unlink()
+        for flag in ("frontend-held", "frontend-release"):
+            (self.work / flag).unlink()
+        outage = self.work / "squeue-error"
+        unavailable = self.gated_replacement(backend, env, "a", ["a"], {}, phase="gate_admission_compute",
+                                              when_held=outage.touch)
+        self.assertIn("Controlled scheduler query failure", unavailable)
+        outage.unlink()
+        self.assertEqual(self.replacement_state("b", env), before)
+        self.assertIn("Submitted 2 jobs across 1 Task", self.cli("-b", backend, "run", "a", env=env))
+        self.settle()
+        self.assertEqual(self.replacement_state("a", env)["attempt"], attempt)
+        self.assertEqual((self.work / "results/a/result.txt").read_text(), "a")
+
+    def test_slurm_retry_rechecks_earlier_computation_after_intent_publication(self):
+        self.check_earlier_computation_at_retry_admission("slurm")
+
+    def test_local_retry_rechecks_earlier_slurm_computation_after_intent_publication(self):
+        self.check_earlier_computation_at_retry_admission("local")
+
     def test_work_root_recreation_interruptions_preserve_results_and_restart(self):
         self.run_complete()
         for phase, code in (("before_work_recreation", 95), ("before_work_install", 96), ("after_work_install", 97)):

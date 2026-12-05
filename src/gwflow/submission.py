@@ -58,8 +58,10 @@ def _producer_dependencies(store, attempt, submitted, backend, ctx):
         completion = submitted[name].get("gwflow_complete")
         if completion is None or completion.submission is None:
             raise WorkflowError(f"Producer {name} has no available Completion submission")
+        producer = store.producer_attempt(attempt, name)
+        admission.require_inactive_history(store, producer, ctx)
         if completion.state != "active":
-            admission.require_completed_producer(store, store.producer_attempt(attempt, name), completion, ctx)
+            admission.require_completed_producer(store, producer, completion, ctx)
         else:
             if completion.job_id is None:
                 raise WorkflowError(f"Unresolved producer Completion submission: {completion.submission}")
@@ -153,10 +155,7 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
     with progress, create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend:
         with get_spec_hashes(working_dir=ctx.working_dir, config=ctx.config) as hashes:
             for task, attempt in selected:
-                superseded = admission.superseded_activity(plan.store, attempt, backend, ctx, for_submission=True)
-                if superseded:
-                    raise WorkflowError(f"Task {task.name}: unresolved or active earlier submissions prevent submission: "
-                                        + ", ".join(item.submission for item in superseded))
+                admission.require_inactive_history(plan.store, attempt, ctx, backend=backend)
                 observed = {} if task.action == "fresh" else dict(task.submissions)
                 selected_backend = admission.backend_identity(backend, ctx.backend)
                 cross_backend = any(item.intent and item.intent["backend"] != selected_backend
@@ -189,6 +188,14 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
                 waiting_for = {name: completion.submission for name in attempt["producers"]
                                if (completion := submitted[name].get("gwflow_complete")) and completion.state == "active"}
                 needs_workspace = task.name not in finish_without_workspace
+
+                def check_admission():
+                    # A new attempt has no older Submissions. Retries and
+                    # continuations can acquire one when their intent is published.
+                    if task.action not in ("fresh", "initialize"):
+                        admission.require_inactive_history(plan.store, attempt, ctx)
+                    plan.store.require_submission_storage(attempt, needs_workspace=needs_workspace)
+
                 for local in task.pending:
                     outcome = outcomes[task.name, local]
                     outcome.attempt = attempt["attempt"]
@@ -213,7 +220,7 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
                             if local == "gwflow_prepare" or "gwflow_prepare" not in task.pending:
                                 dependencies = producer_dependencies + dependencies
                             observed[local] = admission.submit(plan.store, attempt, intent, target, dependencies,
-                                                               backend, hashes, outcome, needs_workspace=needs_workspace)
+                                                               backend, hashes, outcome, before_submit=check_admission)
                     except BaseException:
                         outcome.failed = True
                         raise

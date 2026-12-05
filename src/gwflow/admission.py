@@ -6,7 +6,7 @@ or cancellation requests.
 """
 
 from dataclasses import dataclass
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from contextvars import ContextVar
 import json
 from pathlib import Path
@@ -483,6 +483,22 @@ def superseded_activity(store, attempt, backend, ctx, *, for_submission=False):
     elif error is not None:
         _wait_scheduler_errors.get().append(str(error))
     return [item for item in observations if not item.slurm_history_absent and item.state in ("active", "uncertain")]
+
+
+def require_inactive_history(store, attempt, ctx, *, backend=None):
+    """Recheck earlier Submissions at admission, or use the initial preflight backend."""
+    with ExitStack() as resources:
+        if backend is None:
+            resources.enter_context(_observations.planning_pass())
+            with store.records(attempt).access():
+                selected = (read_intent(store, attempt, local) for local in lifecycle_jobs(attempt["executions"]))
+                if not _earlier_admission_tokens(store, attempt, selected):
+                    return
+            backend = resources.enter_context(create_backend(ctx.backend, ctx.working_dir, ctx.config))
+        conflicts = superseded_activity(store, attempt, backend, ctx, for_submission=True)
+        if conflicts:
+            raise WorkflowError(f"Task {attempt['task']}: unresolved or active earlier submissions prevent submission: "
+                                + ", ".join(item.submission for item in conflicts))
 
 
 @_observations.observation()
@@ -1007,9 +1023,8 @@ class _AdmissionCall:
         return result
 
 
-def submit(store, attempt, intent, target, dependencies, backend, hashes, outcome, *, needs_workspace):
-    call = _AdmissionCall(backend, lambda: store.require_submission_storage(attempt, needs_workspace=needs_workspace),
-                          lambda job_id: acknowledge(store, attempt, intent, job_id), outcome)
+def submit(store, attempt, intent, target, dependencies, backend, hashes, outcome, *, before_submit):
+    call = _AdmissionCall(backend, before_submit, lambda job_id: acknowledge(store, attempt, intent, job_id), outcome)
     submit_backend(target, dependencies, call, hashes)
     job_id = backend.get_tracked_id(target) if hasattr(backend, "get_tracked_id") else None
     return JobObservation("", "active", intent, job_id)

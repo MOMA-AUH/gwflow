@@ -125,18 +125,20 @@ def remove(store, observation, ctx):
         for path, identity in observation.directories.items():
             store.validate_roots()
             if _files.exists(path):
+                # The durable path selection can take time. Observe activity
+                # after it has been published, just before removing the directory.
+                pending = path
+                publish()
                 rechecked = recheck()
                 if rechecked.action != "eligible":
-                    if rechecked.protected_by_activity and not observation.explicit and record is None and not progress:
-                        # This invocation published the intent and has not begun
-                        # any removal. Its refusal leaves Repair available.
+                    if rechecked.protected_by_activity and record is None and not progress:
+                        # This invocation selected its first path and has not
+                        # started removing it. Leave its Repair sources usable.
                         store.validate_roots()
-                        store.records(attempt).withdraw_cleanup_intent(token)
+                        store.records(attempt).withdraw_cleanup_intent(token, path)
                     observation.action, observation.reason = rechecked.action, rechecked.reason
                     observation.paths_error = rechecked.paths_error
                     return observation
-                pending = path
-                publish()
                 observation.removing_path = path
                 if _files.remove_directory(path, identity):
                     observation.removed_paths.append(path)

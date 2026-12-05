@@ -160,6 +160,11 @@ def replace(source, destination, **kwargs):
         os._exit(102)
     if cleanup_written and phase == "gate_cleanup":
         gate("cleanup")
+    if selected and phase == "gate_cleanup_path" and destination in ("cleanup.json", "record-state.json"):
+        document = json.loads((parent / destination).read_text())
+        cleanup = document if destination == "cleanup.json" else (document.get("records") or {}).get("cleanup.json")
+        if cleanup and cleanup.get("removing_path"):
+            gate("cleanup")
     if selected and destination == "attempt.json" and phase == "after_repair_selection":
         os._exit(101)
     if (destination == "owner.json" and phase == "before_work_install"

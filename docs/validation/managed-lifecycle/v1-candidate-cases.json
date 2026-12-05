@@ -1,0 +1,100 @@
+{
+  "Shared retry histories": [
+    "test_slurm_completion.SlurmCompletionTests.test_ordinary_retry_protects_repair_and_consumer_while_independent_work_proceeds",
+    "test_slurm_completion.SlurmCompletionTests.test_operator_assisted_retry_protects_repair_and_consumer_while_independent_work_proceeds",
+    "test_slurm_completion.SlurmCompletionTests.test_ordinary_completion_retry_keeps_work_while_earlier_submission_is_active"
+  ],
+  "Ordinary cleanup": [
+    "test_slurm_identity.SlurmIdentityTests.test_ordinary_cleanup_rechecks_after_recording_the_directory_to_remove",
+    "test_slurm_identity.SlurmIdentityTests.test_ordinary_cleanup_protects_failed_completion_until_recovery",
+    "test_slurm_identity.SlurmIdentityTests.test_ordinary_cleanup_rechecks_failed_completion_before_workspace_removal",
+    "test_slurm_identity.SlurmIdentityTests.test_ordinary_cleanup_protects_repair_when_inactivity_changes_during_intent_publication",
+    "test_slurm_identity.SlurmIdentityTests.test_ordinary_cleanup_protects_repair_when_queue_fails_during_intent_publication"
+  ],
+  "Explicit cleanup": [
+    "test_slurm_identity.SlurmIdentityTests.test_explicit_cleanup_rechecks_after_recording_the_directory_to_remove",
+    "test_explicit_cleanup.ExplicitCleanupTests.test_selected_older_attempt_preserves_current_results_and_reuse",
+    "test_slurm_identity.SlurmIdentityTests.test_explicit_cleanup_rechecks_failed_slurm_transfer_before_deletion",
+    "test_slurm_identity.SlurmIdentityTests.test_explicit_cleanup_retains_exact_observations_from_successful_accounting_batches",
+    "test_explicit_cleanup.ExplicitCleanupTests.test_interrupted_failed_cleanup_resumes_and_never_continues_discarded_work"
+  ],
+  "Fresh replacement": [
+    "test_fresh.FreshAttemptTests.test_slurm_rechecks_previous_completion_after_selecting_the_new_attempt",
+    "test_fresh.FreshAttemptTests.test_local_rechecks_unselected_consumer_before_removing_changed_producer_results",
+    "test_fresh.FreshAttemptTests.test_late_check_includes_consumer_that_has_selected_an_unready_replacement",
+    "test_fresh.FreshAttemptTests.test_later_task_in_replacement_batch_gets_its_own_final_observation",
+    "test_fresh.FreshAttemptTests.test_consumer_bound_to_an_older_producer_generation_does_not_block_replacement"
+  ],
+  "Retry and continuation": [
+    "test_fresh.FreshAttemptTests.test_slurm_retry_rechecks_earlier_computation_after_intent_publication",
+    "test_fresh.FreshAttemptTests.test_local_retry_rechecks_earlier_slurm_computation_after_intent_publication",
+    "test_slurm_identity.SlurmIdentityTests.test_local_retry_waits_for_failed_slurm_computation_after_lost_ack",
+    "test_recovery.OperatorRecoveryTests.test_slurm_retry_rechecks_recovered_local_submission_before_admission",
+    "test_recovery.OperatorRecoveryTests.test_slurm_continuation_rechecks_recovered_preparation_before_admission",
+    "test_fresh.FreshAttemptTests.test_computation_retry_requires_its_workspace_at_admission"
+  ],
+  "Consumer admission": [
+    "test_slurm_completion.SlurmCompletionTests.test_consumer_admission_rechecks_earlier_completion_of_reused_producer",
+    "test_slurm_completion.SlurmCompletionTests.test_slurm_admission_rechecks_when_accounting_changes_while_recording_consumer_intent",
+    "test_slurm_completion.SlurmCompletionTests.test_local_admission_rechecks_a_reused_producer_before_submitting_its_consumer",
+    "test_slurm_completion.SlurmCompletionTests.test_slurm_computation_retry_rechecks_its_prepared_consumers_producer",
+    "test_slurm_completion.SlurmCompletionTests.test_local_computation_retry_rechecks_its_prepared_consumers_producer",
+    "test_slurm_completion.SlurmCompletionTests.test_slurm_consumer_finishes_after_producer_scheduler_history_expires"
+  ],
+  "Repair": [
+    "test_transfer_activity.TransferActivityTests.test_slurm_repair_preserves_results_for_late_active_consumer",
+    "test_transfer_activity.TransferActivityTests.test_local_repair_preserves_results_for_late_unresolved_consumer",
+    "test_transfer_activity.TransferActivityTests.test_repair_keeps_earlier_producer_completion_as_a_blocker",
+    "test_transfer_activity.TransferActivityTests.test_consumers_queued_behind_the_installing_completion_can_run_after_it",
+    "test_transfer_activity.TransferActivityTests.test_pending_consumer_without_remaining_dependency_protects_results",
+    "test_repair.ResultsRepairTests.test_active_repair_defers_existing_consumer_and_allows_independent_work"
+  ],
+  "Interrupted transfer": [
+    "test_transfer_activity.TransferActivityTests.test_local_transfer_preserves_results_for_late_active_consumer",
+    "test_transfer_activity.TransferActivityTests.test_slurm_transfer_preserves_results_for_late_unresolved_consumer",
+    "test_transfer.TransferRecoveryTests.test_queued_consumer_protects_installed_set_even_when_declaration_removed",
+    "test_transfer.TransferRecoveryTests.test_installed_transfer_finishes_completion_after_work_removal",
+    "test_transfer.TransferRecoveryTests.test_unacknowledged_interrupted_transfer_blocks_duplicate_copy"
+  ],
+  "Root recreation": [
+    "test_fresh.FreshAttemptTests.test_work_root_install_checks_activity_outside_selection",
+    "test_fresh.FreshAttemptTests.test_results_root_install_checks_unresolved_activity",
+    "test_fresh.FreshAttemptTests.test_staging_root_install_checks_activity_outside_selection",
+    "test_fresh.FreshAttemptTests.test_resumed_work_root_install_rechecks_unresolved_activity",
+    "test_fresh.FreshAttemptTests.test_completed_root_install_does_not_authorize_later_result_removal",
+    "test_fresh.FreshAttemptTests.test_resumed_root_install_refuses_unexplained_destination",
+    "test_fresh.FreshAttemptTests.test_root_going_offline_after_intent_blocks_first_admission"
+  ],
+  "Operator recovery": [
+    "test_slurm_identity.SlurmIdentityTests.test_live_computation_and_completion_veto_recovery_when_accounting_fails",
+    "test_recovery.OperatorRecoveryTests.test_admitting_local_scheduler_vetoes_recovery_from_other_schedulers",
+    "test_recovery.OperatorRecoveryTests.test_offline_recovery_uses_exact_receipts_from_recorded_scheduler",
+    "test_fresh.FreshAttemptTests.test_slurm_recovers_pending_replacement_with_permanently_missing_accounting",
+    "test_fresh.FreshAttemptTests.test_local_recovers_pending_replacement_with_permanently_missing_accounting",
+    "test_fresh.FreshAttemptTests.test_pending_replacement_does_not_resolve_an_expired_superseded_submission",
+    "test_recovery.FinishingRecoveryTests.test_recovery_does_not_bypass_consumers_or_result_ownership"
+  ],
+  "Cancellation": [
+    "test_slurm_completion.SlurmCompletionTests.test_cancellation_receipt_keeps_recorded_outcome_after_accounting_expires",
+    "test_slurm_completion.SlurmCompletionTests.test_earlier_cancellation_keeps_its_receipt_and_incomplete_identity_after_retry",
+    "test_slurm_completion.SlurmCompletionTests.test_mixed_cancellation_keeps_recorded_outcome_and_addresses_only_verified_work",
+    "test_slurm_identity.SlurmIdentityTests.test_controller_rechecks_full_name_after_observation",
+    "test_slurm_identity.SlurmIdentityTests.test_recycled_running_id_is_unresolved_and_never_cancelled",
+    "test_local_cancellation.LocalCancellationTests.test_cancel_stops_bash_and_child_before_explicit_cleanup",
+    "test_cancellation.EarlierSubmissionCancellationTests.test_active_earlier_submission_is_previewed_and_cancelled_once"
+  ],
+  "Status and Reuse": [
+    "test_slurm_identity.SlurmIdentityTests.test_status_and_preview_agree_after_failed_slurm_submission_loses_ack",
+    "test_slurm_completion.SlurmCompletionTests.test_exact_canceled_completion_overrides_compacted_results_on_either_backend",
+    "test_slurm_completion.SlurmCompletionTests.test_checked_completion_survives_expired_history_and_recycled_ids",
+    "test_slurm_identity.SlurmIdentityTests.test_checked_retry_remains_reusable_after_failed_computations_history_expires"
+  ],
+  "Wait": [
+    "test_slurm_identity.SlurmIdentityTests.test_wait_observes_recovered_slurm_submission_after_a_successful_retry",
+    "test_slurm_completion.SlurmCompletionTests.test_wait_observes_admitting_slurm_after_compaction",
+    "test_wait.WaitTests.test_wait_includes_required_record_compaction",
+    "test_wait.WaitTests.test_failed_compaction_does_not_accept_valid_retained_results",
+    "test_wait.WaitTests.test_conflicting_job_ids_fail_instead_of_retrying_uncertainty",
+    "test_wait.WaitTests.test_replaced_attempt_is_not_silently_followed"
+  ]
+}
