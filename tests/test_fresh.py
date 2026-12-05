@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 
-from gwf.backends.local import Client, get_socket_path
+from gwf.backends.local import Client, LocalStatus, get_socket_path
 
 from record_fixtures import read_record, record_path, remove_record, write_record
 
@@ -804,6 +804,110 @@ class FreshAttemptTests(LocalBackendTestCase):
         self.assertIn("Submitted 2 jobs across 1 Task", self.cli("-b", "slurm", "run", "a", env=env))
         self.settle()
         self.assertEqual((self.work / "results/a/result.txt").read_text(), "a")
+
+    def check_earlier_computation_at_retry_admission(self, backend, blocking_local="compute", reported_state="R"):
+        permit = shlex.quote(str(self.work / "retry-permitted"))
+        self.configure_workflow(producer_prefixes={"a": f"if ! test -f {permit}; then touch {permit}; exit 7; fi; "})
+        env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
+        self.cli("-b", "slurm", "run", "a", "b", env=env)
+        self.settle()
+        if backend == "slurm_alias":
+            package = self.work / "slurm_alias-1.dist-info"
+            package.mkdir()
+            (package / "entry_points.txt").write_text("[gwf.backends]\nslurm_alias = alias_backend:setup\n")
+            (self.work / "alias_backend.py").write_text(
+                "from gwflow._slurm import ManagedSlurmBackend, ManagedSlurmOps\n"
+                "def create(working_dir):\n"
+                "    return ManagedSlurmBackend(working_dir, name='slurm', ops=ManagedSlurmOps(working_dir))\n"
+                "setup = (create, -1)\n")
+            env["PYTHONPATH"] = str(self.work)
+        before = self.replacement_state("b", env)
+        earlier = next(job for job in map(json.loads, before["submissions"].splitlines())
+                       if job["name"].startswith(f"a__{blocking_local}__"))
+        attempt = self.replacement_state("a", env)["attempt"]
+        refused = self.gated_replacement(backend, env, "a", ["a"],
+            {"squeue": {earlier["id"]: {"state": "RUNNING", "reported_state": reported_state}}}, phase="gate_admission_compute")
+        self.assertIn(earlier["name"], refused)
+        self.assertEqual(self.replacement_state("b", env), before)
+        self.assertFalse((self.work / "results/a/result.txt").exists())
+        (self.work / "slurm-observations.json").unlink()
+        for flag in ("frontend-held", "frontend-release"):
+            (self.work / flag).unlink()
+        outage = self.work / "squeue-error"
+        unavailable = self.gated_replacement(backend, env, "a", ["a"], {}, phase="gate_admission_compute",
+                                              when_held=outage.touch)
+        self.assertIn("Controlled scheduler query failure", unavailable)
+        outage.unlink()
+        self.assertEqual(self.replacement_state("b", env), before)
+        self.assertIn("Submitted 2 jobs across 1 Task", self.cli("-b", backend, "run", "a", env=env))
+        self.settle()
+        self.assertEqual(self.replacement_state("a", env)["attempt"], attempt)
+        self.assertEqual((self.work / "results/a/result.txt").read_text(), "a")
+
+    def test_slurm_retry_rechecks_earlier_computation_after_intent_publication(self):
+        self.check_earlier_computation_at_retry_admission("slurm")
+
+    def test_local_retry_rechecks_earlier_slurm_computation_after_intent_publication(self):
+        self.check_earlier_computation_at_retry_admission("local")
+
+    def test_retry_rechecks_still_selected_completion_before_computation_admission(self):
+        self.check_earlier_computation_at_retry_admission("local", "gwflow_complete")
+
+    def test_staging_out_completion_blocks_computation_retry(self):
+        self.check_earlier_computation_at_retry_admission("slurm", "gwflow_complete", reported_state="SO")
+
+    def test_registered_slurm_adapter_observes_earlier_computation_at_retry_admission(self):
+        self.check_earlier_computation_at_retry_admission("slurm_alias")
+
+    def test_running_local_plugin_submission_overrides_archived_terminal_state_at_retry(self):
+        held, release = (self.work / name for name in ("compute-held", "compute-release"))
+        gate = f"touch {shlex.quote(str(held))}; while ! test -f {shlex.quote(str(release))}; do sleep .05; done; "
+        self.configure_workflow(producer_prefixes={"a": gate})
+        self.cli("-b", "recovery_fixture", "run", "a", env=self.inject(record_acceptances=True))
+        self.wait_for(held.exists)
+        accepted = self.work / "backend-acceptances.jsonl"
+        before = accepted.read_bytes()
+        jobs = [json.loads(row) for row in before.splitlines()]
+        compute, = (job for job in jobs if job["name"].startswith("a__compute__"))
+        completion, = (job for job in jobs if job["name"].startswith("a__gwflow_complete__"))
+        env = self.inject(record_acceptances=True, submission_states={compute["name"]: "FAILED", completion["name"]: "CANCELLED"})
+        try:
+            refused = self.cli("-b", "recovery_fixture", "run", "a", "--details", env=env, success=False)
+            self.assertIn(compute["name"], refused)
+            self.assertNoSubmissions(refused)
+            self.assertEqual(accepted.read_bytes(), before)
+            current, = json.loads(self.cli_result("status", "a", "--json", "--details").stdout)["tasks"]
+            self.assertEqual({job["submission_name"] for job in current["jobs"]}, {job["name"] for job in jobs})
+            self.assertFalse((self.work / "results/a/result.txt").exists())
+        finally:
+            release.touch()
+            self.settle()
+        self.assertNoSubmissions(self.cli("run", "a"))
+        self.assertEqual((self.work / "trace").read_text().splitlines(), ["a"])
+        self.assertEqual((self.work / "results/a/result.txt").read_bytes(), b"a")
+
+    def test_retry_uses_the_local_directory_of_the_admitting_plugin(self):
+        permit = shlex.quote(str(self.work / "retry-permitted"))
+        self.configure_workflow(producer_prefixes={"a": f"if ! test -f {permit}; then touch {permit}; exit 7; fi; "})
+        scheduler = self.work / "worker"
+        scheduler.mkdir()
+        shutil.copyfile(self.work / "workflow.py", scheduler / "workflow.py")
+        self.start_worker(working_dir=scheduler)
+        self.stop_worker(self.worker)
+        env = self.inject(scheduler_directory="worker")
+        self.cli("-b", "recovery_fixture", "run", "a", env=env)
+
+        def settled():
+            with Client.connect(get_socket_path(scheduler)) as client:
+                states = client.status()
+            return states and all(state not in (LocalStatus.RUNNING, LocalStatus.SUBMITTED) for state in states.values())
+
+        self.wait_for(settled)
+        retry = self.cli("-b", "recovery_fixture", "run", "a", "--details", env=env)
+        self.assertIn("Submitted 2 jobs across 1 Task", retry)
+        self.wait_for(settled)
+        self.assertEqual((self.work / "results/a/result.txt").read_bytes(), b"a")
+        self.assertIn("Reuse", self.cli("-b", "recovery_fixture", "run", "a", "--dry-run", env=env))
 
     def test_work_root_recreation_interruptions_preserve_results_and_restart(self):
         self.run_complete()

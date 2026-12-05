@@ -1,5 +1,9 @@
 # Validation
 
+The [integrated v1 lifecycle qualification](managed-lifecycle/v1-candidate.md)
+records the tested candidate, the release-critical decisions across commands,
+and their reproducible test inventory.
+
 The [automatic compaction acceptance record](automatic-compaction/README.md) covers
 installed workers, recovery, concurrent writes, and the retained metadata bound.
 

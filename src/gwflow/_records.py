@@ -229,15 +229,15 @@ class AttemptRecords:
             state.document = updated
             self._verify_access(state)
 
-    def withdraw_cleanup_intent(self, token):
-        """Withdraw only the matching intent that has not begun any removal."""
+    def withdraw_cleanup_intent(self, token, selected_path):
+        """Withdraw the first path selection when its caller has not started removal."""
         from ._compaction import _publish
 
         with self.access(write=True) as state:
             name = "cleanup.json"
             intent = self.read(name)
             if (intent is None or intent.get("cleanup") != token or intent.get("state") != "removing"
-                    or intent.get("removed_paths") != [] or intent.get("removing_path") is not None):
+                    or intent.get("removed_paths") != [] or intent.get("removing_path") != selected_path):
                 raise WorkflowError("Cleanup intent changed before withdrawal")
             if state.document["phase"] == "individual":
                 # Invalidate derived observations before changing loose evidence.

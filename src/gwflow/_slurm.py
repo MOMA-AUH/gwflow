@@ -56,6 +56,7 @@ class ManagedSlurmOps(SlurmOps):
         self.accounting = {}
         self.queue = None
         self.installation_queue = None
+        self.queued_states = {}
         self.active_queue_names = set()
         self.unfinished_queue_names = set()
         self.query_error = None
@@ -119,7 +120,10 @@ class ManagedSlurmOps(SlurmOps):
             job_id, state, name = fields
             words = state.split()
             state = words[0] if words else ""
-            value = (name, SLURM_JOB_STATES[SLURM_LONG_STATES.get(state, state)])
+            code = SLURM_LONG_STATES.get(state, state)
+            value = (name, SLURM_JOB_STATES[code])
+            if live and value[1] == BackendStatus.SUBMITTED:
+                self.queued_states.setdefault(job_id, set()).add((name, code))
             records.setdefault(job_id, set()).add(value)
         return records
 
@@ -166,6 +170,10 @@ class ManagedSlurmOps(SlurmOps):
                     return
         except (BackendError, OSError) as error:
             self.query_error = error
+
+    def pending_before_execution(self, job_id, submission):
+        # The gwf status also covers Slurm staging out and resizing.
+        return self.queued_states.get(job_id) == {(submission, "PD")}
 
     def queued_behind(self, completion_id, completion):
         """Find pending jobs whose live mandatory afterok chain reaches this installer."""

@@ -6,7 +6,7 @@ or cancellation requests.
 """
 
 from dataclasses import dataclass
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from contextvars import ContextVar
 import json
 from pathlib import Path
@@ -77,6 +77,7 @@ class JobObservation:
     identity_conflict: bool = False
     slurm_history_absent: bool = False
     slurm_failure_receipt: dict | None = None
+    pending_before_execution: bool = False
 
     @property
     def submission(self):
@@ -116,7 +117,7 @@ class RecoveryOutcome:
 
 
 def backend_identity(backend, name):
-    if isinstance(backend, TrackingBackend):
+    if isinstance(backend, (TrackingBackend, _LocalPluginObservation)):
         if isinstance(backend.ops, LocalOps):
             return {"name": "local", "working_dir": str(Path(backend.ops.working_dir).resolve())}
         if isinstance(backend.ops, SlurmOps):
@@ -485,6 +486,70 @@ def superseded_activity(store, attempt, backend, ctx, *, for_submission=False):
     return [item for item in observations if not item.slurm_history_absent and item.state in ("active", "uncertain")]
 
 
+class _LocalPluginObservation:
+    """Combine the selected plugin's history with its worker's current identities."""
+
+    def __init__(self, plugin, worker):
+        self.plugin = plugin
+        self.ops = worker
+
+    def get_tracked_id(self, target):
+        return self.plugin.get_tracked_id(target)
+
+    def observe_submission(self, job_id, *, submission):
+        worker = self.ops
+        if worker.managed and job_id in worker.known_jobs:
+            # Positive native activity, a conflicting name, or unresolved
+            # termination outrank archived terminal state from an old session.
+            current = worker.observe_submission(job_id, submission=submission)
+            if worker.submission_names.get(job_id) != submission or current != BackendStatus.COMPLETED:
+                return current
+        target = Target(submission, [], [], {})
+        state = self.plugin.status(target)
+        if state == BackendStatus.UNKNOWN and job_id in worker.known_jobs:
+            return worker.observe_submission(job_id, submission=submission)
+        return state
+
+
+@contextmanager
+def submission_observer(backend, ctx):
+    """Refresh the selected adapter while preserving its observation contract."""
+    ops = getattr(backend, "ops", None)
+    if ctx.backend in ("local", "slurm") or isinstance(ops, ManagedSlurmOps):
+        selected = backend_identity(backend, ctx.backend)
+        with create_backend(selected["name"], selected.get("working_dir", ctx.working_dir), ctx.config) as fresh:
+            yield fresh
+    elif isinstance(backend, TrackingBackend) and isinstance(ops, LocalOps):
+        with closing(ManagedLocalOps(ops.working_dir)) as worker:
+            worker.get_job_states(())
+            yield _LocalPluginObservation(backend, worker)
+    else:
+        yield backend
+
+
+def require_inactive_history(store, attempt, backend, ctx, *, before_submit=False, check_finisher=False):
+    """Protect an admission from earlier work and a still-selected dependent Completion."""
+    with ExitStack() as resources:
+        finisher = None
+        if before_submit:
+            resources.enter_context(_observations.planning_pass())
+            with store.records(attempt).access():
+                selected = {local: read_intent(store, attempt, local) for local in lifecycle_jobs(attempt["executions"])}
+                finisher = selected["gwflow_complete"] if check_finisher else None
+                if finisher is None and not _earlier_admission_tokens(store, attempt, selected.values()):
+                    return
+            backend = resources.enter_context(submission_observer(backend, ctx))
+        conflicts = superseded_activity(store, attempt, backend, ctx, for_submission=True)
+        if conflicts:
+            raise WorkflowError(f"Task {attempt['task']}: unresolved or active earlier submissions prevent submission: "
+                                + ", ".join(item.submission for item in conflicts))
+        if finisher is not None:
+            job = observe_for_plan(store, attempt, backend, ctx, for_submission=True)["gwflow_complete"]
+            if job.state == "uncertain" or job.state == "active" and not job.pending_before_execution:
+                raise WorkflowError(f"Task {attempt['task']}: unresolved or active dependent Completion prevents "
+                                    f"submission: {job.submission}")
+
+
 @_observations.observation()
 def observe_for_plan(store, attempt, backend, ctx, *, for_submission):
     observations = list(observe(store, attempt, backend, ctx.backend, check_admitting_local=for_submission).values())
@@ -501,15 +566,24 @@ def observe_for_plan(store, attempt, backend, ctx, *, for_submission):
     return jobs
 
 
-@_observations.observation()
-def require_completed_producer(store, attempt, completion, ctx):
+@_observations.planning_pass()
+def producer_dependency(store, attempt, completion, backend, ctx):
+    """Return a freshly verified active dependency, or validate checked output."""
     error = None
-    if completion.state == "complete" and completion.intent["backend"] == {"name": "slurm"}:
-        # A completed producer contributes no scheduler dependency. Recheck
-        # its exact Submission before the consumer can use its retained output.
+    original = completion
+    if completion.intent["backend"] == {"name": "slurm"}:
         current = [completion]
         _, error = _refresh_slurm_observations(store, attempt, current, ctx)
         completion = current[0]
+    elif completion.state == "active" and completion.intent["backend"]["name"] == "local":
+        with submission_observer(backend, ctx) as observer:
+            completion = _observe(store, attempt, observer, ctx.backend,
+                                  {"gwflow_complete": completion.intent}, check_admitting_local=True)["gwflow_complete"]
+    if error is None and original.state == "active" and completion.state == "active":
+        if (completion.job_id is None or completion.job_id != original.job_id
+                or completion.intent["backend"] != backend_identity(backend, ctx.backend)):
+            raise WorkflowError(f"Unresolved producer Completion submission: {completion.submission}")
+        return completion
     if error is not None or completion.state != "complete":
         if (completion.intent["backend"] == {"name": "slurm"} and completion.state in ("failed", "cancelled")
                 and completion.backend_state in (BackendStatus.FAILED, BackendStatus.CANCELLED)):
@@ -722,7 +796,8 @@ def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=Fa
                                                                  backend_state=active, identity_conflict=mismatch)
                             continue
                         if rejection is None:
-                            state = ops.observe_submission(job_id, submission=intent["submission"])
+                            observer = backend if isinstance(backend, _LocalPluginObservation) else ops
+                            state = observer.observe_submission(job_id, submission=intent["submission"])
                     elif isinstance(ops, ManagedSlurmOps):
                         state = ops.observe_submission(job_id, submission=intent["submission"],
                                                        allow_missing_accounting=allow_missing_accounting)
@@ -782,7 +857,10 @@ def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=Fa
         observations[local] = JobObservation(local, status, intent, job_id,
                                              saved_id is None and job_id is not None and not mismatch, state,
                                              mismatch and recovery is None, slurm_history_absent,
-                                             slurm_failure_receipt=failure)
+                                             slurm_failure_receipt=failure,
+                                             pending_before_execution=(state == BackendStatus.SUBMITTED and
+                                                 (not isinstance(ops, ManagedSlurmOps) or
+                                                  ops.pending_before_execution(job_id, intent["submission"]))))
     return observations
 
 
@@ -943,10 +1021,11 @@ def request_cancellation(backend, name, observation):
 def require_retry_inactive(observations, replaced):
     conflicting = [local for local in replaced if observations[local].state == "active"]
     finishing = observations["gwflow_complete"]
-    if finishing.state == "active" and finishing.backend_state != BackendStatus.SUBMITTED:
+    if finishing.state == "active" and not finishing.pending_before_execution:
         conflicting.append("gwflow_complete")
     if conflicting:
-        raise InspectionBlocker("activity_conflict", "Active dependent work blocks retry: " + ", ".join(conflicting))
+        identities = (f"{local} ({observations[local].submission})" for local in conflicting)
+        raise InspectionBlocker("activity_conflict", "Active dependent work blocks retry: " + ", ".join(identities))
 
 
 @contextmanager
@@ -993,7 +1072,7 @@ class _AdmissionCall:
         return self.backend.working_dir
 
     def submit(self, target, dependencies):
-        self.before_submit()
+        self.before_submit(dependencies)
         self.outcome.entered = True
         try:
             result = self.backend.submit(target, dependencies)
@@ -1007,9 +1086,8 @@ class _AdmissionCall:
         return result
 
 
-def submit(store, attempt, intent, target, dependencies, backend, hashes, outcome, *, needs_workspace):
-    call = _AdmissionCall(backend, lambda: store.require_submission_storage(attempt, needs_workspace=needs_workspace),
-                          lambda job_id: acknowledge(store, attempt, intent, job_id), outcome)
+def submit(store, attempt, intent, target, dependencies, backend, hashes, outcome, *, before_submit):
+    call = _AdmissionCall(backend, before_submit, lambda job_id: acknowledge(store, attempt, intent, job_id), outcome)
     submit_backend(target, dependencies, call, hashes)
     job_id = backend.get_tracked_id(target) if hasattr(backend, "get_tracked_id") else None
-    return JobObservation("", "active", intent, job_id)
+    return JobObservation(outcome.local, "active", intent, job_id)

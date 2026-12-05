@@ -356,6 +356,44 @@ class SlurmIdentityTests(LocalBackendTestCase):
     def test_ordinary_cleanup_protects_repair_when_queue_fails_during_intent_publication(self):
         self.check_repair_after_cleanup_recheck(queue_unavailable=True)
 
+    def check_cleanup_after_directory_selection(self, *, explicit, missing_result=False):
+        env, job, files = self.failed_completion_cleanup()
+        original = self.work_snapshot(files.workspace, files.source) if missing_result else self.work_snapshot(*files)
+        selection = ["--attempt", files.workspace.name] if explicit else ["sample"]
+        backend = "local" if explicit else "slurm"
+        with subprocess.Popen(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "gate_cleanup_path", "sample",
+             "-b", backend, "clean", *selection, "--delete"],
+            cwd=self.work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as process:
+            try:
+                self.wait_for((self.work / "cleanup-held").exists)
+                if missing_result:
+                    files.result.unlink()
+                else:
+                    self.overrides(job, job["name"], "RUNNING")
+            finally:
+                (self.work / "cleanup-release").touch()
+            stdout, stderr = process.communicate(timeout=30)
+        self.assertIn("keep work for retry or repair" if missing_result else job["name"], stdout + stderr)
+        self.assertEqual(process.returncode, 1 if explicit else 0, stdout + stderr)
+        self.assertEqual(self.work_snapshot(*original), original)
+        if not missing_result:
+            (self.work / "slurm-observations.json").unlink()
+            files.result.unlink()
+        self.assertRegex(self.cli("-b", backend, "run", "sample", "--dry-run", env=env), r"Task sample\s+Repair\s+")
+        self.assertIn("1 removed", self.cli("-b", backend, "clean", "--attempt", files.workspace.name, "--delete", env=env))
+        self.assertFalse(files.workspace.exists())
+
+    def test_ordinary_cleanup_rechecks_after_recording_the_directory_to_remove(self):
+        self.check_cleanup_after_directory_selection(explicit=False)
+
+    def test_explicit_cleanup_rechecks_after_recording_the_directory_to_remove(self):
+        self.check_cleanup_after_directory_selection(explicit=True)
+
+    def test_first_cleanup_path_refusal_preserves_repair_when_results_go_offline(self):
+        self.check_cleanup_after_directory_selection(explicit=False, missing_result=True)
+
     def test_explicit_cleanup_protects_failed_slurm_work_until_recovery(self):
         env, failed = self.fail_slurm_computation(lose_ack=True)
         workspace, = (self.work / "work/sample").iterdir()

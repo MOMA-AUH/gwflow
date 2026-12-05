@@ -41,7 +41,8 @@ class RecoveryBackend(TrackingBackend):
             def stalled_connect(sock, address):
                 time.sleep(60)
             socket.socket.connect = stalled_connect
-        super().__init__(working_dir, name="local", ops=LocalOps(working_dir, get_socket_path(working_dir), TARGET_DEFAULTS))
+        scheduler_dir = self.work / self.options.get("scheduler_directory", ".")
+        super().__init__(working_dir, name="local", ops=LocalOps(scheduler_dir, get_socket_path(scheduler_dir), TARGET_DEFAULTS))
         if self.options.get("identity_directory"):
             self.ops.working_dir = str(self.work / self.options["identity_directory"])
         self.submitted = False

@@ -58,13 +58,12 @@ def _producer_dependencies(store, attempt, submitted, backend, ctx):
         completion = submitted[name].get("gwflow_complete")
         if completion is None or completion.submission is None:
             raise WorkflowError(f"Producer {name} has no available Completion submission")
-        if completion.state != "active":
-            admission.require_completed_producer(store, store.producer_attempt(attempt, name), completion, ctx)
-        else:
-            if completion.job_id is None:
-                raise WorkflowError(f"Unresolved producer Completion submission: {completion.submission}")
-            admission.restore_tracking(backend, ctx.backend, {name: completion})
-            dependencies.append(Target(completion.submission, [], [], {}))
+        producer = store.producer_attempt(attempt, name)
+        admission.require_inactive_history(store, producer, backend, ctx, before_submit=True)
+        active = admission.producer_dependency(store, producer, completion, backend, ctx)
+        if active is not None:
+            admission.restore_tracking(backend, ctx.backend, {name: active})
+            dependencies.append(Target(active.submission, [], [], {}))
     return dependencies
 
 
@@ -153,22 +152,24 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
     with progress, create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend:
         with get_spec_hashes(working_dir=ctx.working_dir, config=ctx.config) as hashes:
             for task, attempt in selected:
-                superseded = admission.superseded_activity(plan.store, attempt, backend, ctx, for_submission=True)
-                if superseded:
-                    raise WorkflowError(f"Task {task.name}: unresolved or active earlier submissions prevent submission: "
-                                        + ", ".join(item.submission for item in superseded))
                 observed = {} if task.action == "fresh" else dict(task.submissions)
                 selected_backend = admission.backend_identity(backend, ctx.backend)
                 cross_backend = any(item.intent and item.intent["backend"] != selected_backend
                                     for item in observed.values())
+                if task.retry and (task.action != "prepare" or plan.store.exists(attempt, "inputs.json")):
+                    plan.store.check_inputs(attempt)
                 if task.retry or (cross_backend and task.pending):
-                    observed = admission.observe_for_plan(plan.store, attempt, backend, ctx, for_submission=True)
+                    with _observations.planning_pass(), admission.submission_observer(backend, ctx) as observer:
+                        admission.require_inactive_history(plan.store, attempt, observer, ctx)
+                        observed = admission.observe_for_plan(plan.store, attempt, observer, ctx, for_submission=True)
                     uncertain = [item.submission for item in observed.values() if item.state == "uncertain"]
                     if uncertain:
                         raise WorkflowError(f"Task {task.name}: unresolved submission prevents retry: " + ", ".join(uncertain))
-                    admission.require_compatible_activity(observed, ctx.backend)
-                elif task.action in ("repair", "reuse", "compact"):
-                    observed = admission.observe(plan.store, attempt, backend, ctx.backend)
+                    admission.require_compatible_activity(observed, selected_backend["name"])
+                else:
+                    admission.require_inactive_history(plan.store, attempt, backend, ctx)
+                    if task.action in ("repair", "reuse", "compact"):
+                        observed = admission.observe(plan.store, attempt, backend, ctx.backend)
                 submitted[task.name] = observed
                 if task.action == "compact":
                     if any(item.state in ("active", "uncertain") for item in observed.values()):
@@ -178,17 +179,26 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
                         raise WorkflowError(f"Task {task.name}: Completion changed before compaction retry; run again")
                 if task.retry:
                     admission.require_retry_inactive(observed, task.retry)
-                    if task.action != "prepare" or plan.store.exists(attempt, "inputs.json"):
-                        plan.store.check_inputs(attempt)
                     attempt = plan.store.replace_executions(task, tracking=True)
                 admission.restore_tracking(backend, ctx.backend, observed)
                 for item in observed.values():
                     if item.reconcile:
                         admission.acknowledge(plan.store, attempt, item.intent, item.job_id)
-                producer_dependencies = None
                 waiting_for = {name: completion.submission for name in attempt["producers"]
                                if (completion := submitted[name].get("gwflow_complete")) and completion.state == "active"}
                 needs_workspace = task.name not in finish_without_workspace
+
+                def check_admission(dependencies):
+                    # A new attempt has no older Submissions. Retries and
+                    # continuations can acquire one when their intent is published.
+                    if task.action not in ("fresh", "initialize"):
+                        admission.require_inactive_history(plan.store, attempt, backend, ctx, before_submit=True,
+                                                           check_finisher=local != "gwflow_complete")
+                    producers = _producer_dependencies(plan.store, attempt, submitted, backend, ctx)
+                    if local == "gwflow_prepare" or "gwflow_prepare" not in task.pending:
+                        dependencies[:0] = producers
+                    plan.store.require_submission_storage(attempt, needs_workspace=needs_workspace)
+
                 for local in task.pending:
                     outcome = outcomes[task.name, local]
                     outcome.attempt = attempt["attempt"]
@@ -206,14 +216,8 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
                                                          outcome, waiting_for_completions=waiting_for) as intent:
                             target = _job(plan.store, attempt, local, workflow, intent)
                             _log_aliases(ctx.working_dir, f"{attempt['task']}__{local}", target.name)
-                            # Verify the producer after publishing the first consumer intent.
-                            if producer_dependencies is None:
-                                producer_dependencies = _producer_dependencies(plan.store, attempt, submitted, backend, ctx)
-                            # A resumed consumer can already have a successful preparation.
-                            if local == "gwflow_prepare" or "gwflow_prepare" not in task.pending:
-                                dependencies = producer_dependencies + dependencies
                             observed[local] = admission.submit(plan.store, attempt, intent, target, dependencies,
-                                                               backend, hashes, outcome, needs_workspace=needs_workspace)
+                                                               backend, hashes, outcome, before_submit=check_admission)
                     except BaseException:
                         outcome.failed = True
                         raise
