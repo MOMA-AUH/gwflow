@@ -38,10 +38,23 @@ class TransferActivityTests(LocalBackendTestCase):
         original_env = self.env
         if not repair:
             shutil.copy(FIXTURES / 'job_fault.py', self.work)
-            (self.work / 'job-fault.json').write_text(json.dumps({'crash_after_results_install': True}))
+            (self.work / 'job-fault.json').write_text(json.dumps({
+                'gate_after_manifest': True, 'crash_after_results_install': True}))
             original_env = {**self.env, 'GWFLOW_TEST_SLURM_JOB_FAULT': 'a__gwflow_complete'}
-        self.cli('-b', 'slurm', 'run', env=original_env)
+        try:
+            # This history needs a bound consumer before the original transfer
+            # is interrupted. Admit all six jobs while the producer can still finish.
+            receipt = self.cli('-b', 'slurm', 'run', env=original_env)
+            self.assertIn('Submitted 6 jobs across 2 Tasks', receipt)
+            if not repair:
+                self.wait_for((self.work / 'manifest-held').exists)
+        finally:
+            if not repair:
+                (self.work / 'manifest-release').touch()
         self.settle()
+        if not repair:
+            (self.work / 'manifest-release').unlink()
+            (self.work / 'manifest-held').unlink()
         before = self.attempt()
         jobs = list(map(json.loads, (self.work / 'slurm-submitted.jsonl').read_text().splitlines()))
         observed = next(job for job in jobs if job['name'].startswith(blocking_job + '__'))
