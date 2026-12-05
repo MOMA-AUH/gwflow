@@ -1,6 +1,44 @@
 {
   "schema_version": 2,
-  "stable": null,
+  "stable": {
+    "original": {
+      "version": "v1.0.0",
+      "source_commit": "9dbf5a2632d8a80098496a0f57dd84bed1471fc3",
+      "assets": {
+        "SHA256SUMS": {
+          "url": "https://github.com/MOMA-AUH/gwflow/releases/download/v1.0.0/SHA256SUMS",
+          "sha256": "90e64faf1e0b0191e519aa2b8df0fd582a93a40fb9ddaa40eda745e2a02f5e65"
+        },
+        "gwflow-1.0.0-py_0.conda": {
+          "url": "https://github.com/MOMA-AUH/gwflow/releases/download/v1.0.0/gwflow-1.0.0-py_0.conda",
+          "sha256": "0c00c16a30425262134262e8278de9bbab758c0276f009de8e6ce77d681bfd63"
+        },
+        "gwflow-1.0.0-validation.tar.gz": {
+          "url": "https://github.com/MOMA-AUH/gwflow/releases/download/v1.0.0/gwflow-1.0.0-validation.tar.gz",
+          "sha256": "468ba5cb619234f0366fd30a59c82ba11e3fb63596aa1afb64eeba3c480d1438"
+        }
+      }
+    },
+    "latest": {
+      "version": "v1.0.0",
+      "source_commit": "9dbf5a2632d8a80098496a0f57dd84bed1471fc3",
+      "assets": {
+        "SHA256SUMS": {
+          "url": "https://github.com/MOMA-AUH/gwflow/releases/download/v1.0.0/SHA256SUMS",
+          "sha256": "90e64faf1e0b0191e519aa2b8df0fd582a93a40fb9ddaa40eda745e2a02f5e65"
+        },
+        "gwflow-1.0.0-py_0.conda": {
+          "url": "https://github.com/MOMA-AUH/gwflow/releases/download/v1.0.0/gwflow-1.0.0-py_0.conda",
+          "sha256": "0c00c16a30425262134262e8278de9bbab758c0276f009de8e6ce77d681bfd63"
+        },
+        "gwflow-1.0.0-validation.tar.gz": {
+          "url": "https://github.com/MOMA-AUH/gwflow/releases/download/v1.0.0/gwflow-1.0.0-validation.tar.gz",
+          "sha256": "468ba5cb619234f0366fd30a59c82ba11e3fb63596aa1afb64eeba3c480d1438"
+        }
+      }
+    },
+    "intermediate": []
+  },
   "kind": "pre-1.0-bootstrap",
   "source": {
     "repository": "https://github.com/MOMA-AUH/gwflow.git",
@@ -17,6 +55,6 @@
     "native log history, controlled Slurm, and real-container lifecycle (#347\u2013#349)"
   ],
   "scope": "Provisional source comparison against the qualified native gwf 3 bootstrap. Both installed packages share dependencies; this is not an independent preserved release environment or a compatibility promise for v0.10.2. All 15 existing completed and incomplete lifecycle journeys remain active, including result installation, Repair, and compacted Completion records. The non-release retention tag preserves reachability after squash merge and integration-branch deletion; never move or delete it.",
-  "release_requirement": "After the first successful stable publication, set stable.original and stable.latest to its complete pinned release references. After each later stable publication, retain original and update latest through a PR before preparing another candidate. Until then, stable=null selects the provisional pinned source comparison.",
+  "release_requirement": "Keep the original v1.0.0 release pin and update latest after each stable publication. The source information below the stable pins preserves the historical pre-1.0 bootstrap.",
   "qualification": "docs/validation/bootstrap-350.json"
 }
