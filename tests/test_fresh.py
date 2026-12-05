@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 
-from gwf.backends.local import Client, get_socket_path
+from gwf.backends.local import Client, LocalStatus, get_socket_path
 
 from record_fixtures import read_record, record_path, remove_record, write_record
 
@@ -845,6 +845,29 @@ class FreshAttemptTests(LocalBackendTestCase):
 
     def test_staging_out_completion_blocks_computation_retry(self):
         self.check_earlier_computation_at_retry_admission("slurm", "gwflow_complete", reported_state="SO")
+
+    def test_retry_uses_the_local_directory_of_the_admitting_plugin(self):
+        permit = shlex.quote(str(self.work / "retry-permitted"))
+        self.configure_workflow(producer_prefixes={"a": f"if ! test -f {permit}; then touch {permit}; exit 7; fi; "})
+        scheduler = self.work / "worker"
+        scheduler.mkdir()
+        shutil.copyfile(self.work / "workflow.py", scheduler / "workflow.py")
+        self.start_worker(working_dir=scheduler)
+        self.stop_worker(self.worker)
+        env = self.inject(scheduler_directory="worker")
+        self.cli("-b", "recovery_fixture", "run", "a", env=env)
+
+        def settled():
+            with Client.connect(get_socket_path(scheduler)) as client:
+                states = client.status()
+            return states and all(state not in (LocalStatus.RUNNING, LocalStatus.SUBMITTED) for state in states.values())
+
+        self.wait_for(settled)
+        retry = self.cli("-b", "recovery_fixture", "run", "a", "--details", env=env)
+        self.assertIn("Submitted 2 jobs across 1 Task", retry)
+        self.wait_for(settled)
+        self.assertEqual((self.work / "results/a/result.txt").read_bytes(), b"a")
+        self.assertIn("Reuse", self.cli("-b", "recovery_fixture", "run", "a", "--dry-run", env=env))
 
     def test_work_root_recreation_interruptions_preserve_results_and_restart(self):
         self.run_complete()

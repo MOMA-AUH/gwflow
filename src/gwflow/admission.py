@@ -499,9 +499,10 @@ def require_inactive_history(store, attempt, backend, ctx, *, before_submit=Fals
                     return
             # Query the admitting scheduler directly. Plugins backed by native
             # workers need not allow a second simultaneous plugin instance.
-            name = backend_identity(backend, ctx.backend)["name"]
-            if name in ("local", "slurm"):
-                backend = resources.enter_context(create_backend(name, ctx.working_dir, ctx.config))
+            selected = backend_identity(backend, ctx.backend)
+            if selected["name"] in ("local", "slurm"):
+                directory = selected.get("working_dir", ctx.working_dir)
+                backend = resources.enter_context(create_backend(selected["name"], directory, ctx.config))
         conflicts = superseded_activity(store, attempt, backend, ctx, for_submission=True)
         if conflicts:
             raise WorkflowError(f"Task {attempt['task']}: unresolved or active earlier submissions prevent submission: "
@@ -538,8 +539,8 @@ def producer_dependency(store, attempt, completion, backend, ctx):
         current = [completion]
         _, error = _refresh_slurm_observations(store, attempt, current, ctx)
         completion = current[0]
-    elif completion.state == "active" and isinstance(getattr(backend, "ops", None), ManagedLocalOps):
-        with create_backend("local", ctx.working_dir, ctx.config) as local:
+    elif completion.state == "active" and completion.intent["backend"]["name"] == "local":
+        with create_backend("local", completion.intent["backend"]["working_dir"], ctx.config) as local:
             completion = _observe(store, attempt, local, "local", {"gwflow_complete": completion.intent})["gwflow_complete"]
     if error is None and original.state == "active" and completion.state == "active":
         if (completion.job_id is None or completion.job_id != original.job_id
