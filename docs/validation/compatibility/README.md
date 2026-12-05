@@ -2,8 +2,9 @@
 
 v1.0.0 establishes the baseline for forward 1.x upgrades of the public
 authoring API, CLI and valid inactive work at unchanged paths. Pre-1.0 releases
-follow their own documented contracts. The descriptor below selects the
-provisional source comparison until the first published stable baseline is pinned.
+follow their own documented contracts. The descriptor pins the
+[published v1.0.0 release](https://github.com/MOMA-AUH/gwflow/releases/tag/v1.0.0)
+as the original stable baseline. Its latest pin selects the most recent stable comparison.
 [Stable compatibility decision](../../adr/0010-preserve-public-interfaces-and-completed-work-through-1-x.md)
 [ADR 0018](../../adr/0018-preserve-independent-compatibility-environments.md)
 requires preserved artifacts and independent runtimes for stable comparisons.
@@ -360,13 +361,12 @@ digests before normalizing paths, as explained in that record's selection field.
 The [reference consumer](../../../tests/fixtures/status_consumer_v1.py) reads the
 public schema-1 status reports with Python's standard library. It imports no
 gwflow implementation code. Its [snapshot descriptor](../../../tests/fixtures/status_consumer_v1.json)
-records the file's SHA-256 digest and its provisional status. The reader and its
+records the file's SHA-256 digest and its v1.0.0 release source. The reader and its
 fixed lifecycle assertions form one preserved snapshot.
 
-The consumer remains provisional until v1.0.0 is published. Existing CI exercises
-it through the controlled-artifact comparisons in independent runtimes. These
-comparisons do not establish a stable release baseline. The source comparison
-also runs it, with the existing shared-dependency limitation.
+The preserved reader matches the
+[v1.0.0 status contract](https://github.com/MOMA-AUH/gwflow/blob/v1.0.0/docs/reference.md#json-status).
+CI exercises it against the published baseline and candidate in independent runtimes.
 
 Two existing upgrade journeys supply candidate reports after the baseline stops.
 One reuses a completed Task after cleanup. The other preserves successful
@@ -390,14 +390,9 @@ names. Failed, skipped, missing, changed-snapshot, and focused-only runs cannot
 claim a complete consumer comparison. Existing lifecycle journeys and runtime
 preservation checks still apply.
 
-After v1.0.0 publication, compare the snapshot with the published schema and
-record that release in the descriptor through a reviewed PR. Keep the consumer
-bytes and original assertions unchanged when they match the published contract.
-If publication requires a correction, retain this provisional snapshot and give
-the corrected v1 consumer a separate identity. Update the stable baseline
-references only through the existing post-publication procedure. The existing
-original/latest selection then runs the same consumer after both upgrade journeys.
-This consumer adds no publication gate.
+The original and latest stable comparisons run the same reader after both upgrade
+journeys. Update the pinned release references through the
+[postpublication procedure](../../releasing.md#stable-release-attachments).
 
 For later 1.x releases, add separate cases or a separately named supplemental
 consumer. Keep the original v1 reader, digest, and assertions. Do not regenerate
