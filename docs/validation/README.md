@@ -327,10 +327,11 @@ Run `python tests/benchmark_task_registration.py` to measure an installed versio
 The [installed compatibility baseline](compatibility/README.md) describes the
 two-environment completed, cleaned, and incomplete Task journeys, the pinned bootstrap source,
 runtime provenance, and how to test a later installed candidate against it.
-The current checkout retains these journeys against the pinned native gwf 3
-bootstrap. They do not establish compatibility with earlier gwf 2 state or the
-future v1.0.0/1.x compatibility baseline. Historical records keep their original
-versions and results.
+The provisional comparison uses the pinned native gwf 3 bootstrap. After the
+first stable release is published, the baseline descriptor selects its verified
+release assets for forward 1.x upgrade checks. Historical records retain their
+original versions and results. The [first stable handoff](managed-lifecycle/v1-release-handoff.md)
+records the transition and its verification steps.
 
 The release column identifies the release associated with the feature. Tested
 package metadata can precede that release; for example, the registry runs used
