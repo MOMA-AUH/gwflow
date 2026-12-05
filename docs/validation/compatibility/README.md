@@ -1,9 +1,10 @@
 # Installed compatibility comparisons
 
-[ADR 0010](../../adr/0010-preserve-public-interfaces-and-completed-work-through-1-x.md)
-requires forward compatibility from the future v1.0.0 baseline for public
-workflows and valid managed work. The project remains under the pre-1.0 policy.
-These journeys test current behavior and prepare for the stable baseline.
+v1.0.0 establishes the baseline for forward 1.x upgrades of the public
+authoring API, CLI and valid inactive work at unchanged paths. Pre-1.0 releases
+follow their own documented contracts. The descriptor below selects the
+provisional source comparison until the first published stable baseline is pinned.
+[Stable compatibility decision](../../adr/0010-preserve-public-interfaces-and-completed-work-through-1-x.md)
 [ADR 0018](../../adr/0018-preserve-independent-compatibility-environments.md)
 requires preserved artifacts and independent runtimes for stable comparisons.
 The candidate uses its own supported Python and dependency versions.

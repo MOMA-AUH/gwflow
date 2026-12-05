@@ -37,11 +37,16 @@ The Actions workflow still prepares a draft after Conda publication. The
 assistant completes GitHub publication after notes approval and asset checks;
 when following the guide manually, review and publish the draft yourself.
 
+The [first stable release handoff](validation/managed-lifecycle/v1-release-handoff.md)
+records the accepted source, rehearsed preparation edits, note inputs and
+postpublication baseline procedure for v1.0.0.
+
 ## Release requirements and delivery
 
-Before v1.0.0, backward compatibility is not a release constraint; prefer the
-simplest coherent design without compatibility shims or migrations, as recorded
-in the [pre-1.0 development decision](adr/0001-pre-1-0-development.md).
+Pre-1.0 releases follow the [pre-1.0 development decision](adr/0001-pre-1-0-development.md).
+Beginning with v1.0.0, releases preserve the public authoring API, CLI and valid
+inactive work across forward 1.x upgrades at unchanged paths.
+[Stable compatibility decision](adr/0010-preserve-public-interfaces-and-completed-work-through-1-x.md)
 
 The supported release environment is Python 3.12 and exactly gwf 3.0.0.
 `pyproject.toml`, `environment.yml`, and `conda-recipe/meta.yaml` carry those same bounds.
