@@ -805,7 +805,7 @@ class FreshAttemptTests(LocalBackendTestCase):
         self.settle()
         self.assertEqual((self.work / "results/a/result.txt").read_text(), "a")
 
-    def check_earlier_computation_at_retry_admission(self, backend, blocking_local="compute"):
+    def check_earlier_computation_at_retry_admission(self, backend, blocking_local="compute", reported_state="R"):
         permit = shlex.quote(str(self.work / "retry-permitted"))
         self.configure_workflow(producer_prefixes={"a": f"if ! test -f {permit}; then touch {permit}; exit 7; fi; "})
         env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
@@ -816,7 +816,7 @@ class FreshAttemptTests(LocalBackendTestCase):
                        if job["name"].startswith(f"a__{blocking_local}__"))
         attempt = self.replacement_state("a", env)["attempt"]
         refused = self.gated_replacement(backend, env, "a", ["a"],
-            {"squeue": {earlier["id"]: {"state": "RUNNING"}}}, phase="gate_admission_compute")
+            {"squeue": {earlier["id"]: {"state": "RUNNING", "reported_state": reported_state}}}, phase="gate_admission_compute")
         self.assertIn(earlier["name"], refused)
         self.assertEqual(self.replacement_state("b", env), before)
         self.assertFalse((self.work / "results/a/result.txt").exists())
@@ -842,6 +842,9 @@ class FreshAttemptTests(LocalBackendTestCase):
 
     def test_retry_rechecks_still_selected_completion_before_computation_admission(self):
         self.check_earlier_computation_at_retry_admission("local", "gwflow_complete")
+
+    def test_staging_out_completion_blocks_computation_retry(self):
+        self.check_earlier_computation_at_retry_admission("slurm", "gwflow_complete", reported_state="SO")
 
     def test_work_root_recreation_interruptions_preserve_results_and_restart(self):
         self.run_complete()

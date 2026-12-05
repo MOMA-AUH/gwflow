@@ -77,6 +77,7 @@ class JobObservation:
     identity_conflict: bool = False
     slurm_history_absent: bool = False
     slurm_failure_receipt: dict | None = None
+    pending_before_execution: bool = False
 
     @property
     def submission(self):
@@ -503,7 +504,7 @@ def require_inactive_history(store, attempt, ctx, *, backend=None, check_finishe
                                 + ", ".join(item.submission for item in conflicts))
         if finisher is not None:
             job = observe_for_plan(store, attempt, backend, ctx, for_submission=True)["gwflow_complete"]
-            if job.state == "uncertain" or job.state == "active" and job.backend_state != BackendStatus.SUBMITTED:
+            if job.state == "uncertain" or job.state == "active" and not job.pending_before_execution:
                 raise WorkflowError(f"Task {attempt['task']}: unresolved or active dependent Completion prevents "
                                     f"submission: {job.submission}")
 
@@ -524,15 +525,23 @@ def observe_for_plan(store, attempt, backend, ctx, *, for_submission):
     return jobs
 
 
-@_observations.observation()
-def require_completed_producer(store, attempt, completion, ctx):
+@_observations.planning_pass()
+def producer_dependency(store, attempt, completion, backend, ctx):
+    """Return a freshly verified active dependency, or validate checked output."""
     error = None
-    if completion.state == "complete" and completion.intent["backend"] == {"name": "slurm"}:
-        # A completed producer contributes no scheduler dependency. Recheck
-        # its exact Submission before the consumer can use its retained output.
+    original = completion
+    if completion.intent["backend"] == {"name": "slurm"}:
         current = [completion]
         _, error = _refresh_slurm_observations(store, attempt, current, ctx)
         completion = current[0]
+    elif completion.state == "active" and isinstance(getattr(backend, "ops", None), ManagedLocalOps):
+        with create_backend("local", ctx.working_dir, ctx.config) as local:
+            completion = _observe(store, attempt, local, "local", {"gwflow_complete": completion.intent})["gwflow_complete"]
+    if error is None and original.state == "active" and completion.state == "active":
+        if (completion.job_id is None or completion.job_id != original.job_id
+                or completion.intent["backend"] != backend_identity(backend, ctx.backend)):
+            raise WorkflowError(f"Unresolved producer Completion submission: {completion.submission}")
+        return completion
     if error is not None or completion.state != "complete":
         if (completion.intent["backend"] == {"name": "slurm"} and completion.state in ("failed", "cancelled")
                 and completion.backend_state in (BackendStatus.FAILED, BackendStatus.CANCELLED)):
@@ -805,7 +814,10 @@ def _observe(store, attempt, backend, name, intents, *, tolerate_state_errors=Fa
         observations[local] = JobObservation(local, status, intent, job_id,
                                              saved_id is None and job_id is not None and not mismatch, state,
                                              mismatch and recovery is None, slurm_history_absent,
-                                             slurm_failure_receipt=failure)
+                                             slurm_failure_receipt=failure,
+                                             pending_before_execution=(state == BackendStatus.SUBMITTED and
+                                                 (not isinstance(ops, ManagedSlurmOps) or
+                                                  ops.pending_before_execution(job_id, intent["submission"]))))
     return observations
 
 
@@ -966,7 +978,7 @@ def request_cancellation(backend, name, observation):
 def require_retry_inactive(observations, replaced):
     conflicting = [local for local in replaced if observations[local].state == "active"]
     finishing = observations["gwflow_complete"]
-    if finishing.state == "active" and finishing.backend_state != BackendStatus.SUBMITTED:
+    if finishing.state == "active" and not finishing.pending_before_execution:
         conflicting.append("gwflow_complete")
     if conflicting:
         raise InspectionBlocker("activity_conflict", "Active dependent work blocks retry: " + ", ".join(conflicting))
@@ -1034,4 +1046,4 @@ def submit(store, attempt, intent, target, dependencies, backend, hashes, outcom
     call = _AdmissionCall(backend, before_submit, lambda job_id: acknowledge(store, attempt, intent, job_id), outcome)
     submit_backend(target, dependencies, call, hashes)
     job_id = backend.get_tracked_id(target) if hasattr(backend, "get_tracked_id") else None
-    return JobObservation("", "active", intent, job_id)
+    return JobObservation(outcome.local, "active", intent, job_id)

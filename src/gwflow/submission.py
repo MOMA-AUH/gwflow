@@ -60,13 +60,10 @@ def _producer_dependencies(store, attempt, submitted, backend, ctx):
             raise WorkflowError(f"Producer {name} has no available Completion submission")
         producer = store.producer_attempt(attempt, name)
         admission.require_inactive_history(store, producer, ctx)
-        if completion.state != "active":
-            admission.require_completed_producer(store, producer, completion, ctx)
-        else:
-            if completion.job_id is None:
-                raise WorkflowError(f"Unresolved producer Completion submission: {completion.submission}")
-            admission.restore_tracking(backend, ctx.backend, {name: completion})
-            dependencies.append(Target(completion.submission, [], [], {}))
+        active = admission.producer_dependency(store, producer, completion, backend, ctx)
+        if active is not None:
+            admission.restore_tracking(backend, ctx.backend, {name: active})
+            dependencies.append(Target(active.submission, [], [], {}))
     return dependencies
 
 

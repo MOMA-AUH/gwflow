@@ -359,6 +359,49 @@ class SlurmCompletionTests(LocalBackendTestCase):
     def test_operator_assisted_retry_protects_repair_and_consumer_while_independent_work_proceeds(self):
         self.check_retried_producer_across_commands(assisted=True)
 
+    def check_active_producer_at_consumer_admission(self, *, changed_name):
+        release = self.work / "release-producer"
+        self.configure_workflow(producer_prefixes={"a": f"while ! test -f {shlex.quote(str(release))}; do sleep .05; done; "})
+        env = self.slurm_environment()
+        self.cli("-b", "slurm", "run", "a", env=env)
+        admitted = self.submissions()
+        completion, = (job for job in admitted if job["name"].startswith("a__gwflow_complete__"))
+        try:
+            with subprocess.Popen(
+                [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "gate_admission_gwflow_prepare",
+                 "c", "-b", "slurm", "run", "c", "--details"], cwd=self.work, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ) as process:
+                try:
+                    self.wait_for((self.work / "frontend-held").exists)
+                    self.overrides(completion, "unrelated-job" if changed_name else completion["name"],
+                                   "RUNNING" if changed_name else "FAILED")
+                finally:
+                    (self.work / "frontend-release").touch()
+                stdout, stderr = process.communicate(timeout=30)
+            self.assertEqual(process.returncode, 1, stdout + stderr)
+            self.assertIn(completion["name"], stdout + stderr)
+            self.assertNoSubmissions(stdout + stderr)
+            self.assertEqual(self.submissions(), admitted)
+            self.assertFalse((self.work / "results/c").exists())
+            if changed_name:
+                (self.work / "slurm-observations.json").unlink()
+                self.assertIn("Submitted 3 jobs across 1 Task", self.cli("-b", "slurm", "run", "c", env=env))
+                prepare, = (job for job in self.submissions() if job["name"].startswith("c__gwflow_prepare__"))
+                self.assertIn("--dependency=afterok:" + completion["id"], prepare["args"])
+        finally:
+            release.touch()
+            self.settle()
+        self.assertEqual((self.work / "results/a/result.txt").read_bytes(), b"a")
+        if changed_name:
+            self.assertEqual((self.work / "results/c/result.txt").read_bytes(), b"a")
+
+    def test_consumer_rechecks_active_producer_before_attaching_recycled_id(self):
+        self.check_active_producer_at_consumer_admission(changed_name=True)
+
+    def test_consumer_rechecks_active_producer_before_attaching_failed_dependency(self):
+        self.check_active_producer_at_consumer_admission(changed_name=False)
+
     def check_reused_producer_at_consumer_admission(self, backend, local):
         env, earlier = self.completed_producer()
         self.overrides(earlier, earlier["name"], "CANCELLED")

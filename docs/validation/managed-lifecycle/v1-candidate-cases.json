@@ -27,6 +27,7 @@
     "test_fresh.FreshAttemptTests.test_consumer_bound_to_an_older_producer_generation_does_not_block_replacement"
   ],
   "Retry and continuation": [
+    "test_fresh.FreshAttemptTests.test_staging_out_completion_blocks_computation_retry",
     "test_fresh.FreshAttemptTests.test_retry_rechecks_still_selected_completion_before_computation_admission",
     "test_fresh.FreshAttemptTests.test_slurm_retry_rechecks_earlier_computation_after_intent_publication",
     "test_fresh.FreshAttemptTests.test_local_retry_rechecks_earlier_slurm_computation_after_intent_publication",
@@ -36,6 +37,8 @@
     "test_fresh.FreshAttemptTests.test_computation_retry_requires_its_workspace_at_admission"
   ],
   "Consumer admission": [
+    "test_slurm_completion.SlurmCompletionTests.test_consumer_rechecks_active_producer_before_attaching_recycled_id",
+    "test_slurm_completion.SlurmCompletionTests.test_consumer_rechecks_active_producer_before_attaching_failed_dependency",
     "test_slurm_completion.SlurmCompletionTests.test_consumer_computation_rechecks_earlier_completion_after_preparation_admission",
     "test_slurm_completion.SlurmCompletionTests.test_local_consumer_computation_rechecks_slurm_producer_after_preparation_admission",
     "test_slurm_completion.SlurmCompletionTests.test_consumer_admission_rechecks_earlier_completion_of_reused_producer",
