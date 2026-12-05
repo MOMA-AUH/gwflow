@@ -501,9 +501,9 @@ class _LocalPluginObservation:
         if worker.managed and job_id in worker.known_jobs:
             # Positive native activity, a conflicting name, or unresolved
             # termination outrank archived terminal state from an old session.
-            if (worker.submission_names.get(job_id) != submission or job_id in worker.unresolved
-                    or submission in worker.active_submissions):
-                return worker.observe_submission(job_id, submission=submission)
+            current = worker.observe_submission(job_id, submission=submission)
+            if worker.submission_names.get(job_id) != submission or current != BackendStatus.COMPLETED:
+                return current
         target = Target(submission, [], [], {})
         state = self.plugin.status(target)
         if state == BackendStatus.UNKNOWN and job_id in worker.known_jobs:
@@ -512,7 +512,7 @@ class _LocalPluginObservation:
 
 
 @contextmanager
-def _submission_observer(backend, ctx):
+def submission_observer(backend, ctx):
     """Refresh the selected adapter while preserving its observation contract."""
     ops = getattr(backend, "ops", None)
     if ctx.backend in ("local", "slurm") or isinstance(ops, ManagedSlurmOps):
@@ -538,7 +538,7 @@ def require_inactive_history(store, attempt, backend, ctx, *, before_submit=Fals
                 finisher = selected["gwflow_complete"] if check_finisher else None
                 if finisher is None and not _earlier_admission_tokens(store, attempt, selected.values()):
                     return
-            backend = resources.enter_context(_submission_observer(backend, ctx))
+            backend = resources.enter_context(submission_observer(backend, ctx))
         conflicts = superseded_activity(store, attempt, backend, ctx, for_submission=True)
         if conflicts:
             raise WorkflowError(f"Task {attempt['task']}: unresolved or active earlier submissions prevent submission: "
@@ -576,7 +576,7 @@ def producer_dependency(store, attempt, completion, backend, ctx):
         _, error = _refresh_slurm_observations(store, attempt, current, ctx)
         completion = current[0]
     elif completion.state == "active" and completion.intent["backend"]["name"] == "local":
-        with _submission_observer(backend, ctx) as observer:
+        with submission_observer(backend, ctx) as observer:
             completion = _observe(store, attempt, observer, ctx.backend,
                                   {"gwflow_complete": completion.intent}, check_admitting_local=True)["gwflow_complete"]
     if error is None and original.state == "active" and completion.state == "active":
@@ -1024,7 +1024,8 @@ def require_retry_inactive(observations, replaced):
     if finishing.state == "active" and not finishing.pending_before_execution:
         conflicting.append("gwflow_complete")
     if conflicting:
-        raise InspectionBlocker("activity_conflict", "Active dependent work blocks retry: " + ", ".join(conflicting))
+        identities = (f"{local} ({observations[local].submission})" for local in conflicting)
+        raise InspectionBlocker("activity_conflict", "Active dependent work blocks retry: " + ", ".join(identities))
 
 
 @contextmanager

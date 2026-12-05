@@ -49,7 +49,8 @@
     "test_slurm_completion.SlurmCompletionTests.test_local_admission_rechecks_a_reused_producer_before_submitting_its_consumer",
     "test_slurm_completion.SlurmCompletionTests.test_slurm_computation_retry_rechecks_its_prepared_consumers_producer",
     "test_slurm_completion.SlurmCompletionTests.test_local_computation_retry_rechecks_its_prepared_consumers_producer",
-    "test_slurm_completion.SlurmCompletionTests.test_slurm_consumer_finishes_after_producer_scheduler_history_expires"
+    "test_slurm_completion.SlurmCompletionTests.test_slurm_consumer_finishes_after_producer_scheduler_history_expires",
+    "test_slurm_completion.SlurmCompletionTests.test_local_plugin_rechecks_failed_live_dependency_before_consumer_admission"
   ],
   "Repair": [
     "test_transfer_activity.TransferActivityTests.test_slurm_repair_preserves_results_for_late_active_consumer",

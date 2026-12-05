@@ -876,12 +876,14 @@ class FreshAttemptTests(LocalBackendTestCase):
             self.assertIn(compute["name"], refused)
             self.assertNoSubmissions(refused)
             self.assertEqual(accepted.read_bytes(), before)
+            current, = json.loads(self.cli_result("status", "a", "--json", "--details").stdout)["tasks"]
+            self.assertEqual({job["submission_name"] for job in current["jobs"]}, {job["name"] for job in jobs})
             self.assertFalse((self.work / "results/a/result.txt").exists())
         finally:
             release.touch()
             self.settle()
-        self.cli("run", "a")
-        self.settle()
+        self.assertNoSubmissions(self.cli("run", "a"))
+        self.assertEqual((self.work / "trace").read_text().splitlines(), ["a"])
         self.assertEqual((self.work / "results/a/result.txt").read_bytes(), b"a")
 
     def test_retry_uses_the_local_directory_of_the_admitting_plugin(self):

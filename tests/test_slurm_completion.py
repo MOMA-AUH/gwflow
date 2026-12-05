@@ -402,6 +402,40 @@ class SlurmCompletionTests(LocalBackendTestCase):
     def test_consumer_rechecks_active_producer_before_attaching_failed_dependency(self):
         self.check_active_producer_at_consumer_admission(changed_name=False)
 
+    def test_local_plugin_rechecks_failed_live_dependency_before_consumer_admission(self):
+        release = self.work / "release-computation"
+        fail = self.work / "fail-computation"
+        fail.touch()
+        self.configure_workflow(producer_prefixes={"a": f"while ! test -f {shlex.quote(str(release))}; do sleep .05; done; "
+                                                       f"if test -f {shlex.quote(str(fail))}; then exit 7; fi; "})
+        env = test_managed_recovery.ManagedCoordinationTests.inject(self, record_acceptances=True)
+        self.cli("-b", "recovery_fixture", "run", "a", env=env)
+        accepted = self.work / "backend-acceptances.jsonl"
+        before = accepted.read_bytes()
+        completion, = (job for row in before.splitlines() if (job := json.loads(row))["name"].startswith("a__gwflow_complete__"))
+        with subprocess.Popen(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "gate_admission_gwflow_prepare",
+             "c", "-b", "recovery_fixture", "run", "c", "--details"], cwd=self.work, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as process:
+            try:
+                self.wait_for((self.work / "frontend-held").exists)
+                release.touch()
+                self.settle()
+            finally:
+                release.touch()
+                (self.work / "frontend-release").touch()
+            stdout, stderr = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, 1, stdout + stderr)
+        self.assertIn(completion["name"], stdout + stderr)
+        self.assertNoSubmissions(stdout + stderr)
+        self.assertEqual(accepted.read_bytes(), before)
+        self.assertFalse((self.work / "results/c").exists())
+        fail.unlink()
+        self.cli("run", "c")
+        self.settle()
+        self.assertEqual((self.work / "results/c/result.txt").read_bytes(), b"a")
+
     def check_reused_producer_at_consumer_admission(self, backend, local):
         env, earlier = self.completed_producer()
         self.overrides(earlier, earlier["name"], "CANCELLED")

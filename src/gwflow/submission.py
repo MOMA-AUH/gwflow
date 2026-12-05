@@ -152,19 +152,24 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
     with progress, create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend:
         with get_spec_hashes(working_dir=ctx.working_dir, config=ctx.config) as hashes:
             for task, attempt in selected:
-                admission.require_inactive_history(plan.store, attempt, backend, ctx)
                 observed = {} if task.action == "fresh" else dict(task.submissions)
                 selected_backend = admission.backend_identity(backend, ctx.backend)
                 cross_backend = any(item.intent and item.intent["backend"] != selected_backend
                                     for item in observed.values())
+                if task.retry and (task.action != "prepare" or plan.store.exists(attempt, "inputs.json")):
+                    plan.store.check_inputs(attempt)
                 if task.retry or (cross_backend and task.pending):
-                    observed = admission.observe_for_plan(plan.store, attempt, backend, ctx, for_submission=True)
+                    with _observations.planning_pass(), admission.submission_observer(backend, ctx) as observer:
+                        admission.require_inactive_history(plan.store, attempt, observer, ctx)
+                        observed = admission.observe_for_plan(plan.store, attempt, observer, ctx, for_submission=True)
                     uncertain = [item.submission for item in observed.values() if item.state == "uncertain"]
                     if uncertain:
                         raise WorkflowError(f"Task {task.name}: unresolved submission prevents retry: " + ", ".join(uncertain))
-                    admission.require_compatible_activity(observed, ctx.backend)
-                elif task.action in ("repair", "reuse", "compact"):
-                    observed = admission.observe(plan.store, attempt, backend, ctx.backend)
+                    admission.require_compatible_activity(observed, selected_backend["name"])
+                else:
+                    admission.require_inactive_history(plan.store, attempt, backend, ctx)
+                    if task.action in ("repair", "reuse", "compact"):
+                        observed = admission.observe(plan.store, attempt, backend, ctx.backend)
                 submitted[task.name] = observed
                 if task.action == "compact":
                     if any(item.state in ("active", "uncertain") for item in observed.values()):
@@ -174,8 +179,6 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
                         raise WorkflowError(f"Task {task.name}: Completion changed before compaction retry; run again")
                 if task.retry:
                     admission.require_retry_inactive(observed, task.retry)
-                    if task.action != "prepare" or plan.store.exists(attempt, "inputs.json"):
-                        plan.store.check_inputs(attempt)
                     attempt = plan.store.replace_executions(task, tracking=True)
                 admission.restore_tracking(backend, ctx.backend, observed)
                 for item in observed.values():
