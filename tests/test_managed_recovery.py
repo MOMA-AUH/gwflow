@@ -266,6 +266,9 @@ class ManagedCoordinationTests(LocalBackendTestCase):
             settings="defaults={'walltime':'02:00:00', 'account':'science'}, "
                      "preparation_defaults={'walltime':'03:00:00'}, completion_defaults={'walltime':'04:00:00'}")
         env = self.slurm_environment()
+        # The scheduled Repair also queries Slurm before replacing the result.
+        self.stop_worker(self.worker)
+        self.worker = self.start_worker(env=env)
         self.cli("-b", "slurm", "run", env=env)
         self.finish()
         submitted = [json.loads(line) for line in (self.work / "slurm-submitted.jsonl").read_text().splitlines()]
