@@ -1,5 +1,5 @@
 {% set name = "gwflow" %}
-{% set version = "0.12.9" %}
+{% set version = "1.0.0" %}
 
 package:
   name: {{ name }}
