@@ -15,7 +15,7 @@ from .transfer import finish
 
 
 def execute(store, attempt, local):
-    store.validate_roots()
+    store.validate_roots(required=("work",))
     store.check_inputs(attempt)
     store.require_current_execution(attempt, local)
     for dependency in target_dependencies(attempt["structure"], local):
@@ -91,6 +91,11 @@ def execute(store, attempt, local):
 def main():
     owner_path, task, attempt_id, operation, token, *args = sys.argv[1:]
     store = Store.for_job(owner_path)
+    with store.preserve_roots():
+        _run_job(store, task, attempt_id, operation, token, args)
+
+
+def _run_job(store, task, attempt_id, operation, token, args):
     # Locate the selected record using the already recorded results location.
     current = _files.read_json(store._task_dir(task) / "current.json")
     if current is None or current.get("attempt") != attempt_id:

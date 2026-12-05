@@ -8,6 +8,8 @@ import sys
 import time
 
 from gwflow.cli import main
+from gwflow import _files
+from gwflow.lifecycle import Store
 
 
 work, phase, task = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
@@ -122,6 +124,8 @@ def replace(source, destination, **kwargs):
     result = original_replace(source, destination, **kwargs)
     if selected and destination == "gwflow_prepare-intent.json" and phase == "gate_submission_selection":
         gate("submission")
+    if selected and phase.startswith("gate_admission_") and destination == phase.removeprefix("gate_admission_") + "-intent.json":
+        gate("frontend")
     if selected and destination == "gwflow_prepare-intent.json" and phase == "after_submission_selection":
         raise KeyboardInterrupt
     if selected and destination == "attempt.json" and phase == "after_attempt_record":
@@ -161,6 +165,9 @@ def replace(source, destination, **kwargs):
     if (destination == "owner.json" and phase == "before_work_install"
             and json.loads((parent / destination).read_text()).get("work_recreation")):
         os._exit(96)
+    if (destination == "owner.json" and phase == "gate_root_intent"
+            and json.loads((parent / destination).read_text()).get(f"{task}_recreation")):
+        gate("frontend")
     if selected and destination == "current.json" and phase == "before_removal":
         os._exit(92)
     if selected and destination == "current.json" and phase == "gate_before_removal":
@@ -183,8 +190,6 @@ def rename(source, destination, **kwargs):
     if phase == "restoration_during_install" and any(
             part.startswith(".restoring-") for part in directory(kwargs, "src_dir_fd").parts):
         os._exit(118)
-    if phase == "after_work_install" and directory(kwargs, "dst_dir_fd") == work and destination == "work":
-        os._exit(97)
     return result
 
 
@@ -257,4 +262,24 @@ os.replace, os.unlink, os.rename, os.rmdir = replace, unlink, rename, rmdir
 os.mkdir = mkdir
 os.open, os.fsync = open_file, fsync
 os.link = link
+if phase in ("after_work_install", "occupied_at_root_install"):
+    rename_new = _files._rename_new_directory
+
+    def install_root(source, destination, src, dst):
+        if phase == "occupied_at_root_install":
+            raise FileExistsError(errno.EEXIST, "injected occupied destination", destination)
+        rename_new(source, destination, src, dst)
+        if destination == "work":
+            os._exit(97)
+
+    _files._rename_new_directory = install_root
+if phase == "gate_resumed_root":
+    recreate = Store.recreate_root
+
+    def gate_recreation(store, key, *args, **kwargs):
+        if key == task and store.owner.get(f"{key}_recreation"):
+            gate("frontend")
+        return recreate(store, key, *args, **kwargs)
+
+    Store.recreate_root = gate_recreation
 main()

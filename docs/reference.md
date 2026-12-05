@@ -1524,7 +1524,21 @@ opt-out or maintenance command.
 Results and bookkeeping must survive work removal. An unchanged completed Task
 can be reused without its work. A subsequent fresh attempt recreates an absent
 work root with new recorded ownership before removing any previous results.
-Interrupted recreation can resume; an unexplained replacement root is rejected.
+When a run needs a missing work, results or staging root, it records a private
+replacement directory. Before installing each root or finishing an interrupted
+installation, it checks for active or unresolved Submissions across all recorded
+Tasks, including Tasks outside the Execution scope. A blocked run preserves the
+recorded directory for retry. An unexplained replacement root is rejected.
+Recreation requires atomic no-replace directory rename on the root's
+filesystem. If a required root goes offline during a run, retry after restoring
+storage access so the frontend can assess recreation. Before each backend
+admission the frontend checks the required roots and, for jobs that need Task
+work, the recorded workspace. A prepared transfer can still install its checked
+set after work removal.
+If the work or staging root was missing, retained results can still exist.
+Removing a previous retained set during fresh initialization, Repair or resumed
+transfer requires a separate check of its producer and consumers. A missing
+results root has no installed set to remove.
 Incomplete attempts, damaged results, and uncertain submissions fail explicitly when
 the required ownership or execution evidence cannot establish a safe next action.
 Use the managed `gwflow` commands; ordinary `gwf.Workflow` commands retain their

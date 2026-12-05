@@ -2,6 +2,8 @@
 
 from collections import OrderedDict
 from contextlib import contextmanager
+from contextvars import ContextVar
+import ctypes
 import errno
 import json
 import os
@@ -17,6 +19,18 @@ from .workflow import relative_path
 
 
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_RENAME_NOREPLACE = 1
+_existing_roots = ContextVar("gwflow_existing_storage_roots", default=())
+
+
+@contextmanager
+def preserve_roots(roots):
+    """Only explicit storage initialization may create the managed roots themselves."""
+    token = _existing_roots.set(tuple(roots))
+    try:
+        yield
+    finally:
+        _existing_roots.reset(token)
 
 
 def sync_directory(fd):
@@ -33,12 +47,18 @@ def directory(path, *, create=False):
     path = Path(path)
     if not path.is_absolute():
         raise WorkflowError(f"Managed location must be absolute: {path}")
+    # Descendant writers may create entries below a root, never its missing
+    # ancestors. Opening each protected component makes an offline root fail closed.
+    protected_depth = 0
+    if create:
+        protected_depth = max((len(root.parts) - 1 for root in _existing_roots.get()
+                               if path.is_relative_to(root)), default=0)
     fd = os.open("/", _DIRECTORY_FLAGS)
     try:
-        for part in path.parts[1:]:
+        for depth, part in enumerate(path.parts[1:], 1):
             if part in (".", ".."):
                 raise WorkflowError(f"Invalid managed directory: {path}")
-            if create:
+            if create and depth > protected_depth:
                 try:
                     os.mkdir(part, dir_fd=fd)
                     sync_directory(fd)
@@ -333,7 +353,19 @@ def initialization_entries(path):
     return entries
 
 
-def commit_directory(source, destination, *, expected=None):
+def _rename_new_directory(source, destination, src, dst):
+    # Linux RENAME_NOREPLACE makes the absence check part of the rename.
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        raise WorkflowError("Storage root recreation requires atomic no-replace directory rename")
+    if rename(src, os.fsencode(source), dst, os.fsencode(destination), _RENAME_NOREPLACE):
+        error = ctypes.get_errno()
+        if error in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP):
+            raise WorkflowError("Storage root recreation requires atomic no-replace directory rename")
+        raise OSError(error, os.strerror(error), destination)
+
+
+def commit_directory(source, destination, *, expected=None, exclusive=False):
     source, destination = Path(source), Path(destination)
     with directory(source) as staged:
         info = os.fstat(staged)
@@ -351,7 +383,13 @@ def commit_directory(source, destination, *, expected=None):
         current = os.stat(source.name, dir_fd=src, follow_symlinks=False)
         if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
             raise WorkflowError(f"Managed staging changed before commit: {source}")
-        os.rename(source.name, destination.name, src_dir_fd=src, dst_dir_fd=dst)
+        if exclusive:
+            try:
+                _rename_new_directory(source.name, destination.name, src, dst)
+            except FileExistsError as exc:
+                raise WorkflowError(f"Managed destination already exists: {destination}") from exc
+        else:
+            os.rename(source.name, destination.name, src_dir_fd=src, dst_dir_fd=dst)
         sync_directory(src)
         sync_directory(dst)
 

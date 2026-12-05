@@ -68,6 +68,13 @@ def _producer_dependencies(store, attempt, submitted, backend, ctx):
     return dependencies
 
 
+def _require_inactive_roots(store, roots, backend, ctx, consumers):
+    for attempt in store.recorded_tasks():
+        activity = admission.replacement_activity(store, attempt, backend, ctx, consumers)
+        if activity.reason:
+            raise WorkflowError(f"Cannot recreate {', '.join(roots)} root: {activity.reason}")
+
+
 def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
     if plan.blocked:
         raise WorkflowError("; ".join(f"Task {task.name}: {task.reason}" for task in plan.blocked))
@@ -76,8 +83,14 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
     has_pending = any(task.pending for task in plan.tasks)
     if has_pending:
         plan.store.check_scheduler_directory(ctx.working_dir, claim=True)
+    with plan.store.preserve_roots():
+        _submit_initialized_plan(plan, workflow, ctx, has_pending=has_pending, outcomes=outcomes, progress=progress)
+
+
+def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, progress):
     replacements = [task for task in plan.tasks if task.action in ("fresh", "initialize") and task.attempt is not None]
     transfers = [task for task in plan.tasks if task.action in ("transfer", "repair")]
+    finish_without_workspace = {task.name for task in plan.tasks if task.action == "compact"}
     needed_roots = {"results", "staging"} if has_pending else set()
     if any(task.action in ("fresh", "initialize") for task in plan.tasks):
         needed_roots.add("work")
@@ -91,19 +104,22 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                 if activity.reason:
                     raise WorkflowError(f"Task {task.name}: {activity.reason}")
                 if task.action == "transfer":
-                    transfer.inspect(plan.store, task.attempt)
+                    if transfer.inspect(plan.store, task.attempt).action in ("install", "complete"):
+                        finish_without_workspace.add(task.name)
                 elif task.action == "repair":
                     transfer.inspect_repair(plan.store, task.attempt)
                 elif plan.store.result_removal(task.attempt) != task.removal:
                     raise WorkflowError(f"Task {task.name}: results ownership changed after planning")
             if recreate:
-                for attempt in plan.store.recorded_tasks():
-                    activity = admission.replacement_activity(plan.store, attempt, backend, ctx, consumers)
-                    if activity.reason:
-                        raise WorkflowError("Cannot recreate " + ", ".join(recreate) + " root: " + activity.reason)
-        if recreate:
-            for key in recreate:
-                plan.store.recreate_root(key)
+                _require_inactive_roots(plan.store, recreate, backend, ctx, consumers)
+
+        def recheck_root(key):
+            with _observations.planning_pass(), create_backend(ctx.backend, ctx.working_dir, ctx.config) as backend:
+                consumers = admission.consumer_activity(plan.store, backend, ctx)
+                _require_inactive_roots(plan.store, [key], backend, ctx, consumers)
+
+        for key in recreate:
+            plan.store.recreate_root(key, recheck_root)
 
     def check_result_removal(attempt):
         # Selection is durable by this point. Take a new scheduler snapshot for
@@ -172,11 +188,12 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                 producer_dependencies = None
                 waiting_for = {name: completion.submission for name in attempt["producers"]
                                if (completion := submitted[name].get("gwflow_complete")) and completion.state == "active"}
+                needs_workspace = task.name not in finish_without_workspace
                 for local in task.pending:
                     outcome = outcomes[task.name, local]
                     outcome.attempt = attempt["attempt"]
                     try:
-                        plan.store.validate_roots()
+                        plan.store.validate_roots(required=needed_roots)
                         dependencies, references = [], []
                         for previous in admission.predecessors(attempt, local):
                             item = observed[previous]
@@ -196,7 +213,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                             if local == "gwflow_prepare" or "gwflow_prepare" not in task.pending:
                                 dependencies = producer_dependencies + dependencies
                             observed[local] = admission.submit(plan.store, attempt, intent, target, dependencies,
-                                                               backend, hashes, outcome)
+                                                               backend, hashes, outcome, needs_workspace=needs_workspace)
                     except BaseException:
                         outcome.failed = True
                         raise
