@@ -170,6 +170,8 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                     if item.reconcile:
                         admission.acknowledge(plan.store, attempt, item.intent, item.job_id)
                 producer_dependencies = None
+                waiting_for = {name: completion.submission for name in attempt["producers"]
+                               if (completion := submitted[name].get("gwflow_complete")) and completion.state == "active"}
                 for local in task.pending:
                     outcome = outcomes[task.name, local]
                     outcome.attempt = attempt["attempt"]
@@ -184,7 +186,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
                                     raise WorkflowError(f"Unresolved dependency submission: {item.submission}")
                                 dependencies.append(Target(item.submission, [], [], {}))
                         with admission.submission_intent(plan.store, attempt, local, references, backend, ctx.backend,
-                                                         outcome) as intent:
+                                                         outcome, waiting_for_completions=waiting_for) as intent:
                             target = _job(plan.store, attempt, local, workflow, intent)
                             _log_aliases(ctx.working_dir, f"{attempt['task']}__{local}", target.name)
                             # Verify the producer after publishing the first consumer intent.

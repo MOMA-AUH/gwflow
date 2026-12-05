@@ -19,6 +19,8 @@ from gwf.backends.base import TrackingBackend
 from gwf.backends.exceptions import BackendError
 from gwf.backends.local import LocalOps
 from gwf.backends.slurm import SlurmOps
+from gwf.conf import FileConfig
+from gwf.core import Context
 from gwf.exceptions import WorkflowError
 from gwf.scheduling import submit_backend
 
@@ -79,6 +81,16 @@ class JobObservation:
     @property
     def submission(self):
         return self.intent["submission"] if self.intent else None
+
+    def queued_after_completion(self, task, installer, queued_names):
+        # Submission-time dependencies alone cannot establish what Slurm is now
+        # waiting for. Local dependencies are immutable on the admitting worker.
+        waiting_for = self.intent.get("waiting_for_completions") if self.intent else None
+        if (installer is None or installer.state != "active" or self.state != "active"
+                or self.backend_state != BackendStatus.SUBMITTED or not isinstance(waiting_for, dict)
+                or self.intent["backend"] != installer.intent["backend"] or waiting_for.get(task) != installer.submission):
+            return False
+        return queued_names.get(self.job_id) == self.submission
 
 
 @dataclass
@@ -854,6 +866,41 @@ def replacement_activity(store, attempt, backend, ctx, consumers):
     return observed
 
 
+def require_installation_inactive(store, attempt, directory):
+    """Check every other Submission immediately before removing installed results."""
+    finishing = read_intent(store, attempt, "gwflow_complete")
+    if finishing is None or finishing["admission"] != store.runtime_admission:
+        raise WorkflowError("Completion no longer owns the selected Submission")
+    name = finishing["backend"]["name"]
+    config = FileConfig.load(Path(directory) / ".gwfconf.json")
+    ctx = Context(directory, config, name, None, None)
+    with _observations.planning_pass(), create_backend(name, directory, config) as backend:
+        ops = getattr(backend, "ops", None)
+        if isinstance(ops, ManagedSlurmOps):
+            # Fetch remaining dependencies in the same live identity snapshot.
+            ops.installation_queue = {}
+        consumers = consumer_activity(store, backend, ctx, producers=[attempt])
+        conflicts = replacement_activity(store, attempt, backend, ctx, consumers)
+        # This exact Completion owns the installation. Every other producer
+        # Submission, including an earlier Completion, still protects it.
+        installer = next((job for job in conflicts.submissions if job.submission == finishing["submission"]), None)
+        conflicts.submissions = [job for job in conflicts.submissions if job is not installer]
+        queued_names = {}
+        if installer and conflicts.consumers:
+            if isinstance(ops, ManagedSlurmOps):
+                queued_names = ops.queued_behind(installer.job_id, installer.submission)
+            elif isinstance(ops, ManagedLocalOps) and ops.managed:
+                queued_names = ops.submission_names
+        for task, jobs in list(conflicts.consumers.items()):
+            blocking = [job for job in jobs if not job.queued_after_completion(attempt["task"], installer, queued_names)]
+            if blocking:
+                conflicts.consumers[task] = blocking
+            else:
+                del conflicts.consumers[task]
+        if conflicts.reason:
+            raise WorkflowError(f"Task {attempt['task']}: {conflicts.reason}")
+
+
 def _restore_job(backend, submission, job_id):
     # gwf 3 persists tracking only after a change. The frontend guard covers
     # this restoration and close(), so it cannot overwrite a later admission.
@@ -903,12 +950,14 @@ def require_retry_inactive(observations, replaced):
 
 
 @contextmanager
-def submission_intent(store, attempt, local, dependencies, backend, name, outcome):
+def submission_intent(store, attempt, local, dependencies, backend, name, outcome, *, waiting_for_completions=None):
     token = uuid4().hex
     fields = {**store.job_identity(attempt, local), "admission": token,
               "submission": submission_name(attempt["jobs"][local], token),
               "backend": backend_identity(backend, name), "dependencies": dependencies}
     fields["producers"] = attempt["producers"] if local == "gwflow_prepare" else {}
+    if waiting_for_completions:
+        fields["waiting_for_completions"] = waiting_for_completions
     archive = f"admissions/{token}/intent.json"
     outcome.submission = fields["submission"]
     try:

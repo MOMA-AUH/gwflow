@@ -55,6 +55,7 @@ class ManagedSlurmOps(SlurmOps):
         self.queried_ids = set()
         self.accounting = {}
         self.queue = None
+        self.installation_queue = None
         self.active_queue_names = set()
         self.unfinished_queue_names = set()
         self.query_error = None
@@ -88,7 +89,7 @@ class ManagedSlurmOps(SlurmOps):
         self.tracked_ids.update(tracked_jobs)
         return {}
 
-    def _records(self, output):
+    def _records(self, output, *, live=False):
         records: dict[str, set[tuple[str, BackendStatus]]] = {}
         for line in output.splitlines():
             if not line.strip():
@@ -105,6 +106,13 @@ class ManagedSlurmOps(SlurmOps):
                     continue
                 self.query_error = BackendError("Malformed Slurm job identity in scheduler response")
                 continue
+            if live and self.installation_queue is not None:
+                rows = self.installation_queue.setdefault(fields[0], set())
+                if len(fields) == 4:
+                    rows.add(tuple(fields[1:]))
+                    fields = fields[:3]
+                else:
+                    rows.add(("", "", ""))
             if len(fields) != 3:
                 records.setdefault(fields[0], set()).add(("", BackendStatus.UNKNOWN))
                 continue
@@ -129,8 +137,9 @@ class ManagedSlurmOps(SlurmOps):
                 # Operator display preferences must not narrow the activity snapshot.
                 environment = {key: value for key, value in os.environ.items()
                                if not key.startswith("SQUEUE_") and key != "SLURM_CLUSTERS"}
-                self.queue = self._records(call("squeue", "--noheader", "--format=%i|%t|%j", "--all", "--local",
-                                                environ=environment))
+                fields = "%i|%t|%j|%E" if self.installation_queue is not None else "%i|%t|%j"
+                self.queue = self._records(call("squeue", "--noheader", "--format=" + fields, "--all", "--local",
+                                                environ=environment), live=True)
                 for records in self.queue.values():
                     for name, state in records:
                         if state in (BackendStatus.SUBMITTED, BackendStatus.RUNNING):
@@ -157,6 +166,34 @@ class ManagedSlurmOps(SlurmOps):
                     return
         except (BackendError, OSError) as error:
             self.query_error = error
+
+    def queued_behind(self, completion_id, completion):
+        """Find pending jobs whose live mandatory afterok chain reaches this installer."""
+        queue = self.installation_queue or {}
+        installer = queue.get(completion_id, set())
+        if len(installer) != 1 or next(iter(installer))[:2] != ("R", completion):
+            return {}
+        dependants = {}
+        for job_id, rows in queue.items():
+            if len(rows) != 1:
+                continue
+            state, name, dependencies = next(iter(rows))
+            if state != "PD" or "?" in dependencies:
+                continue
+            for clause in dependencies.split(","):
+                kind, *jobs = clause.split(":")
+                if kind == "afterok":
+                    for job in jobs:
+                        upstream = job.removesuffix("(unfulfilled)")
+                        if is_slurm_job_id(upstream):
+                            dependants.setdefault(upstream, []).append((job_id, name))
+        waiting, remaining = {}, [completion_id]
+        while remaining:
+            for job_id, name in dependants.pop(remaining.pop(), ()):
+                if job_id not in waiting:
+                    waiting[job_id] = name
+                    remaining.append(job_id)
+        return waiting
 
     def observe_submission(self, job_id, *, submission, allow_missing_accounting=False):
         key = (job_id, submission, allow_missing_accounting)

@@ -86,7 +86,9 @@ class LocalResourceTests(ProcessProbe, LocalBackendTestCase):
         receipt.unlink()
         receipt.mkdir()
         (self.work / "first-release").touch()
-        self.wait_for(lambda: "cannot confirm computation descendants have stopped" in
+        # The command can still be finishing when the release file appears.
+        self.wait_for(lambda: "blocked" in self.cli("status", "first", "--plain"))
+        self.assertIn("cannot confirm computation descendants have stopped",
                       self.cli("run", "first", "--dry-run", success=False))
         self.assert_second_remains_queued()
         for arguments in (("run", "first", "--force"), ("clean", "first", "--delete")):

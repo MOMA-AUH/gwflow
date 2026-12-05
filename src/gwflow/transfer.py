@@ -9,7 +9,8 @@ from uuid import uuid4
 
 from gwf.exceptions import WorkflowError
 
-from . import _files
+from . import _files, admission
+from ._frontend import _submission_guard
 from .lifecycle import _valid_metadata
 
 
@@ -194,26 +195,41 @@ def finish(store, attempt):
     recovery = inspect(store, attempt)
     manifest = (recovery.manifest if recovery.action in ("install", "complete")
                 else _prepare(store, attempt, recovery.ownership, recovery.removal))
+    if recovery.removal is None:
+        _install(store, attempt, recovery, manifest)
+    else:
+        directory = store.recorded_scheduler_directory(default=str(store.working_dir))
+        with _submission_guard(directory, store.working_dir, waiting_message=None):
+            _install(store, attempt, recovery, manifest, scheduler_dir=directory)
+
+
+def _check_installation(store, attempt, manifest, *, repair, installed):
     store.validate_roots()
     if store.current(attempt["task"], attempt["result_dir"]) != attempt:
         raise WorkflowError("Current Task attempt changed before results commit")
     store.validate_result_ownership({attempt["task"]: attempt["result_dir"]})
-    repair = store.repair_intent(attempt)
-    _check_transfer_inputs(store, attempt, repair=repair, checked_installation=recovery.action == "complete")
-    if recovery.action == "complete":
+    _check_transfer_inputs(store, attempt, repair=repair, checked_installation=installed)
+    if installed:
         if not _checked_set(store.result_dir(attempt), manifest):
             raise WorkflowError("Installed transfer changed before Completion")
-    else:
-        staging = Path(manifest["staging"])
-        if not _checked_set(staging, manifest):
-            raise WorkflowError("Prepared transfer changed before installation")
+    elif not _checked_set(Path(manifest["staging"]), manifest):
+        raise WorkflowError("Prepared transfer changed before installation")
+
+
+def _install(store, attempt, recovery, manifest, *, scheduler_dir=None):
+    repair = store.repair_intent(attempt)
+    installed = recovery.action == "complete"
+    _check_installation(store, attempt, manifest, repair=repair, installed=installed)
+    if not installed:
         if repair is not None:
             store.publish(attempt, "installation.json", "installation", operation=attempt["operation"],
                           copy=manifest["copy"], staged_identity=manifest["staged_identity"],
                           destination=manifest["destination"], removal=recovery.removal)
         if recovery.removal is not None:
+            admission.require_installation_inactive(store, attempt, scheduler_dir)
+            _check_installation(store, attempt, manifest, repair=repair, installed=False)
             _files.remove_directory(store.result_dir(attempt), recovery.removal)
-        _files.commit_directory(staging, store.result_dir(attempt), expected=manifest["staged_identity"])
+        _files.commit_directory(Path(manifest["staging"]), store.result_dir(attempt), expected=manifest["staged_identity"])
     destination_metadata = _files.metadata(store.result_dir(attempt), manifest["outputs"])
     store.publish(attempt, "installed.json", "installed", operation=attempt["operation"], outputs=destination_metadata)
     store.publish(attempt, "completion.json", "completion", operation=attempt["operation"], outputs=destination_metadata,
