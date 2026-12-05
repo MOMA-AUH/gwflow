@@ -360,7 +360,15 @@ class Store:
                 with _files.directory(path):
                     pass
             elif key in required:
-                raise WorkflowError(f"Missing managed {key} root; rerun gwflow run to recreate it")
+                raise WorkflowError(f"Missing managed {key} root; restore storage access and rerun gwflow run")
+
+    def require_submission_storage(self, attempt, *, needs_workspace):
+        self.validate_roots(required=("work", "results", "staging") if needs_workspace else ("results", "staging"))
+        if needs_workspace:
+            path = self.workspace(attempt)
+            if not _files.exists(path) or not _files.same_directory(_files.identity(path), self.workspace_identity(attempt)):
+                raise WorkflowError(f"Task {attempt['task']} workspace is missing or changed; restore the recorded "
+                                    "workspace or start a fresh attempt")
 
     def root_needs_recreation(self, key):
         return self.owner is not None and (self.owner.get(f"{key}_recreation") is not None

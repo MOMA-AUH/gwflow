@@ -978,8 +978,9 @@ def submission_intent(store, attempt, local, dependencies, backend, name, outcom
 class _AdmissionCall:
     """Distinguish proven non-admission from potentially accepted backend calls."""
 
-    def __init__(self, backend, accepted, outcome):
+    def __init__(self, backend, before_submit, accepted, outcome):
         self.backend = backend
+        self.before_submit = before_submit
         self.accepted = accepted
         self.outcome = outcome
 
@@ -992,6 +993,7 @@ class _AdmissionCall:
         return self.backend.working_dir
 
     def submit(self, target, dependencies):
+        self.before_submit()
         self.outcome.entered = True
         try:
             result = self.backend.submit(target, dependencies)
@@ -1005,8 +1007,9 @@ class _AdmissionCall:
         return result
 
 
-def submit(store, attempt, intent, target, dependencies, backend, hashes, outcome):
-    call = _AdmissionCall(backend, lambda job_id: acknowledge(store, attempt, intent, job_id), outcome)
+def submit(store, attempt, intent, target, dependencies, backend, hashes, outcome, *, needs_workspace):
+    call = _AdmissionCall(backend, lambda: store.require_submission_storage(attempt, needs_workspace=needs_workspace),
+                          lambda job_id: acknowledge(store, attempt, intent, job_id), outcome)
     submit_backend(target, dependencies, call, hashes)
     job_id = backend.get_tracked_id(target) if hasattr(backend, "get_tracked_id") else None
     return JobObservation("", "active", intent, job_id)

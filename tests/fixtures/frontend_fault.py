@@ -124,6 +124,8 @@ def replace(source, destination, **kwargs):
     result = original_replace(source, destination, **kwargs)
     if selected and destination == "gwflow_prepare-intent.json" and phase == "gate_submission_selection":
         gate("submission")
+    if selected and phase.startswith("gate_admission_") and destination == phase.removeprefix("gate_admission_") + "-intent.json":
+        gate("frontend")
     if selected and destination == "gwflow_prepare-intent.json" and phase == "after_submission_selection":
         raise KeyboardInterrupt
     if selected and destination == "attempt.json" and phase == "after_attempt_record":

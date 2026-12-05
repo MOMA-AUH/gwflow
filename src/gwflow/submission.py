@@ -90,6 +90,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
 def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, progress):
     replacements = [task for task in plan.tasks if task.action in ("fresh", "initialize") and task.attempt is not None]
     transfers = [task for task in plan.tasks if task.action in ("transfer", "repair")]
+    finish_without_workspace = {task.name for task in plan.tasks if task.action == "compact"}
     needed_roots = {"results", "staging"} if has_pending else set()
     if any(task.action in ("fresh", "initialize") for task in plan.tasks):
         needed_roots.add("work")
@@ -103,7 +104,8 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
                 if activity.reason:
                     raise WorkflowError(f"Task {task.name}: {activity.reason}")
                 if task.action == "transfer":
-                    transfer.inspect(plan.store, task.attempt)
+                    if transfer.inspect(plan.store, task.attempt).action in ("install", "complete"):
+                        finish_without_workspace.add(task.name)
                 elif task.action == "repair":
                     transfer.inspect_repair(plan.store, task.attempt)
                 elif plan.store.result_removal(task.attempt) != task.removal:
@@ -186,6 +188,7 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
                 producer_dependencies = None
                 waiting_for = {name: completion.submission for name in attempt["producers"]
                                if (completion := submitted[name].get("gwflow_complete")) and completion.state == "active"}
+                needs_workspace = task.name not in finish_without_workspace
                 for local in task.pending:
                     outcome = outcomes[task.name, local]
                     outcome.attempt = attempt["attempt"]
@@ -210,7 +213,7 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
                             if local == "gwflow_prepare" or "gwflow_prepare" not in task.pending:
                                 dependencies = producer_dependencies + dependencies
                             observed[local] = admission.submit(plan.store, attempt, intent, target, dependencies,
-                                                               backend, hashes, outcome)
+                                                               backend, hashes, outcome, needs_workspace=needs_workspace)
                     except BaseException:
                         outcome.failed = True
                         raise

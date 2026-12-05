@@ -768,6 +768,43 @@ class FreshAttemptTests(LocalBackendTestCase):
         self.run_complete("--force", "a")
         self.assertEqual(root.stat().st_ino, pending["identity"]["inode"])
 
+    def test_root_going_offline_after_intent_blocks_first_admission(self):
+        env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
+        self.cli("-b", "slurm", "run", "a", env=env)
+        self.settle()
+        before = self.replacement_state("a", env)
+        root = self.work / ".gwf/gwflow/staging"
+        root.rename(self.work / "prior-staging")
+        restored = self.work / "offline-staging"
+        refused = self.gated_replacement("slurm", env, "b", ["b"], {}, phase="gate_admission_gwflow_prepare",
+                                         when_held=lambda: root.rename(restored))
+        self.assertIn("Missing managed staging root", refused)
+        self.assertEqual(self.replacement_state("a", env), before)
+        self.assertFalse(root.exists())
+        restored.rename(root)
+        self.assertIn("Submitted 3 jobs across 1 Task", self.cli("-b", "slurm", "run", "b", env=env))
+        self.settle()
+        self.assertEqual((self.work / "results/b/result.txt").read_text(), "b")
+
+    def test_computation_retry_requires_its_workspace_at_admission(self):
+        permit = shlex.quote(str(self.work / "retry-permitted"))
+        self.configure_workflow(producer_prefixes={"a": f"if ! test -f {permit}; then touch {permit}; exit 7; fi; "})
+        env = test_managed_recovery.ManagedCoordinationTests.slurm_environment(self)
+        self.cli("-b", "slurm", "run", "a", "b", env=env)
+        self.settle()
+        before = self.replacement_state("b", env)
+        root = self.work / "work"
+        restored = self.work / "offline-work"
+        refused = self.gated_replacement("slurm", env, "a", ["a"], {}, phase="gate_admission_compute",
+                                         when_held=lambda: root.rename(restored))
+        self.assertIn("Missing managed work root", refused)
+        self.assertEqual(self.replacement_state("b", env), before)
+        self.assertFalse(root.exists())
+        restored.rename(root)
+        self.assertIn("Submitted 2 jobs across 1 Task", self.cli("-b", "slurm", "run", "a", env=env))
+        self.settle()
+        self.assertEqual((self.work / "results/a/result.txt").read_text(), "a")
+
     def test_work_root_recreation_interruptions_preserve_results_and_restart(self):
         self.run_complete()
         for phase, code in (("before_work_recreation", 95), ("before_work_install", 96), ("after_work_install", 97)):
