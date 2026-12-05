@@ -485,20 +485,27 @@ def superseded_activity(store, attempt, backend, ctx, *, for_submission=False):
     return [item for item in observations if not item.slurm_history_absent and item.state in ("active", "uncertain")]
 
 
-def require_inactive_history(store, attempt, ctx, *, backend=None):
-    """Recheck earlier Submissions at admission, or use the initial preflight backend."""
+def require_inactive_history(store, attempt, ctx, *, backend=None, check_finisher=False):
+    """Protect an admission from earlier work and a still-selected dependent Completion."""
     with ExitStack() as resources:
+        finisher = None
         if backend is None:
             resources.enter_context(_observations.planning_pass())
             with store.records(attempt).access():
-                selected = (read_intent(store, attempt, local) for local in lifecycle_jobs(attempt["executions"]))
-                if not _earlier_admission_tokens(store, attempt, selected):
+                selected = {local: read_intent(store, attempt, local) for local in lifecycle_jobs(attempt["executions"])}
+                finisher = selected["gwflow_complete"] if check_finisher else None
+                if finisher is None and not _earlier_admission_tokens(store, attempt, selected.values()):
                     return
             backend = resources.enter_context(create_backend(ctx.backend, ctx.working_dir, ctx.config))
         conflicts = superseded_activity(store, attempt, backend, ctx, for_submission=True)
         if conflicts:
             raise WorkflowError(f"Task {attempt['task']}: unresolved or active earlier submissions prevent submission: "
                                 + ", ".join(item.submission for item in conflicts))
+        if finisher is not None:
+            job = observe_for_plan(store, attempt, backend, ctx, for_submission=True)["gwflow_complete"]
+            if job.state == "uncertain" or job.state == "active" and job.backend_state != BackendStatus.SUBMITTED:
+                raise WorkflowError(f"Task {attempt['task']}: unresolved or active dependent Completion prevents "
+                                    f"submission: {job.submission}")
 
 
 @_observations.observation()
@@ -1009,7 +1016,7 @@ class _AdmissionCall:
         return self.backend.working_dir
 
     def submit(self, target, dependencies):
-        self.before_submit()
+        self.before_submit(dependencies)
         self.outcome.entered = True
         try:
             result = self.backend.submit(target, dependencies)

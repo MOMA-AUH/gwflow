@@ -5,6 +5,7 @@
     "test_slurm_completion.SlurmCompletionTests.test_ordinary_completion_retry_keeps_work_while_earlier_submission_is_active"
   ],
   "Ordinary cleanup": [
+    "test_slurm_identity.SlurmIdentityTests.test_first_cleanup_path_refusal_preserves_repair_when_results_go_offline",
     "test_slurm_identity.SlurmIdentityTests.test_ordinary_cleanup_rechecks_after_recording_the_directory_to_remove",
     "test_slurm_identity.SlurmIdentityTests.test_ordinary_cleanup_protects_failed_completion_until_recovery",
     "test_slurm_identity.SlurmIdentityTests.test_ordinary_cleanup_rechecks_failed_completion_before_workspace_removal",
@@ -26,6 +27,7 @@
     "test_fresh.FreshAttemptTests.test_consumer_bound_to_an_older_producer_generation_does_not_block_replacement"
   ],
   "Retry and continuation": [
+    "test_fresh.FreshAttemptTests.test_retry_rechecks_still_selected_completion_before_computation_admission",
     "test_fresh.FreshAttemptTests.test_slurm_retry_rechecks_earlier_computation_after_intent_publication",
     "test_fresh.FreshAttemptTests.test_local_retry_rechecks_earlier_slurm_computation_after_intent_publication",
     "test_slurm_identity.SlurmIdentityTests.test_local_retry_waits_for_failed_slurm_computation_after_lost_ack",
@@ -34,6 +36,8 @@
     "test_fresh.FreshAttemptTests.test_computation_retry_requires_its_workspace_at_admission"
   ],
   "Consumer admission": [
+    "test_slurm_completion.SlurmCompletionTests.test_consumer_computation_rechecks_earlier_completion_after_preparation_admission",
+    "test_slurm_completion.SlurmCompletionTests.test_local_consumer_computation_rechecks_slurm_producer_after_preparation_admission",
     "test_slurm_completion.SlurmCompletionTests.test_consumer_admission_rechecks_earlier_completion_of_reused_producer",
     "test_slurm_completion.SlurmCompletionTests.test_slurm_admission_rechecks_when_accounting_changes_while_recording_consumer_intent",
     "test_slurm_completion.SlurmCompletionTests.test_local_admission_rechecks_a_reused_producer_before_submitting_its_consumer",

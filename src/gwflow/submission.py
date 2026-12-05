@@ -184,16 +184,18 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
                 for item in observed.values():
                     if item.reconcile:
                         admission.acknowledge(plan.store, attempt, item.intent, item.job_id)
-                producer_dependencies = None
                 waiting_for = {name: completion.submission for name in attempt["producers"]
                                if (completion := submitted[name].get("gwflow_complete")) and completion.state == "active"}
                 needs_workspace = task.name not in finish_without_workspace
 
-                def check_admission():
+                def check_admission(dependencies):
                     # A new attempt has no older Submissions. Retries and
                     # continuations can acquire one when their intent is published.
                     if task.action not in ("fresh", "initialize"):
-                        admission.require_inactive_history(plan.store, attempt, ctx)
+                        admission.require_inactive_history(plan.store, attempt, ctx, check_finisher=local != "gwflow_complete")
+                    producers = _producer_dependencies(plan.store, attempt, submitted, backend, ctx)
+                    if local == "gwflow_prepare" or "gwflow_prepare" not in task.pending:
+                        dependencies[:0] = producers
                     plan.store.require_submission_storage(attempt, needs_workspace=needs_workspace)
 
                 for local in task.pending:
@@ -213,12 +215,6 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
                                                          outcome, waiting_for_completions=waiting_for) as intent:
                             target = _job(plan.store, attempt, local, workflow, intent)
                             _log_aliases(ctx.working_dir, f"{attempt['task']}__{local}", target.name)
-                            # Verify the producer after publishing the first consumer intent.
-                            if producer_dependencies is None:
-                                producer_dependencies = _producer_dependencies(plan.store, attempt, submitted, backend, ctx)
-                            # A resumed consumer can already have a successful preparation.
-                            if local == "gwflow_prepare" or "gwflow_prepare" not in task.pending:
-                                dependencies = producer_dependencies + dependencies
                             observed[local] = admission.submit(plan.store, attempt, intent, target, dependencies,
                                                                backend, hashes, outcome, before_submit=check_admission)
                     except BaseException:

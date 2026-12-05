@@ -22,7 +22,6 @@ class CleanupObservation:
     paths_error: str = ""
     removed_paths: list[str] = field(default_factory=list)
     removing_path: str | None = None
-    protected_by_activity: bool = False
 
     @property
     def outcome(self):
@@ -40,7 +39,6 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
         if not explicit and store.recorded_current(attempt["task"])["attempt"] != attempt["attempt"]:
             observation.reason = "superseded attempt; default cleanup keeps older work"
             return observation
-        observation.protected_by_activity = True
         connection = (nullcontext(backend) if backend is not None
                       else create_backend(ctx.backend, ctx.working_dir, ctx.config))
         with connection as scheduler:
@@ -55,7 +53,6 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
                 observation.action = "blocked"
             observation.reason = "active work: " + ", ".join(active)
             return observation
-        observation.protected_by_activity = False
         if not explicit:
             try:
                 completed = store.completed(attempt)
@@ -131,7 +128,7 @@ def remove(store, observation, ctx):
                 publish()
                 rechecked = recheck()
                 if rechecked.action != "eligible":
-                    if rechecked.protected_by_activity and record is None and not progress:
+                    if record is None and not progress:
                         # This invocation selected its first path and has not
                         # started removing it. Leave its Repair sources usable.
                         store.validate_roots()

@@ -359,7 +359,7 @@ class SlurmCompletionTests(LocalBackendTestCase):
     def test_operator_assisted_retry_protects_repair_and_consumer_while_independent_work_proceeds(self):
         self.check_retried_producer_across_commands(assisted=True)
 
-    def test_consumer_admission_rechecks_earlier_completion_of_reused_producer(self):
+    def check_reused_producer_at_consumer_admission(self, backend, local):
         env, earlier = self.completed_producer()
         self.overrides(earlier, earlier["name"], "CANCELLED")
         self.assertIn("Submitted 1 job across 1 Task", self.cli("-b", "slurm", "run", "a", env=env))
@@ -368,27 +368,46 @@ class SlurmCompletionTests(LocalBackendTestCase):
         with Client.connect(get_socket_path(self.work)) as client:
             worker_jobs = set(client.status())
         with subprocess.Popen(
-            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "gate_submission_selection", "c",
-             "-b", "local", "run", "c"], cwd=self.work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "gate_admission_" + local, "c",
+             "-b", backend, "run", "c", "--details"], cwd=self.work, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         ) as process:
             try:
-                self.wait_for((self.work / "submission-held").exists)
+                self.wait_for((self.work / "frontend-held").exists)
                 self.overrides(earlier, earlier["name"], "RUNNING")
             finally:
-                (self.work / "submission-release").touch()
+                (self.work / "frontend-release").touch()
             stdout, stderr = process.communicate(timeout=30)
         self.assertEqual(process.returncode, 1, stdout + stderr)
         self.assertIn(earlier["name"], stdout + stderr)
-        self.assertNoSubmissions(stdout + stderr)
-        self.assertEqual(self.submissions(), admitted)
+        accepted = int(local == "compute")
+        self.assertEqual(stdout.count(": confirmed submitted"), accepted, stdout + stderr)
+        if accepted:
+            self.assertIn("c__gwflow_prepare: confirmed submitted", stdout)
+        else:
+            self.assertNoSubmissions(stdout + stderr)
+        extra = self.submissions()[len(admitted):]
+        self.assertEqual(len(extra), accepted if backend == "slurm" else 0)
+        if extra:
+            self.assertTrue(extra[0]["name"].startswith("c__gwflow_prepare__"))
         with Client.connect(get_socket_path(self.work)) as client:
-            self.assertEqual(set(client.status()), worker_jobs)
+            self.assertEqual(len(set(client.status()) - worker_jobs), accepted)
         self.assertFalse((self.work / "results/c/result.txt").exists())
         self.assertEqual((self.work / "results/a/result.txt").read_bytes(), b"a")
         self.overrides(earlier, earlier["name"], "COMPLETED")
-        self.assertIn("Submitted 3 jobs across 1 Task", self.cli("-b", "local", "run", "c", env=env))
+        self.settle()
+        self.assertIn(f"Submitted {3 - accepted} jobs across 1 Task", self.cli("-b", backend, "run", "c", env=env))
         self.settle()
         self.assertEqual((self.work / "results/c/result.txt").read_bytes(), b"a")
+
+    def test_consumer_admission_rechecks_earlier_completion_of_reused_producer(self):
+        self.check_reused_producer_at_consumer_admission("local", "gwflow_prepare")
+
+    def test_consumer_computation_rechecks_earlier_completion_after_preparation_admission(self):
+        self.check_reused_producer_at_consumer_admission("slurm", "compute")
+
+    def test_local_consumer_computation_rechecks_slurm_producer_after_preparation_admission(self):
+        self.check_reused_producer_at_consumer_admission("local", "compute")
 
     def test_local_cancel_keeps_conflicting_slurm_identities_unresolved(self):
         env, completion = self.completed_producer()
