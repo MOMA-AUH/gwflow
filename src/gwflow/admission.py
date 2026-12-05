@@ -486,18 +486,22 @@ def superseded_activity(store, attempt, backend, ctx, *, for_submission=False):
     return [item for item in observations if not item.slurm_history_absent and item.state in ("active", "uncertain")]
 
 
-def require_inactive_history(store, attempt, ctx, *, backend=None, check_finisher=False):
+def require_inactive_history(store, attempt, backend, ctx, *, before_submit=False, check_finisher=False):
     """Protect an admission from earlier work and a still-selected dependent Completion."""
     with ExitStack() as resources:
         finisher = None
-        if backend is None:
+        if before_submit:
             resources.enter_context(_observations.planning_pass())
             with store.records(attempt).access():
                 selected = {local: read_intent(store, attempt, local) for local in lifecycle_jobs(attempt["executions"])}
                 finisher = selected["gwflow_complete"] if check_finisher else None
                 if finisher is None and not _earlier_admission_tokens(store, attempt, selected.values()):
                     return
-            backend = resources.enter_context(create_backend(ctx.backend, ctx.working_dir, ctx.config))
+            # Query the admitting scheduler directly. Plugins backed by native
+            # workers need not allow a second simultaneous plugin instance.
+            name = backend_identity(backend, ctx.backend)["name"]
+            if name in ("local", "slurm"):
+                backend = resources.enter_context(create_backend(name, ctx.working_dir, ctx.config))
         conflicts = superseded_activity(store, attempt, backend, ctx, for_submission=True)
         if conflicts:
             raise WorkflowError(f"Task {attempt['task']}: unresolved or active earlier submissions prevent submission: "

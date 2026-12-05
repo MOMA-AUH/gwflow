@@ -59,7 +59,7 @@ def _producer_dependencies(store, attempt, submitted, backend, ctx):
         if completion is None or completion.submission is None:
             raise WorkflowError(f"Producer {name} has no available Completion submission")
         producer = store.producer_attempt(attempt, name)
-        admission.require_inactive_history(store, producer, ctx)
+        admission.require_inactive_history(store, producer, backend, ctx, before_submit=True)
         active = admission.producer_dependency(store, producer, completion, backend, ctx)
         if active is not None:
             admission.restore_tracking(backend, ctx.backend, {name: active})
@@ -152,7 +152,7 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
     with progress, create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend:
         with get_spec_hashes(working_dir=ctx.working_dir, config=ctx.config) as hashes:
             for task, attempt in selected:
-                admission.require_inactive_history(plan.store, attempt, ctx, backend=backend)
+                admission.require_inactive_history(plan.store, attempt, backend, ctx)
                 observed = {} if task.action == "fresh" else dict(task.submissions)
                 selected_backend = admission.backend_identity(backend, ctx.backend)
                 cross_backend = any(item.intent and item.intent["backend"] != selected_backend
@@ -189,7 +189,8 @@ def _submit_initialized_plan(plan, workflow, ctx, *, has_pending, outcomes, prog
                     # A new attempt has no older Submissions. Retries and
                     # continuations can acquire one when their intent is published.
                     if task.action not in ("fresh", "initialize"):
-                        admission.require_inactive_history(plan.store, attempt, ctx, check_finisher=local != "gwflow_complete")
+                        admission.require_inactive_history(plan.store, attempt, backend, ctx, before_submit=True,
+                                                           check_finisher=local != "gwflow_complete")
                     producers = _producer_dependencies(plan.store, attempt, submitted, backend, ctx)
                     if local == "gwflow_prepare" or "gwflow_prepare" not in task.pending:
                         dependencies[:0] = producers
