@@ -31,10 +31,10 @@ For development from source, use the [validation guide](docs/validation/README.m
 ## Run the example
 
 Clone the release that matches `gwflow --version`, then enter its example directory.
-For v1.0.0:
+For v1.1.0:
 
 ```sh
-git clone --branch v1.0.0 https://github.com/MOMA-AUH/gwflow.git
+git clone --branch v1.1.0 https://github.com/MOMA-AUH/gwflow.git
 cd gwflow/example
 ```
 
