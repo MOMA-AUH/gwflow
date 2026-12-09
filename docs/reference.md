@@ -1204,8 +1204,8 @@ Workflow defaults. Container targets and their Task's
 preparation/completion jobs require gwf's ordinary `Bash` executor; inherited
 custom executors at these boundaries are rejected before submission.
 
-For anonymously accessible registry images, use an explicit `docker://`
-reference instead of a local pathname:
+Use `docker://` for Docker or OCI container images. Apptainer converts the
+image into a local SIF. The reference can select a tag or a digest.
 
 ```python
 run = task.target("compute", inputs=[], outputs=["out.txt"],
@@ -1213,12 +1213,33 @@ run = task.target("compute", inputs=[], outputs=["out.txt"],
 run << "printf 'hello from the image\\n' > out.txt"
 ```
 
-Tagged and digest-pinned references are accepted, for example
-`docker://registry.example/tools/demo@sha256:<64 lowercase hex digits>` with
-the placeholder replaced by the source's actual digest. Bare names remain
-local paths; other transports and private-registry authentication are not
-provided. The [bioinformatics example](../example/README.md#container-images)
-uses digest-pinned Bioconda images for every computation target.
+The [bioinformatics example](../example/README.md#container-images) uses
+digest-pinned Docker references for every computation target. An image name
+without a transport prefix is a local pathname.
+
+Use `oras://` when the publisher has already built the Apptainer image as a
+single SIF file. Copy the full digest-pinned reference from the release into
+`image=`. In this example, `<manifest hex>` stands for the 64 lowercase
+hexadecimal digits in the publisher's registry manifest digest.
+
+```python
+mapping_image = "oras://ghcr.io/moma-auh/gwflow-task-map-dna-mapping@sha256:<manifest hex>"
+run = task.target("compute", inputs=[], outputs=["out.txt"], image=mapping_image)
+run << "samtools --version-only > out.txt"
+```
+
+An ORAS reference requires `@sha256:` and the digest, even when it includes
+a tag. In `oras://registry.example/tools/demo:v1@sha256:<manifest hex>`,
+the digest selects the image to pull. The manifest identifies the published
+SIF in the registry. If a release contains images for several CPU architectures,
+use the manifest digest for the tested SIF for your cluster's architecture.
+A publisher can also supply a checksum of the SIF file
+itself. The `image` argument needs only the pinned reference.
+
+For private images with either transport, configure Apptainer credentials on
+the frontend before the first pull. Apptainer manages the credentials and
+supplies them for the registry host. See
+[private registry access](operating.md#private-registry-access).
 
 The frontend acquires a missing image through `apptainer pull` and publishes a
 complete local SIF in `~/.cache/gwflow/images`. Set `GWFLOW_IMAGE_CACHE` to choose

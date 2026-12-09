@@ -58,6 +58,28 @@ that did not record this directory, use its original workflow directory for
 the first submission after upgrading. Recovery through another workflow file
 can still use the original Submission's recorded scheduler evidence.
 
+## Private registry access
+
+If a Task uses a private registry image, configure Apptainer on the frontend
+under the account that runs `gwflow`. For example, replace `USERNAME` with
+your registry username to log in to GitHub Container Registry.
+
+```sh
+apptainer registry login --username USERNAME docker://ghcr.io
+```
+
+At the prompt, enter a GitHub personal access token (classic) with
+`read:packages` and access to the image. Apptainer uses this login for both
+`docker://` and `oras://` pulls from GitHub Container Registry.
+[GitHub token permissions](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-with-a-personal-access-token-classic)
+and [Apptainer registry authentication](https://apptainer.org/docs/user/1.5/registry.html)
+describe the available credentials.
+
+Before pulling private images, choose a cache directory only your account can
+access on the shared filesystem. Filesystem permissions control who can read
+the downloaded SIF. Workers use that shared path, including when the registry
+is offline. See [image cache configuration](reference.md#containers).
+
 ## Local execution with gwf 3
 
 Start `gwflow workers` from the resolved workflow directory, in the frontend's

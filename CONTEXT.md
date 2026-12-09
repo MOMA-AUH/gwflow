@@ -86,7 +86,7 @@ The external-input state accepted at task preparation, against which later input
 An external input selected as a target's container image, required for meaningful inspection of its owning Task as well as container execution, even when that Task can otherwise be reused.
 
 **Image reference**:
-A declaration identifying an image dependency by a local SIF pathname or an OCI/Docker registry source.
+A declaration identifying an image dependency by a local SIF pathname, a Docker/OCI image in a registry, or a native SIF in a registry.
 
 **Image cache**:
 A collection of acquired image dependencies shared across one user's workflows.

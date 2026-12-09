@@ -17,15 +17,17 @@ from . import _observations, inputs
 from .activity import activity, message
 
 
-# Docker distribution reference grammar: repository, optional tag and digest.
+# Docker distribution reference grammar, shared by both registry transports.
 # https://github.com/distribution/reference/blob/main/regexp.go
+_REGISTRY_PREFIXES = ("docker://", "oras://")
+_IMAGE_FORMS = "image must be a local SIF pathname, a docker:// reference, or a digest-pinned oras:// reference"
 _COMPONENT = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
 _HOST_PART = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?"
 _HOST = rf"(?:{_HOST_PART}(?:\.{_HOST_PART})*|\[[a-fA-F0-9:]+\])(?::[0-9]+)?"
 _DIGEST = r"[A-Za-z][A-Za-z0-9]*(?:[-_+.][A-Za-z][A-Za-z0-9]*)*:[a-fA-F0-9]{32,}"
 _REGISTRY_REFERENCE = re.compile(
-    rf"docker://(?P<name>(?:{_HOST}/)?{_COMPONENT}(?:/{_COMPONENT})*)"
-    rf"(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]{{0,127}})?(?:@{_DIGEST})?"
+    rf"(?P<name>(?:{_HOST}/)?{_COMPONENT}(?:/{_COMPONENT})*)"
+    rf"(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]{{0,127}})?(?:@(?P<digest>{_DIGEST}))?"
 )
 
 
@@ -33,15 +35,20 @@ def reference(value):
     try:
         value = os.fspath(value)
     except TypeError as error:
-        raise WorkflowError("image must be a local SIF pathname or explicit docker:// reference") from error
+        raise WorkflowError(_IMAGE_FORMS) from error
     if not isinstance(value, str) or not value or "\0" in value:
-        raise WorkflowError("image must be a local SIF pathname or explicit docker:// reference")
-    if value.startswith("docker://"):
-        match = _REGISTRY_REFERENCE.fullmatch(value)
+        raise WorkflowError(_IMAGE_FORMS)
+    if value.startswith(_REGISTRY_PREFIXES):
+        transport, source = value.split("://", 1)
+        match = _REGISTRY_REFERENCE.fullmatch(source)
         if match is None or len(match["name"]) > 255:
-            raise WorkflowError(f"Malformed docker:// image reference: {value!r}")
-        if "@" in value:
-            algorithm, encoded = value.rsplit("@", 1)[1].split(":", 1)
+            raise WorkflowError(f"Malformed {transport}:// image reference")
+        digest = match["digest"]
+        if transport == "oras" and (digest is None or not digest.startswith("sha256:")):
+            raise WorkflowError("Pin the oras:// image reference with @sha256: and the 64 lowercase hex digits "
+                                "of the registry manifest digest")
+        if digest is not None:
+            algorithm, encoded = digest.split(":", 1)
             length = {"sha256": 64, "sha384": 96, "sha512": 128}.get(algorithm)
             if length is None:
                 raise WorkflowError(f"Unsupported image digest algorithm: {algorithm!r}")
@@ -49,13 +56,13 @@ def reference(value):
                 raise WorkflowError(f"Malformed {algorithm} image digest: {value!r}")
         return value
     if "://" in value or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:/", value):
-        raise WorkflowError("image must be a local SIF pathname or explicit docker:// reference")
+        raise WorkflowError(_IMAGE_FORMS)
     return value
 
 
 def binding(reference, working_dir):
     """Bind declarations to local paths without observing or acquiring images."""
-    if not reference.startswith("docker://"):
+    if not reference.startswith(_REGISTRY_PREFIXES):
         return inputs.declared_path(reference, working_dir)
     root = os.environ.get("GWFLOW_IMAGE_CACHE", "~/.cache/gwflow/images")
     if not root:
@@ -124,7 +131,7 @@ def resolve(task, structure, locations):
         reference = task.targets[local].image
         try:
             def inspect():
-                if reference.startswith("docker://"):
+                if reference.startswith(_REGISTRY_PREFIXES):
                     _acquire(reference, Path(target["image"]), locations)
                 else:
                     _readable(target["image"], locations)
