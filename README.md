@@ -163,5 +163,5 @@ Ordinary `gwf.Workflow` workflows continue to use `gwf`.
 - [Operating, upgrading, and recovering workflows](docs/operating.md)
 - [Task authoring and dependencies](docs/reference.md#authoring-tasks)
 - [Selection, status, logs, and backend configuration](docs/reference.md#commands-and-reports)
-- [Container images and staged inputs](docs/reference.md#containers)
+- [Container images and staged inputs](docs/reference.md#containers), including local SIF files and registry references with `docker://` or `oras://`
 - [Lifecycle, recovery, cleanup, and storage](docs/reference.md#lifecycle-and-recovery)

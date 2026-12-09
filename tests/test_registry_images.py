@@ -18,11 +18,18 @@ import test_managed
 import test_managed_recovery
 
 
+SHA256_PIN = "@sha256:" + "a" * 64
+ORAS_IMAGE = "oras://example.org/tools/demo" + SHA256_PIN
+
+
 class RegistryAuthoringTests(unittest.TestCase):
     def test_tag_digest_and_local_path_declarations_do_not_acquire(self):
         for reference in ("docker://ubuntu", "docker://example.org:5000/tools/demo:1.2",
                           "docker://tools/demo@sha256:" + "a" * 64,
                           "docker://tools/demo:1.2@sha256:" + "b" * 64,
+                          "docker://tools/demo@sha384:" + "c" * 96,
+                          "docker://tools/demo@sha512:" + "d" * 128,
+                          ORAS_IMAGE, "oras://example.org:5000/tools/demo:1.2" + SHA256_PIN,
                           "docker://[::1]:5000/tools/demo:1.2", Path("local image.sif"), "bare-name"):
             with self.subTest(reference=reference):
                 target = Task(inputs=[]).target("compute", inputs=[], outputs=["out"], image=reference)
@@ -36,6 +43,21 @@ class RegistryAuthoringTests(unittest.TestCase):
                           "docker://tools/demo@sha256:" + "a" * 32,
                           "docker://tools/demo@unknown:" + "a" * 64,
                           "docker://tools/demo@SHA256:" + "a" * 64):
+            with self.subTest(reference=reference), self.assertRaises(WorkflowError):
+                Task(inputs=[]).target("compute", inputs=[], outputs=["out"], image=reference)
+
+    def test_oras_requires_a_valid_repository_and_sha256_manifest_digest(self):
+        repository = "oras://example.org/tools/demo"
+        for reference in (
+            repository, repository + ":latest", repository + "@sha256:",
+            repository + "@sha256:" + "a" * 63, repository + "@sha256:" + "a" * 65,
+            repository + "@sha256:" + "A" * 64, repository + "@sha256:" + "g" * 64,
+            repository + "@SHA256:" + "a" * 64,
+            repository + "@sha384:" + "a" * 96, repository + "@sha512:" + "a" * 128,
+            "oras:/example.org/tools/demo" + SHA256_PIN, "ORAS://example.org/tools/demo" + SHA256_PIN,
+            "oras://user:password@example.org/tools/demo" + SHA256_PIN,
+            "oras://example.org/tools/UPPER" + SHA256_PIN, repository + SHA256_PIN + "?tag=one",
+        ):
             with self.subTest(reference=reference), self.assertRaises(WorkflowError):
                 Task(inputs=[]).target("compute", inputs=[], outputs=["out"], image=reference)
 
@@ -239,16 +261,37 @@ class RegistryImageTests(RegistryTestCase):
 
     def test_digest_and_tag_references_have_distinct_shared_entries(self):
         references = (self.reference, "docker://example.org/tools/demo:other",
-                      "docker://example.org/tools/demo@sha256:" + "a" * 64)
+                      "docker://example.org/tools/demo" + SHA256_PIN, ORAS_IMAGE)
         for reference in references:
             self.configure_workflow(reference)
             self.cli("run", "--dry-run")
-        self.assertEqual(len(self.cached_images()), 3)
+        self.assertEqual(len(self.cached_images()), len(references))
         self.assertEqual([call["reference"] for call in self.calls("pull")], list(references))
         for reference in references:
             self.configure_workflow(reference)
             self.cli("status")
-        self.assertEqual(len(self.calls("pull")), 3)
+        self.assertEqual(len(self.calls("pull")), len(references))
+
+    def test_failed_oras_pull_retries_then_runs_from_warm_cache(self):
+        self.configure_workflow(ORAS_IMAGE)
+        self.options(fail=True)
+        output = self.cli("run", "--dry-run", success=False)
+        self.assertIn(f"Failed to pull image: {ORAS_IMAGE}", output)
+        self.assertNoSubmissions(output)
+        self.assertEqual(list(self.cache.glob("*.sif")), [])
+
+        self.options()
+        self.cli("run", "--dry-run")
+        image, = self.cached_images()
+        self.assertFalse((self.work / ".gwf/gwflow").exists())
+        self.assertEqual(self.calls("exec"), [])
+
+        self.options(fail=True)
+        self.run_complete()
+        self.assertEqual([call["image"] for call in self.calls("exec")], [str(image)])
+        self.assertEqual((self.work / "results/sample/out.txt").read_text(), "fixture image\n")
+        self.assertNoSubmissions(self.cli("run"))
+        self.assertEqual([call["reference"] for call in self.calls("pull")], [ORAS_IMAGE, ORAS_IMAGE])
 
     def test_different_workflows_and_task_names_share_one_entry(self):
         self.run_complete()
