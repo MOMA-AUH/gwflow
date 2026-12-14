@@ -7,7 +7,7 @@ from gwflow import _files
 
 
 def consolidate(records, root, *, phase="compacted", remove=True):
-    with records.access(write=True):
+    with records.access(write=True) as session:
         path = root / "record-state.json"
         state = json.loads(path.read_text())
         collection = {str(path.relative_to(root)): json.loads(path.read_text())
@@ -16,7 +16,7 @@ def consolidate(records, root, *, phase="compacted", remove=True):
         _files.publish(path, state)
         if remove:
             for child in root.iterdir():
-                if child.name in {"record-state.json", "records.lock"}:
+                if child.name in {"record-state.json", "records.lock", session.marker.name}:
                     continue
                 if child.is_dir():
                     shutil.rmtree(child)

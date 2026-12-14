@@ -265,15 +265,18 @@ class RecordCompactionTests(unittest.TestCase):
             writing.set()
             AttemptRecords(self.task_directory, self.attempt).publish(late_name, late_value)
 
-        with ThreadPoolExecutor(max_workers=3) as workers, patch('os.replace', side_effect=replace):
+        with (ThreadPoolExecutor(max_workers=3) as workers, patch('os.replace', side_effect=replace),
+              patch('fcntl.flock', return_value=None)):
             converter = workers.submit(self.compact)
             try:
                 self.assertTrue(entered.wait(timeout=5))
                 reader, writer = workers.submit(read), workers.submit(write)
                 self.assertTrue(reading.wait(timeout=5))
                 self.assertTrue(writing.wait(timeout=5))
-                self.assertFalse(reader.done())
-                self.assertFalse(writer.done())
+                with self.assertRaises(TimeoutError):
+                    reader.result(timeout=0.1)
+                with self.assertRaises(TimeoutError):
+                    writer.result(timeout=0.1)
             finally:
                 release.set()
             converter.result(timeout=5)

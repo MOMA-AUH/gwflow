@@ -15,7 +15,7 @@ import stat
 
 from gwf.exceptions import WorkflowError
 
-from . import _files
+from . import _files, _record_guard
 
 
 _UUID = r"[0-9a-f]{32}"
@@ -71,7 +71,8 @@ def _inventory(records, state, *, exclude=()):
         namespace = pending.pop()
         with state.parent(namespace + '/child' if namespace else 'child') as parent:
             for leaf in sorted(os.listdir(parent)):
-                if not namespace and leaf in {'record-state.json', 'records.lock', *exclude}:
+                if not namespace and (leaf in {'record-state.json', 'records.lock', *exclude}
+                                      or state.marker and _record_guard.transient(parent, leaf)):
                     continue
                 name = namespace + '/' + leaf if namespace else leaf
                 info = os.stat(leaf, dir_fd=parent, follow_symlinks=False)
@@ -212,7 +213,8 @@ def compact(records, state, outcome_name, outcome):
         _files.sync_directory(state.directory)
         stage = 'redundant record deletion or directory removal'
         _remove(records, state, claims)
-        if set(os.listdir(state.directory)) != {'record-state.json', 'records.lock'}:
+        remaining = {name for name in os.listdir(state.directory) if not _record_guard.transient(state.directory, name)}
+        if remaining != {'record-state.json', 'records.lock'}:
             raise WorkflowError('Unexpected metadata remains after compaction')
         stage = 'final publication or synchronization'
         collection = {**state.document['records'], outcome_name: outcome}
