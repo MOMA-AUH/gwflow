@@ -1,0 +1,169 @@
+"""Concurrent sessions whose advisory locks are local to each worker."""
+
+import fcntl
+import json
+import multiprocessing
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from gwf.exceptions import WorkflowError
+
+from gwflow import _files, _observations, _record_guard
+from gwflow._records import AttemptRecords
+
+
+def publish_on_peer(task, attempt, name, channel):
+    records = AttemptRecords(task, attempt)
+    with (task / "node-b.lock").open("w") as local:
+        flock = fcntl.flock
+
+        def local_lock(fd, mode):
+            flock(local, mode)
+            channel.send("locked")
+
+        channel.recv()
+        with patch.object(fcntl, "flock", local_lock):
+            try:
+                records.publish(name, {"writer": "B"}, replace=False)
+            except FileExistsError:
+                channel.send("exists")
+            else:
+                channel.send("published")
+
+
+class CrossNodeRecordTests(unittest.TestCase):
+    def new_records(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        task = Path(temporary.name)
+        attempt = dict(owner="c" * 32, task="demo", attempt="a" * 32)
+        records = AttemptRecords(task, attempt)
+        records.initialize()
+        return task, attempt, records
+
+    def overlap(self, phase, hook, *, same_name=False):
+        task, attempt, records = self.new_records()
+        path = task / "attempts" / attempt["attempt"] / "record-state.json"
+        if phase == "compacted":
+            state = json.loads(path.read_text())
+            state.update(phase=phase, records={})
+            path.write_text(json.dumps(state))
+        name = "a.json" if same_name else "b.json"
+        context = multiprocessing.get_context("spawn")
+        channel, peer = context.Pipe()
+        child = context.Process(target=publish_on_peer, args=(task, attempt, name, peer))
+        child.start()
+        peer.close()
+        original = getattr(_files, hook)
+        started = False
+
+        def interleave(*args, **kwargs):
+            nonlocal started
+            target = args[1] if hook == "_regular_at" else args[0]
+            if not started and target == path:
+                started = True
+                channel.send("go")
+                self.assertTrue(channel.poll(10))
+                self.assertEqual(channel.recv(), "locked")
+                # Give an unprotected peer time to finish. A coordinated
+                # peer can proceed as soon as A exits its write session.
+                channel.poll(0.25)
+            return original(*args, **kwargs)
+
+        try:
+            with _observations.planning_pass():
+                with patch.object(_files, hook, interleave):
+                    records.publish("a.json", {"writer": "A"}, replace=False)
+                self.assertTrue(started)
+                self.assertTrue(channel.poll(10))
+                self.assertEqual(channel.recv(), "exists" if same_name else "published")
+                if not same_name:
+                    self.assertEqual(records.read(name), {"writer": "B"})
+        finally:
+            channel.close()
+            child.join(10)
+            if child.is_alive():
+                child.kill()
+                child.join()
+        self.assertEqual(child.exitcode, 0)
+        fresh = AttemptRecords(task, attempt)
+        self.assertEqual(fresh.read("a.json"), {"writer": "A"})
+        if not same_name:
+            self.assertEqual(fresh.read("b.json"), {"writer": "B"})
+            self.assertEqual(json.loads(path.read_text())["revision"], 2)
+
+    def test_sibling_publications_preserve_both_records_and_revisions(self):
+        for phase in ("individual", "compacted"):
+            for hook in ("_regular_at", "publish"):
+                with self.subTest(phase=phase, hook=hook):
+                    self.overlap(phase, hook)
+
+    def test_exclusive_publication_cannot_overwrite_the_winner(self):
+        for phase in ("individual", "compacted"):
+            with self.subTest(phase=phase):
+                self.overlap(phase, "publish", same_name=True)
+
+    def test_interrupted_remote_session_requires_confirmed_inactivity(self):
+        task, attempt, records = self.new_records()
+        submission = "demo__left__" + "1" * 32 + "__" + "2" * 32
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.environ.update(SLURM_JOB_ID="123", SLURM_JOB_NAME=submission)
+                with records.access(write=True):
+                    records.publish("a.json", {"writer": "A"})
+                    os._exit(71)
+            finally:
+                os._exit(72)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 71)
+        with (patch.object(_record_guard, "_boot", return_value="0" * 32),
+              patch.object(_record_guard, "_WAIT", 0),
+              patch("gwflow._slurm.call") as scheduler):
+            for response in ("", "123|COMPLETED|different", f"123|RUNNING|{submission}"):
+                scheduler.side_effect = ["", response]
+                with self.assertRaisesRegex(WorkflowError, "still held"):
+                    records.publish("b.json", {"writer": "B"})
+            scheduler.side_effect = ["", f"123|FAILED|{submission}"]
+            records.publish("b.json", {"writer": "B"}, replace=False)
+        self.assertEqual(records.read("a.json"), {"writer": "A"})
+        self.assertEqual(records.read("b.json"), {"writer": "B"})
+
+    def test_peer_withdrawal_during_inspection_and_unsafe_substitution(self):
+        task, attempt, records = self.new_records()
+        marker = task / "attempts" / attempt["attempt"] / (".record-access-w-" + "f" * 32)
+        marker.symlink_to("peer")
+        original = os.stat
+
+        def withdraw(path, *args, **kwargs):
+            if path == marker.name:
+                fd = os.open(marker, os.O_PATH | os.O_NOFOLLOW)
+                try:
+                    marker.unlink()
+                    return os.fstat(fd)  # concurrent stat can observe zero links
+                finally:
+                    os.close(fd)
+            return original(path, *args, **kwargs)
+
+        with patch("os.stat", side_effect=withdraw):
+            records.publish("a.json", {"writer": "A"})
+        marker.write_text("unowned")
+        with self.assertRaises(WorkflowError):
+            records.publish("a.json", {"writer": "B"})
+        self.assertEqual(marker.read_text(), "unowned")
+        marker.unlink()
+        self.assertEqual(records.read("a.json"), {"writer": "A"})
+
+    def test_substituted_access_marker_cannot_authorize_publication(self):
+        task, attempt, records = self.new_records()
+        root = task / "attempts" / attempt["attempt"]
+        with self.assertRaises(WorkflowError), records.access(write=True):
+            marker, = root.glob(".record-access-w-*")
+            marker.unlink()
+            marker.write_text("unowned")
+            records.publish("a.json", {"writer": "A"})
+        self.assertEqual(marker.read_text(), "unowned")
+        marker.unlink()
+        self.assertIsNone(records.read("a.json"))

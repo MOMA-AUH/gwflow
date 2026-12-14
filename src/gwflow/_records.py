@@ -20,7 +20,7 @@ import stat
 from gwf.exceptions import WorkflowError
 from gwf.utils import is_valid_name
 
-from . import _files, _observations
+from . import _files, _observations, _record_guard
 from .workflow import relative_path
 
 
@@ -38,7 +38,7 @@ def _uuid(value):
 
 def _logical_name(name):
     if (not isinstance(name, str) or relative_path(name) != name
-            or name.split("/")[0] in {_STATE, _LOCK}
+            or name.split("/")[0] in {_STATE, _LOCK} or _record_guard.reserved(name)
             or any(part.startswith(".pending-") for part in name.split("/"))):
         raise WorkflowError(f"Invalid logical attempt record name: {name!r}")
     return name
@@ -170,24 +170,23 @@ class AttemptRecords:
                 handles.callback(os.close, directory)
                 fd = os.open(_LOCK, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
                              dir_fd=directory)
+                handles.callback(os.close, fd)
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise WorkflowError("Attempt record lock must be a regular, unlinked file")
+                fcntl.flock(fd, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+                marker = handles.enter_context(_record_guard.guard(directory, self._root, write=write))
+                current = os.stat(_LOCK, dir_fd=directory, follow_symlinks=False)
+                if _files._signature(current) != _files._signature(info):
+                    raise WorkflowError("Attempt record lock changed while acquiring access")
+                state = _Access(self._load(directory, fd), directory, info, marker=marker)
+                token = _current.set((self, write, state))
                 try:
-                    info = os.fstat(fd)
-                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                        raise WorkflowError("Attempt record lock must be a regular, unlinked file")
-                    fcntl.flock(fd, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
-                    current = os.stat(_LOCK, dir_fd=directory, follow_symlinks=False)
-                    if _files._signature(current) != _files._signature(info):
-                        raise WorkflowError("Attempt record lock changed while acquiring access")
-                    state = _Access(self._load(directory, fd), directory, info)
-                    token = _current.set((self, write, state))
-                    try:
-                        yield state
-                        self._verify_access(state, cached=True)
-                    finally:
-                        _current.reset(token)
-                        state.close()
+                    yield state
+                    self._verify_access(state, cached=True)
                 finally:
-                    os.close(fd)
+                    _current.reset(token)
+                    state.close()
         except FileExistsError:
             raise
         except (OSError, ValueError, UnicodeError) as error:
@@ -286,6 +285,8 @@ class AttemptRecords:
             opened, current = os.fstat(state.directory), os.fstat(directory)
             if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
                 raise WorkflowError("Attempt record directory changed during access")
+            if state.marker is not None and not cached:
+                state.marker.verify(directory)
             lock = os.stat(_LOCK, dir_fd=directory, follow_symlinks=False)
             if _files._signature(lock) != _files._signature(state.lock):
                 raise WorkflowError("Attempt record lock changed during access")
@@ -344,16 +345,19 @@ class AttemptRecords:
                         names = set(os.listdir(directory))
                 except FileNotFoundError:
                     return []
-            return sorted(names - {_STATE, _LOCK} if not namespace else names)
+            if namespace:
+                return sorted(names)
+            return sorted(name for name in names - {_STATE, _LOCK} if not _record_guard.reserved(name))
 
 
 class _Access:
     """Keep child descriptors bounded and confined to one held attempt lock."""
 
-    def __init__(self, document, directory, lock):
+    def __init__(self, document, directory, lock, *, marker=None):
         self.document = document
         self.directory = directory
         self.lock = lock
+        self.marker = marker
         self.children = OrderedDict()
 
     def close(self):

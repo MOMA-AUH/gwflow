@@ -307,6 +307,9 @@ remain in use. Global verbosity and color options precede the command.
 
 Run all frontend commands for a workflow on one physical frontend. A guard
 serializes submission and inspection through backend tracking persistence.
+Slurm workers for the same Task may run on different machines even when
+advisory locks are local to each machine. See [Storage](#storage) for the
+shared bookkeeping requirements.
 Submission returns before computation finishes; repeat status until the Tasks
 are reusable before depending on their final results or cleaning their work.
 
@@ -1900,6 +1903,34 @@ handle = gwf.task(hello_task(), alias="sample_a", result_dir="samples/a/report")
 Roots default to `work/` and `results/` beneath the workflow directory. A Task's
 results directory defaults to its name; `result_dir` supplies an optional relative
 grouping path, and the factory's retained mappings supply filenames inside it.
+
+The bookkeeping filesystem must support atomic symlink creation and coherent
+directory listings across hosts. A listing must include entries present for
+the entire scan, even if other entries come and go. Each attempt record
+reader or writer creates a unique temporary `.record-access-*` symlink before
+checking for other participants. This requires write access even for inspection.
+Readers can share access. A writer needs exclusive access for the entire
+record update, compaction or restoration. Conflicting participants withdraw
+and retry. The marker is removed before computation or a scheduler wait.
+
+The marker carries no Task evidence. In individual storage, the writer
+advances the revision before publishing a record. An interruption can
+leave an unused revision. In compacted storage, one atomic replacement
+publishes the updated collection and revision together. Compaction makes
+the embedded collection authoritative before deleting individual records.
+Restoration returns authority to the individual records only after the
+complete set is durable. A retry uses the current authority, including
+any late submission acknowledgements.
+
+After an interruption, a retry can clear a marker when the process has
+disappeared from the same Linux boot and PID namespace, or when Slurm
+confirms a terminal state for the exact remote job ID and Submission name.
+Elapsed time alone never authorizes removal. If gwflow reports that access
+is still held, check the reported host, process and job. Retry after the
+holder exits or scheduler visibility returns. If the owner can no longer
+be queried, stop all access to the workflow and independently confirm that
+the owner and all jobs have stopped before removing only the reported
+orphaned marker. Preserve `records.lock` and `record-state.json`.
 
 The default transfer staging is `.gwf/gwflow/staging/` when bookkeeping and
 results share a filesystem. Otherwise configure staging explicitly on the
