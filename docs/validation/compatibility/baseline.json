@@ -20,20 +20,20 @@
       }
     },
     "latest": {
-      "version": "v1.1.0",
-      "source_commit": "f6205237d3f8a1195ad4a10087cddd636ac3318c",
+      "version": "v1.1.1",
+      "source_commit": "179bf25e77faa151540fbdce0274260b9f0ebeeb",
       "assets": {
         "SHA256SUMS": {
-          "url": "https://github.com/MOMA-AUH/gwflow/releases/download/v1.1.0/SHA256SUMS",
-          "sha256": "15d783b2039655ca3ea0d1d42ccd70ed7f97cf5fa07728e7079b4d3bd45659ce"
+          "url": "https://github.com/MOMA-AUH/gwflow/releases/download/v1.1.1/SHA256SUMS",
+          "sha256": "2cb727f3bdff0c0688ca1819ea0c917a6aecf736be1255de799d706a6b8afca9"
         },
-        "gwflow-1.1.0-py_0.conda": {
-          "url": "https://github.com/MOMA-AUH/gwflow/releases/download/v1.1.0/gwflow-1.1.0-py_0.conda",
-          "sha256": "7c51528068be1b63ffe7bbf1c5b35eab39883bbfc4f53179de160131405f383a"
+        "gwflow-1.1.1-py_0.conda": {
+          "url": "https://github.com/MOMA-AUH/gwflow/releases/download/v1.1.1/gwflow-1.1.1-py_0.conda",
+          "sha256": "c1b5cb24695f572b417f115d56fb01dffe560ead0f27d0b57a7338575a7cb6f1"
         },
-        "gwflow-1.1.0-validation.tar.gz": {
-          "url": "https://github.com/MOMA-AUH/gwflow/releases/download/v1.1.0/gwflow-1.1.0-validation.tar.gz",
-          "sha256": "d62f149a2c12de97aa8652b68a42a39d3c4c1d5c202a0495b61d4dc3d277134c"
+        "gwflow-1.1.1-validation.tar.gz": {
+          "url": "https://github.com/MOMA-AUH/gwflow/releases/download/v1.1.1/gwflow-1.1.1-validation.tar.gz",
+          "sha256": "32065d66f5308b8c5569bda671c464e4ab143ecbe342a216acf687f90bce6072"
         }
       }
     },
