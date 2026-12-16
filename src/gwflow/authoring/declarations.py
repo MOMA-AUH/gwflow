@@ -46,16 +46,6 @@ class _Scope:
         return path
 
 
-def _retained_path(workflow, reference):
-    producer = workflow._task_at(reference["task"])
-    output = reference["output"]
-    while isinstance(producer, CompositeTask):
-        source = producer.retained[output]
-        producer = producer._task_declarations[source.task_name]
-        output = source.name
-    return producer.retained[output][1]
-
-
 def workflow_declarations(workflow, store):
     """Compile each instance in its own namespace, preserving public mappings."""
     declared = {}
@@ -136,7 +126,8 @@ def declarations(task, store, workflow, *, scope=None):
             overrides = {path: _local_input_reference(task, value, store, scope)
                          for path, value in target.stage_as.items()}
             layout = staging_layout.input_layout(
-                incoming, outputs, lambda reference: _retained_path(workflow, reference), overrides)
+                incoming, outputs,
+                lambda ref: workflow._task_at(ref["task"])._retained_path(ref["output"]), overrides)
             if layout:
                 targets[name]["staged"] = layout
         if isinstance(target.spec, str):

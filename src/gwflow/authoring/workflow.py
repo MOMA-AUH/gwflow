@@ -132,6 +132,13 @@ class Task:
         validate_destinations([*(item[1] for item in self.retained.values()), path])
         self.retained[name] = (source, path)
 
+    def _retained_path(self, name):
+        return self.retained[name][1]
+
+    def _apply_defaults(self, defaults):
+        for target in self.targets.values():
+            target.options = {**defaults, **target.options}
+
 
 def task_template(factory):
     """Decorate a factory producing independent Task definitions."""
@@ -158,11 +165,10 @@ def lifecycle_jobs(targets):
     return ["gwflow_prepare", *targets, "gwflow_complete"]
 
 
-def _task_job_names(name, task):
+def task_job_names(name, task):
     if isinstance(task, CompositeTask):
         return set()
-    targets = task.targets
-    return {f"{name}__{local}" for local in lifecycle_jobs(targets)}
+    return {f"{name}__{local}" for local in lifecycle_jobs(task.targets)}
 
 
 class _TaskContainer:
@@ -212,7 +218,7 @@ class _TaskContainer:
                     or not self._claimed_result_dirs.isdisjoint(path.parents)):
                 raise WorkflowError(f"Managed output destination collision: {path}")
         snapshot = deepcopy(task)
-        names = _task_job_names(name, snapshot)
+        names = task_job_names(name, snapshot)
         if (name in self._public_job_names or not names.isdisjoint(self._public_job_names)
                 or any(job in self._task_declarations for job in names)):
             self._raise_job_name_collision(name, factory, names)
@@ -231,7 +237,7 @@ class _TaskContainer:
     def _raise_job_name_collision(self, name, factory, names):
         # On failure, report the first conflicting declaration in authoring order.
         for previous_name, previous in self._task_declarations.items():
-            previous_names = _task_job_names(previous_name, previous)
+            previous_names = task_job_names(previous_name, previous)
             if name in previous_names or previous_name in names:
                 collision = name if name in previous_names else previous_name
                 raise WorkflowError(f"Task/public job name {collision!r} collides between "
@@ -266,6 +272,14 @@ class CompositeTask(_TaskContainer):
                 or source.task_name not in self._task_declarations
                 or source.name not in self._task_declarations[source.task_name].retained):
             raise WorkflowError("Composite retained source must be a named output of an immediate child")
+
+    def _retained_path(self, name):
+        source = self.retained[name]
+        return self._task_declarations[source.task_name]._retained_path(source.name)
+
+    def _apply_defaults(self, defaults):
+        for child in self._task_declarations.values():
+            child._apply_defaults(defaults)
 
 
 class Workflow(_TaskContainer, GwfWorkflow):
@@ -309,11 +323,11 @@ class Workflow(_TaskContainer, GwfWorkflow):
         return any(isinstance(task, CompositeTask) for task in self._task_declarations.values())
 
     def _install_targets(self, name, snapshot):
+        snapshot._apply_defaults(self.defaults)
         if isinstance(snapshot, CompositeTask):
             return
         targets = {}
         for local, target in snapshot.targets.items():
-            target.options = {**self.defaults, **target.options}
             targets[f"{name}__{local}"] = GwfTarget(
                 name=f"{name}__{local}", inputs=[], outputs=[], options=target.options,
                 working_dir=self.working_dir, group=target.group,

@@ -27,7 +27,7 @@ def _fresh_source(cache_parent):
             sys.pycache_prefix, sys.dont_write_bytecode = previous
 
 
-def load_workflow(ctx, *, cache_parent=None, allow_composites=False):
+def load_workflow(ctx, *, cache_parent=None):
     if not ctx.workflow_file.is_file():
         raise WorkflowError(f"Could not find workflow file {ctx.workflow_file}; use --file PATH[:OBJECT] to select one.")
     with activity("Inspecting workflow..."), _fresh_source(cache_parent):
@@ -37,6 +37,4 @@ def load_workflow(ctx, *, cache_parent=None, allow_composites=False):
     if not ctx.config.get("use_spec_hashes"):
         raise WorkflowError("Managed command tracking is mandatory; remove use_spec_hashes=false with "
                             "'gwflow config unset use_spec_hashes'.")
-    if workflow._has_composites and not allow_composites:
-        raise WorkflowError("Workflows with composite Tasks support only gwflow run --dry-run")
     return workflow

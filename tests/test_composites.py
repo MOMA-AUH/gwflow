@@ -1,5 +1,6 @@
 """Recursive Task authoring through the public package and installed CLI."""
 
+import os
 import shutil
 import unittest
 
@@ -89,6 +90,14 @@ for key in {("B", "A") if reverse else ("A", "B")}:
             self.assertFalse((self.work / "work").exists())
             self.assertNoSubmissions(preview)
 
+    def assert_rejected_before_selection(self, reason):
+        for options in (("--dry-run",), ()):
+            error = self.cli("run", "Common", *options, success=False)
+            self.assertIn(reason, error)
+            self.assertNoSubmissions(error)
+        self.assertFalse((self.work / "results").exists())
+        self.assertFalse((self.work / "work").exists())
+
     def test_selected_run_rejects_managed_paths_even_through_missing_files_or_symlinks(self):
         (self.work / "private").symlink_to("results/shared/A/Join")
         workflow = self.work / "workflow.py"
@@ -97,12 +106,7 @@ for key in {("B", "A") if reverse else ("A", "B")}:
                      "work/Pair__A/target", "missing/../results/private"):
             with self.subTest(path=path):
                 workflow.write_text(valid + f"gwf.task(Left({path!r}), alias='Escape')\n")
-                for options in (("--dry-run",), ()):
-                    error = self.cli("run", "Common", *options, success=False)
-                    self.assertIn("managed storage", error)
-                    self.assertNoSubmissions(error)
-        self.assertFalse((self.work / "results").exists())
-        self.assertFalse((self.work / "work").exists())
+                self.assert_rejected_before_selection("managed storage")
 
     def test_preview_keeps_image_and_logical_bindings_on_their_owning_task(self):
         workflow = self.work / "workflow.py"
@@ -197,12 +201,7 @@ parent.task(inner, alias="Nested")
                 ('parent.inputs.append(type(saved)(gwf, "Cyclic", "report"))', "cycle")):
             with self.subTest(statement=statement):
                 workflow.write_text(base + statement + '\ngwf.task(parent, alias="Cyclic")\n')
-                for options in (("--dry-run",), ()):
-                    error = self.cli("run", "Common", *options, success=False)
-                    self.assertIn(reason, error)
-                    self.assertNoSubmissions(error)
-        self.assertFalse((self.work / "results").exists())
-        self.assertFalse((self.work / "work").exists())
+                self.assert_rejected_before_selection(reason)
 
     def test_sibling_registrations_of_one_inner_definition_are_independent(self):
         workflow = self.work / "workflow.py"
@@ -229,3 +228,39 @@ gwf.task(Double())
         for key in ("1", "2"):
             name = "Double/Inner__" + key
             self.assertIn(f"{name}.value <- {name}/Left.v1__A__B.text", preview)
+
+    def test_preview_keeps_existing_top_level_log_filename_check_in_scope(self):
+        alias = "a" * max(180, os.pathconf(self.work, "PC_NAME_MAX") - 75)
+        with (self.work / "workflow.py").open("a") as workflow:
+            workflow.write(f'gwf.task(Left("input.txt"), alias={alias!r})\n')
+        self.cli("run", "Common", "--dry-run")
+        self.assertIn("log filename", self.cli("run", alias, "--dry-run", success=False))
+
+    def test_unrelated_unresolvable_alias_does_not_block_selected_preview(self):
+        (self.work / "loop").symlink_to("loop")
+        with (self.work / "workflow.py").open("a") as workflow:
+            workflow.write('gwf.task(Left("loop"), alias="Broken")\n')
+        self.cli("run", "Common", "--dry-run")
+        self.assertIn("loop", self.cli("run", "Broken", "--dry-run", success=False))
+
+    def test_recorded_ordinary_attempt_stays_accessible_after_adding_pair(self):
+        workflow = self.work / "workflow.py"
+        composite = workflow.read_text()
+        workflow.write_text(composite.split("pair =")[0])
+        self.run_complete()
+        attempt = self.task_attempts()["Common"]
+        workflow.write_text(composite)
+        self.assertIn(attempt, self.cli("logs", "Common", "--details"))
+        self.assertIn("confirmed inactive", self.cli("cancel", "Common", "--dry-run"))
+        self.assertIn("No unresolved submissions", self.cli("recover", "Common"))
+
+    def test_nested_image_target_rejects_an_incompatible_workflow_default_before_selection(self):
+        workflow = self.work / "workflow.py"
+        workflow.write_text("from gwf.executors import Bash, Conda\n" + workflow.read_text().replace(
+            "Workflow()", 'Workflow(defaults={"executor": Conda("unused")}, '
+            'preparation_defaults={"executor": Bash()}, completion_defaults={"executor": Bash()})'))
+        library = self.work / "library.py"
+        library.write_text(library.read_text().replace(
+            'outputs=["summary", "diagnostics"]',
+            'outputs=["summary", "diagnostics"], image="tool.sif", stage_as={"one": left, "two": right}'))
+        self.assertIn("Bash executor", self.cli("run", "Common", "--dry-run", success=False))

@@ -166,8 +166,9 @@ pair = gwf.task(Pair(), result_dir="reports")
 
 With `input.txt` present, `gwflow run --dry-run` shows the dependencies and
 output mappings for `Pair`, `Pair/Inner` and `Pair/Inner/Left`. This preview
-supports new composite declarations. Execution and other workflow commands
-for workflows containing composites are unavailable at this stage.
+supports new composite declarations. Execution, status, waiting and cleanup
+for workflows containing composites are unavailable at this stage. You can
+still use `logs`, `cancel` and `recover` for recorded ordinary Tasks.
 
 Each registration takes the same optional `alias`, `key` and relative
 `result_dir`. Names must be unique among siblings. Each `result_dir` adds a

@@ -32,18 +32,13 @@ def run(ctx, selectors, dry_run, force, details, plain):
     includes every per-job receipt; failures keep diagnostic identities visible
     in the default report.
     """
-    workflow = load_workflow(ctx, allow_composites=True)
+    workflow = load_workflow(ctx)
     with submission_guard(ctx.working_dir, workflow.working_dir):
         if workflow._has_composites:
             store, _, scope = execution_scope(workflow, ctx, selectors, "run")
             if not dry_run:
                 raise WorkflowError("Composite Task execution is unsupported. Use gwflow run --dry-run")
-            for name, (structure, _) in scope.items():
-                if "children" not in structure:
-                    store.current(name, workflow._result_dirs[name])
-                    image_cache.resolve(workflow._task_at(name), structure, store.locations)
-                external_files.check_fresh_inputs(structure, store.locations)
-            _preview_composition(workflow, scope)
+            _preview_composition(workflow, store, scope)
             return
         plan = plan_workflow(workflow, ctx, selectors=selectors, force=force, command="run")
         hints = command_hints()
@@ -64,15 +59,21 @@ def run(ctx, selectors, dry_run, force, details, plain):
             receipts.submissions(outcomes.values(), details=details)
 
 
-def _preview_composition(workflow, scope):
-    click.echo("Composite Task dependency preview")
+def _preview_composition(workflow, store, scope):
+    lines = ["Composite Task dependency preview"]
     for name, (structure, _) in scope.items():
+        if "children" in structure:
+            outputs = {key: f"{source['task']}.{source['output']}"
+                       for key, source in structure["retained"].items()}
+        else:
+            destination = workflow._result_dirs[name]
+            store.current(name, destination)
+            image_cache.resolve(workflow._task_at(name), structure, store.locations)
+            outputs = {key: f"{destination}/{source['path']}" for key, source in structure["retained"].items()}
+        external_files.check_fresh_inputs(structure, store.locations)
         producers = producer_names(structure)
         dependencies = " depends on " + ", ".join(producers) if producers else ""
-        click.echo(f"Task {name}{dependencies}")
-        for output, source in sorted(structure["retained"].items()):
-            if "children" in structure:
-                location = f"{source['task']}.{source['output']}"
-            else:
-                location = f"{workflow._result_dirs[name]}/{source['path']}"
-            click.echo(f"  {name}.{output} <- {location}")
+        lines.append(f"Task {name}{dependencies}")
+        for output, location in sorted(outputs.items()):
+            lines.append(f"  {name}.{output} <- {location}")
+    click.echo("\n".join(lines))
