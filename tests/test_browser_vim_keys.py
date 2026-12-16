@@ -5,7 +5,7 @@ import unittest
 from textual.widgets import DataTable, OptionList, SelectionList
 
 from fixtures.browser_workload import CapturedBrowser
-from gwflow.browser import LogField
+from gwflow.browser.job_details import LogField
 from test_browser_interaction import visible_text
 
 

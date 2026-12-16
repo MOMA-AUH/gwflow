@@ -19,8 +19,9 @@ from rich.console import Console
 from textual.widgets import DataTable, OptionList, Static
 
 from fixtures.browser_workload import CapturedBrowser, captured_snapshot
-from gwflow._browser_read import ReadOperation
-from gwflow.browser import JobView, LogField, StatusBrowser, ValueField
+from gwflow.browser.log_reader import ReadOperation
+from gwflow.browser.app import StatusBrowser
+from gwflow.browser.job_details import JobView, LogField, ValueField
 
 from support import FIXTURES, LocalBackendTestCase
 import test_browser_interaction
@@ -192,7 +193,7 @@ class StatusLogInteractionTests(LocalBackendTestCase, unittest.IsolatedAsyncioTe
             self.cli('run', '--force')
             self.finish()
             self.cli('clean', '--delete')
-            with patch('gwflow.browser_evidence.ReadOperation', wraps=ReadOperation) as read:
+            with patch('gwflow.browser.history.ReadOperation', wraps=ReadOperation) as read:
                 await pilot.press('r')
                 await self.shown(app, pilot, 'reusable')
                 self.assertIs(app.screen.query_one('#history-panel'), panel)
@@ -320,7 +321,7 @@ class StatusLogWindowTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press('q')
 
     async def test_historical_job_details_keep_identity_and_stream_focus_across_refresh(self):
-        from gwflow.browser_evidence import HistoricalJobView
+        from gwflow.browser.history import HistoricalJobView
 
         self.stderr.write_text('HISTORICAL_STDERR\n')
         app = self.browser()
@@ -637,7 +638,7 @@ class StatusLogWindowTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press('q')
 
     async def test_wrapping_keeps_tail_when_horizontal_scrollbar_layout_reports_transient_overflow(self):
-        from gwflow.browser_evidence import LogPane
+        from gwflow.browser.log_view import LogPane
 
         self.stdout.write_text('BEGIN ' + '🚀' * 4000 + ' END\n')
         app = self.browser()

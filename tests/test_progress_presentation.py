@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from rich.text import Text
 
-from gwflow.browser import GroupPrompt, ProgressColumns, TaskPrompt
+from gwflow.browser.widgets import GroupPrompt, ProgressColumns, TaskPrompt
 from gwflow.presentation import Report
 
 

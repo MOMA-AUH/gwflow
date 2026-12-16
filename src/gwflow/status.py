@@ -62,7 +62,7 @@ def status(ctx, selectors, statuses, details, plain, static_report, json_report)
     if not (json_report or plain or static_report) and supports_decoration(sys.stdout) and supports_keyboard(sys.stdin):
         width, height = os.get_terminal_size(sys.stdout.fileno())
         if width >= 40 and height >= 12:
-            from .browser import run_browser
+            from gwflow.browser.app import run_browser
             raise click.exceptions.Exit(run_browser(ctx, selectors, statuses, details))
         click.echo("Terminal too small for interactive status (minimum 40 × 12); using plain static output.", err=True)
         plain = True

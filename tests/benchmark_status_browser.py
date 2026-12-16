@@ -66,14 +66,15 @@ async def main():
     if args.cycles < 1:
         parser.error('--cycles must be positive')
     root = Path(__file__).resolve().parents[1]
+    sources = sorted(root.glob('src/gwflow/browser/*.py'))
+    sources.extend([root / 'tests/fixtures/browser_workload.py', Path(__file__).resolve()])
     cpu = next(line.split(':', 1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines()
                if line.startswith('model name'))
     record = dict(command='<PYTHON> tests/benchmark_status_browser.py --cycles ' + str(args.cycles) +
                           ' --output build/validation/status-browser/measurements.json',
                   placeholders={'<PYTHON>': 'Python executable of the installed candidate environment'},
-                  source={path: hashlib.sha256((root / path).read_bytes()).hexdigest()
-                          for path in ('src/gwflow/browser.py', 'tests/fixtures/browser_workload.py',
-                                       'tests/benchmark_status_browser.py')},
+                  source={str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+                          for path in sources},
                   commit=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip(),
                   machine=dict(system=platform.system(), release=platform.release(), machine=platform.machine(),
                                cpu=cpu, logical_cpus=os.cpu_count(), available_cpus=len(os.sched_getaffinity(0)),

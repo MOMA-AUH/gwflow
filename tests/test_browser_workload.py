@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from textual.widgets import OptionList
 
 from fixtures.browser_workload import CapturedBrowser, captured_snapshot
-from gwflow.browser import LogField, ValueField
+from gwflow.browser.job_details import LogField, ValueField
 from gwflow.diagnostics import error_message
 from test_browser_interaction import visible_text
 

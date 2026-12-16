@@ -4,7 +4,7 @@ from pathlib import Path
 import runpy
 import sys
 
-from gwflow import browser
+from gwflow.browser import app as browser
 
 
 class FaultingBrowser(browser.StatusBrowser):

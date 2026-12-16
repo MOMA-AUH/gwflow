@@ -7,8 +7,8 @@ from textual import on
 from textual.containers import Vertical
 from textual.widgets import Collapsible, Static
 
-from .browser import VimScroll
-from .presentation import format_reason
+from gwflow.browser.widgets import VimScroll
+from gwflow.presentation import format_reason
 
 
 class TaskReason(Vertical):

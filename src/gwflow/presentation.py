@@ -21,6 +21,7 @@ from gwflow.display.activity import activity, live_report
 from .lifecycle import TaskObservation, ordered_targets, producer_names
 from .workflow import lifecycle_jobs
 from gwflow.display.progress import progress_bar, progress_display
+from gwflow.display.states import STATE_STYLES as _VISUALS
 from gwflow.display.terminal import supports_decoration, supports_unicode
 
 
@@ -299,15 +300,6 @@ def selected_rows(workflow, plan, *, names=None, statuses=()):
     return rows
 
 
-_VISUALS = {
-    "pending": ("○", "magenta"), "queued": ("◷", "cyan"),
-    "preparing": ("↻", "blue"), "running": ("▶", "blue"), "finishing": ("↗", "blue"),
-    "active": ("▶", "blue"),
-    "reusable": ("✓", "green"), "completed": ("✓", "green"),
-    "repairable": ("◇", "yellow"), "deferred": ("…", "yellow"),
-    "failed": ("✗", "bold red"), "canceled": ("⊘", "red"),
-    "blocked": ("!", "bold yellow"), "unknown": ("?", "yellow"),
-}
 _LIFECYCLE_NAMES = {"gwflow_prepare": "[preparation]", "gwflow_complete": "[completion]"}
 
 
