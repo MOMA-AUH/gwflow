@@ -4,15 +4,15 @@ import click
 from gwf.core import pass_context
 from gwf.exceptions import WorkflowError
 
-from . import cleanup
+from gwflow.execution import cleanup_eligibility, work_cleanup
 from gwflow.backends.factory import create_backend
 from gwflow.display.activity import activity
 from gwflow.storage.submission_lock import submission_guard as _submission_guard
 from ._frontend import load_workflow
 from gwflow.authoring.declarations import declarations
-from .lifecycle import Store
+from gwflow.attempts.store import Store
 from .presentation import Report
-from .selection import task_selection
+from gwflow.planning.selection import task_selection
 
 
 @click.command("clean")
@@ -44,20 +44,20 @@ def clean_work(ctx, selectors, delete, attempt_ids, plain):
             raise WorkflowError("Unknown attempts for --attempt: " + ", ".join(sorted(unknown)))
         selected = [attempt for attempt in attempts if attempt["attempt"] in attempt_ids] if attempt_ids else [
             attempt for attempt in attempts if attempt["task"] in selected_names]
-        observations = [cleanup.CleanupObservation(attempt, "unassessed", "inspection did not complete",
+        observations = [cleanup_eligibility.CleanupObservation(attempt, "unassessed", "inspection did not complete",
                                                    explicit=bool(attempt_ids)) for attempt in selected]
         interrupted = False
         try:
             with activity("Waiting for scheduler..."), create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend:
                 for index, attempt in enumerate(selected):
-                    observations[index] = cleanup.observe(store, attempt, backend, ctx, explicit=bool(attempt_ids))
+                    observations[index] = cleanup_eligibility.observe(store, attempt, backend, ctx, explicit=bool(attempt_ids))
             if delete and any(item.action == "blocked" for item in observations):
                 raise WorkflowError("Cleanup refused for ownership or activity")
             if delete:
                 with activity("Rechecking scheduler before deletion..."):
                     for item in observations:
                         if item.action == "eligible":
-                            cleanup.remove(store, item, ctx)
+                            work_cleanup.remove(store, item, ctx)
             if delete and any(item.action == "blocked" for item in observations):
                 raise WorkflowError("Cleanup refused after rechecking ownership or activity")
         except BaseException:

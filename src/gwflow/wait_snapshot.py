@@ -8,10 +8,11 @@ from gwf.core import pass_context
 from gwf.exceptions import WorkflowError
 
 from gwflow.display.activity import observe_activity
-from .admission import waiting_observations
+from gwflow.submissions.observations import waiting_observations
 from gwflow.storage.submission_lock import submission_guard as _submission_guard
 from ._frontend import load_workflow
-from .planning import definition_change, input_metadata_changes, plan_workflow
+from gwflow.planning.next_action import definition_change, input_metadata_changes
+from gwflow.planning.inspection import plan_workflow
 from .presentation import task_row
 
 

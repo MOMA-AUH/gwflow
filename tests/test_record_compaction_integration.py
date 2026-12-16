@@ -6,8 +6,8 @@ import shlex
 from unittest.mock import patch
 
 from gwf.exceptions import WorkflowError
-from gwflow import admission
-from gwflow.lifecycle import Store
+from gwflow.attempts import submission_records
+from gwflow.attempts.store import Store
 
 from support import FIXTURES, LocalBackendTestCase
 import test_graphs
@@ -31,7 +31,7 @@ class RecordCompactionIntegrationTests(LocalBackendTestCase):
     def records(self):
         store = Store(self.work)
         attempt = store.recorded_current('sample')
-        intent = admission.read_intent(store, attempt, 'gwflow_complete')
+        intent = submission_records.read_intent(store, attempt, 'gwflow_complete')
         root = next((self.work / '.gwf/gwflow').glob(f"owners/*/tasks/sample/attempts/{attempt['attempt']}"))
         return store, attempt, intent, root
 

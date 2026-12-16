@@ -16,14 +16,15 @@ from gwflow.backends.factory import create_backend
 from gwflow.display.activity import activity
 from .diagnostics import diagnostics_on_stderr, report_error
 
-from . import admission
+from gwflow.attempts import submission_records
+from gwflow.submissions import observations as job_observations
 from gwflow.storage.submission_lock import submission_guard as _submission_guard
 from ._frontend import load_workflow
 from gwflow.backends.observation_deadline import observation_deadline
 from gwflow.submissions.log_paths import submission_log_directory
-from .lifecycle import Store
+from gwflow.attempts.store import Store
 from .presentation import inspection_command
-from .selection import task_selection
+from gwflow.planning.selection import task_selection
 from gwflow.authoring.workflow import lifecycle_jobs
 
 
@@ -117,7 +118,7 @@ def _job_names(store, workflow, scheduler_dir):
         owner = attempt["task"]
         for local in lifecycle_jobs(attempt["structure"]["targets"]):
             recorded.setdefault(f"{owner}__{local}", set()).add(owner)
-        for intent in admission.recorded_intents(store, attempt):
+        for intent in submission_records.recorded_intents(store, attempt):
             public = intent["job"].rsplit("__", 1)[0]
             directory = submission_log_directory(intent, scheduler_dir)
             submission = _RecordedSubmission(owner, public, intent["submission"], directory)
@@ -194,7 +195,7 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
                     attempt = attempts.get(owner)
                     local = target.removeprefix(owner + "__")
                     if attempt and local in attempt["jobs"]:
-                        intent = admission.read_intent(store, attempt, local)
+                        intent = submission_records.read_intent(store, attempt, local)
                         submission = intent["submission"] if intent else None
                 if submission is None:
                     stream = "stderr" if stderr else "stdout"
@@ -220,8 +221,8 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
                 archived = [attempt for attempt in store.recorded_attempts() if attempt["task"] in selected] if history else []
                 if recorded:
                     def inspect(backend):
-                        current = {name: admission.observe(store, attempts[name], backend, ctx.backend) for name in recorded}
-                        earlier = {attempt["attempt"]: admission.observe_submissions(store, attempt, backend, ctx.backend)
+                        current = {name: job_observations.observe(store, attempts[name], backend, ctx.backend) for name in recorded}
+                        earlier = {attempt["attempt"]: job_observations.observe_submissions(store, attempt, backend, ctx.backend)
                                    for attempt in archived}
                         return current, earlier
 

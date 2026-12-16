@@ -4,8 +4,8 @@ import json
 import shutil
 import subprocess
 
-from gwflow import admission
-from gwflow.lifecycle import Store
+from gwflow.attempts import submission_records
+from gwflow.attempts.store import Store
 
 from support import FIXTURES, LocalBackendTestCase
 import test_compaction_retry
@@ -54,7 +54,7 @@ class AutomaticCompactionTests(LocalBackendTestCase):
         self.finish()
         store = Store(self.work)
         attempt = store.recorded_current('sample')
-        intent = admission.read_intent(store, attempt, 'gwflow_complete')
+        intent = submission_records.read_intent(store, attempt, 'gwflow_complete')
         ack = f"admissions/{intent['admission']}/ack.json"
         self.assertIsNone(store.read(attempt, ack, 'submission-ack'))
         root = self.assert_footprint(store, attempt)

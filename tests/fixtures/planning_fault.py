@@ -24,9 +24,9 @@ def fault(frame, event, arg):
         return
     module, name = frame.f_globals.get("__name__"), frame.f_code.co_name
     boundary = None
-    if module == "gwflow.planning" and name == "plan_workflow":
+    if module == "gwflow.planning.inspection" and name == "plan_workflow":
         boundary = "planned"
-    elif module == "gwflow.lifecycle" and name == "require_producers":
+    elif module == "gwflow.attempts.store" and name == "require_producers":
         boundary = "producer_validation_return:" + frame.f_locals["attempt"]["task"]
     elif module == "gwflow.inputs.image_cache" and name == "_readable" and arg is None:
         boundary = "image:" + str(frame.f_locals["path"])
@@ -48,7 +48,7 @@ def fault(frame, event, arg):
         if "while_validating" in action:
             caller = frame
             while caller is not None:
-                if (caller.f_globals.get("__name__") == "gwflow.lifecycle"
+                if (caller.f_globals.get("__name__") == "gwflow.attempts.store"
                         and caller.f_code.co_name == "require_producers"
                         and caller.f_locals["attempt"]["task"] == action["while_validating"]):
                     break

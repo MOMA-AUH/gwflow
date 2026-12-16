@@ -3,11 +3,11 @@
 import json
 import sys
 
-from gwflow.lifecycle import Store
+from gwflow.attempts.store import Store
 from gwflow.browser.log_window import read_log
 from gwflow.diagnostics import error_message
 from gwflow.storage.submission_lock import submission_guard
-from gwflow import admission as job_observations
+from gwflow.submissions import observations as job_observations
 from gwflow.submissions.log_paths import submission_log_paths
 
 

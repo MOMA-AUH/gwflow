@@ -2,7 +2,7 @@
 
 import json
 
-from gwflow.lifecycle import Store
+from gwflow.attempts.store import Store
 
 from support import LocalBackendTestCase
 import test_repair

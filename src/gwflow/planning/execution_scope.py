@@ -1,0 +1,81 @@
+"""Validate the whole workflow and select requested Tasks and their producers."""
+
+import os
+from pathlib import Path
+from uuid import UUID
+
+from gwf.exceptions import WorkflowError
+from gwf.log_storage import get_log_paths, get_logs_dir
+
+from gwflow.attempts import submission_records
+from gwflow.attempts.store import Store
+from gwflow.attempts.validation import execution_job_name
+from gwflow.authoring.declarations import declarations
+from gwflow.authoring.dependency_graph import ordered_tasks, producer_names
+from gwflow.authoring.workflow import lifecycle_jobs
+from gwflow.planning.selection import task_selection
+
+
+def _possible_log_directories(directory, levels):
+    # gwf shards log files by two hex digits. An existing shard can be a
+    # separate mount. Future shards inherit their nearest parent's filesystem.
+    if levels:
+        children = [child for child in directory.glob("[0-9a-f]") if child.is_dir()]
+        for child in children:
+            yield from _possible_log_directories(child, levels - 1)
+        if len(children) == 16:
+            return
+    yield directory
+
+
+def _validate_log_filenames(working_dir, workflow, scope):
+    # All job names are ASCII and every exact Submission adds two UUIDs in hex.
+    # Checking the longest public name covers every job in the Execution scope.
+    jobs = ((name, local) for name in workflow._task_declarations if name in scope
+            for local in lifecycle_jobs(workflow._task_declarations[name].targets))
+    longest = max(jobs, key=lambda job: len(job[0]) + len(job[1]), default=None)
+    if longest is None:
+        return
+    name, local = longest
+    public = f"{name}__{local}"
+    identifier = UUID(int=0).hex
+    submission = submission_records.submission_name(execution_job_name(name, local, identifier), identifier)
+    directory = get_logs_dir(Path(working_dir))
+    levels = 2 if directory.is_dir() else 0
+    while not directory.exists():
+        directory = directory.parent
+    limits = (os.pathconf(path, "PC_NAME_MAX") for path in _possible_log_directories(directory, levels))
+    limit = min((value for value in limits if value >= 0), default=None)
+    for job in (public, submission):
+        for path in get_log_paths(working_dir, job):
+            size = len(os.fsencode(path.name))
+            if limit is not None and size > limit:
+                names = ["Task alias"]
+                if workflow._task_naming[name].key is not None:
+                    names.append("Instance key")
+                if local in workflow._task_declarations[name].targets:
+                    names.append("local target name")
+                raise WorkflowError(f"Job {public!r} needs a {size}-byte log filename "
+                                    f"(filesystem limit {limit} bytes). Use a shorter " + " or ".join(names) + ".")
+
+
+def execution_scope(workflow, ctx, selectors, command):
+    selected_names = task_selection(workflow._task_declarations, selectors)
+    expected = {f"{name}__{local}" for name, task in workflow._task_declarations.items()
+                for local in lifecycle_jobs(task.targets)}
+    if set(workflow.targets) != expected:
+        raise WorkflowError("Every computation target in gwflow.Workflow must belong to a registered Task")
+    store = Store.for_workflow(workflow)
+    if command == "run":
+        store.check_scheduler_directory(ctx.working_dir)
+    declared = {name: declarations(task, store, workflow) for name, task in workflow._task_declarations.items()}
+    order = ordered_tasks(declared)
+    scope = set(selected_names)
+    # Validate the entire graph first, then include upstream dependencies by
+    # walking backward through its dependency order.
+    for name in reversed(order):
+        if name in scope:
+            scope.update(producer_names(declared[name][0]))
+    if command == "run":
+        _validate_log_filenames(ctx.working_dir, workflow, scope)
+    return store, selected_names, {name: declared[name] for name in order if name in scope}

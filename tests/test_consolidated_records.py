@@ -6,9 +6,10 @@ import shlex
 import shutil
 
 from gwf.exceptions import WorkflowError
-from gwflow.inspection import observation_cache as _observations
-from gwflow import admission
-from gwflow.lifecycle import Store
+from gwflow.inspection import observation_cache
+from gwflow.attempts import submission_records
+from gwflow.submissions import observations
+from gwflow.attempts.store import Store
 
 from support import LocalBackendTestCase
 import test_graphs
@@ -91,7 +92,7 @@ class ConsolidatedRecordTests(LocalBackendTestCase):
     def test_absent_backend_requires_local_termination_evidence(self):
         self.run_complete()
         store, attempt, _, _ = self.compact_fixture()
-        observed = admission.observe(store, attempt, None, "local")
+        observed = observations.observe(store, attempt, None, "local")
         submission = observed["right"].intent["submission"]
         receipt = self.work / ".gwf/local-termination/records.json"
         ledger = json.loads(receipt.read_text())
@@ -99,7 +100,7 @@ class ConsolidatedRecordTests(LocalBackendTestCase):
         receipt.write_text(json.dumps(ledger))
         self.assertTrue(store.completed(attempt))
         with self.assertRaisesRegex(WorkflowError, "cannot confirm computation descendants have stopped"):
-            admission.observe(store, attempt, None, "local")
+            observations.observe(store, attempt, None, "local")
 
     def test_changed_loose_evidence_refreshes_completion_and_admissions_in_one_store(self):
         self.run_complete()
@@ -111,14 +112,14 @@ class ConsolidatedRecordTests(LocalBackendTestCase):
     def assert_observation_refreshes(self, store, attempt):
         peer = Store(self.work)
         completion = store.read(attempt, "completion.json", "completion")
-        with _observations.planning_pass():
+        with observation_cache.planning_pass():
             self.assertTrue(store.completed(attempt))
-            observed = admission.observe(store, attempt, None, "local")
+            observed = observations.observe(store, attempt, None, "local")
             self.assertEqual(observed["right"].state, "complete")
             intent = observed["right"].intent
             peer.publish(attempt, f"admissions/{intent['admission']}/ack.json", "submission-ack",
-                         **admission.identity(intent), job_id=99999)
-            self.assertEqual(admission.observe(store, attempt, None, "local")["right"].job_id, 99999)
+                         **submission_records.identity(intent), job_id=99999)
+            self.assertEqual(observations.observe(store, attempt, None, "local")["right"].job_id, 99999)
             peer.records(attempt).publish("completion.json", {**completion, "outputs": {}})
             self.assertFalse(store.completed(attempt))
 
@@ -171,7 +172,7 @@ class ConsolidatedRecordTests(LocalBackendTestCase):
             # finish, demonstrating that workers use only attempt locks.
             self.finish()
             store, attempt, root, state = self.compact_fixture()
-            intent = admission.read_intent(store, attempt, "gwflow_complete")
+            intent = submission_records.read_intent(store, attempt, "gwflow_complete")
             ack = f"admissions/{intent['admission']}/ack.json"
             self.assertNotIn(ack, state["records"])
             inode = (root / "records.lock").stat().st_ino
@@ -206,7 +207,7 @@ class ConsolidatedProducerTests(LocalBackendTestCase):
         store, producer, _, _ = self.compact_fixture("reference")
         _, consumer, _, _ = self.compact_fixture("sample0")
         peer = Store(self.work)
-        with _observations.planning_pass():
+        with observation_cache.planning_pass():
             self.assertTrue(store.completed(consumer))
             completion = peer.read(producer, "completion.json", "completion")
             peer.records(producer).publish("completion.json", {**completion, "outputs": {}})

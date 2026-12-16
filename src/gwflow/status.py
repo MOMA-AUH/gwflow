@@ -10,9 +10,9 @@ from gwf.core import pass_context
 
 from gwflow.storage.submission_lock import submission_guard as _submission_guard
 from ._frontend import load_workflow
-from .planning import plan_workflow
+from gwflow.planning.inspection import plan_workflow
 from .presentation import STATES, Report, inspection_command, output_options, selected_rows, task_groups, task_order
-from .selection import task_selection
+from gwflow.planning.selection import task_selection
 from .status_json import StatusCommand, status_document
 from gwflow.display.terminal import supports_decoration, supports_keyboard
 

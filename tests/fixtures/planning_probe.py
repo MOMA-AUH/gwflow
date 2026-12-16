@@ -44,12 +44,12 @@ class Probe:
         if event == "call":
             module = frame.f_globals.get("__name__", "")
             name = frame.f_code.co_name
-            if (module == "gwflow.lifecycle" and name == "_overlap"
+            if (module == "gwflow.attempts.store" and name == "_overlap"
                     and frame.f_back.f_code.co_name == "validate_result_ownership"):
                 self.counts[self.phase]["ownership_comparisons"] += 1
-            if module == "gwflow.lifecycle" and name == "input_baseline":
+            if module == "gwflow.attempts.store" and name == "input_baseline":
                 self.counts[self.phase]["input_validations"] += 1
-            if module == "gwflow.lifecycle" and name == "require_producers":
+            if module == "gwflow.attempts.store" and name == "require_producers":
                 self.producer_depth += 1
                 self.peak_producer_depth = max(self.peak_producer_depth, self.producer_depth)
             if module == "json" and name == "loads":
@@ -66,7 +66,7 @@ class Probe:
                     if path.endswith("/record-state.json"):
                         self.document_decodes[path] += 1
             phase = None
-            if module == "gwflow.planning" and name == "plan_workflow":
+            if module == "gwflow.planning.inspection" and name == "plan_workflow":
                 phase = "planning"
             elif module.startswith("gwf.backends.") or module in ("state_backend", "recovery_backend"):
                 phase = "backend"
@@ -84,7 +84,7 @@ class Probe:
             if phase is not None:
                 self.frames[id(frame)] = self.phase
                 self.switch(phase)
-        elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.lifecycle"
+        elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.attempts.store"
               and frame.f_code.co_name == "require_producers"):
             self.producer_depth -= 1
         elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.attempts.records"

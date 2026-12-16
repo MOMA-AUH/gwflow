@@ -8,8 +8,8 @@ from gwf.exceptions import WorkflowError
 import subprocess
 import sys
 
-from gwflow import admission
-from gwflow.lifecycle import Store
+from gwflow.attempts import submission_records
+from gwflow.attempts.store import Store
 
 from support import FIXTURES, LocalBackendTestCase
 import test_graphs
@@ -104,7 +104,7 @@ class CompactedCleanupTests(LocalBackendTestCase):
         self.run_complete()
         store = Store(self.work)
         attempt = store.recorded_current('sample')
-        intent = admission.read_intent(store, attempt, 'gwflow_complete')
+        intent = submission_records.read_intent(store, attempt, 'gwflow_complete')
         store.records(attempt).restore()
         with patch('os.rmdir', side_effect=OSError('interrupted conversion')):
             with self.assertRaisesRegex(WorkflowError, 'interrupted conversion'):

@@ -1,0 +1,247 @@
+"""Publish pending job intents and acknowledge backend acceptance."""
+
+import os
+import shlex
+import sys
+from contextlib import contextmanager
+from dataclasses import dataclass
+from uuid import uuid4
+
+from gwf import Target
+from gwf.backends import BackendStatus
+from gwf.exceptions import WorkflowError
+from gwf.log_storage import get_log_paths
+from gwf.scheduling import submit_backend
+
+from gwflow.attempts.submission_records import identity, intent_path, read_intent, submission_name
+from gwflow.authoring.dependency_graph import predecessors
+from gwflow.backends.local import LocalSubmissionRejected
+from gwflow.inspection import observation_cache
+from gwflow.storage import owned_files
+from gwflow.submissions import activity_checks, tracking
+from gwflow.submissions.observations import (
+    JobObservation,
+    backend_identity,
+    observe_intents,
+    refresh_slurm_observations,
+    submission_observer,
+)
+
+
+@dataclass
+class SubmissionOutcome:
+    """What this frontend invocation knows about one planned backend call."""
+
+    task: str
+    local: str
+    submission: str | None = None
+    entered: bool = False  # Backend acceptance is possible unless explicitly rejected.
+    confirmed: bool = False
+    job_id: str | int | None = None
+    attempt: str | None = None
+    failed: bool = False
+
+
+@observation_cache.planning_pass()
+def producer_dependency(store, attempt, completion, backend, ctx):
+    """Return a freshly verified active dependency, or validate checked output."""
+    error = None
+    original = completion
+    if completion.intent["backend"] == {"name": "slurm"}:
+        current = [completion]
+        _, error = refresh_slurm_observations(store, attempt, current, ctx)
+        completion = current[0]
+    elif completion.state == "active" and completion.intent["backend"]["name"] == "local":
+        with submission_observer(backend, ctx) as observer:
+            completion = observe_intents(store, attempt, observer, ctx.backend,
+                                  {"gwflow_complete": completion.intent}, check_admitting_local=True)["gwflow_complete"]
+    if error is None and original.state == "active" and completion.state == "active":
+        if (completion.job_id is None or completion.job_id != original.job_id
+                or completion.intent["backend"] != backend_identity(backend, ctx.backend)):
+            raise WorkflowError(f"Unresolved producer Completion submission: {completion.submission}")
+        return completion
+    if error is not None or completion.state != "complete":
+        if (completion.intent["backend"] == {"name": "slurm"} and completion.state in ("failed", "cancelled")
+                and completion.backend_state in (BackendStatus.FAILED, BackendStatus.CANCELLED)):
+            # Keep the scheduler's finding separate from the worker's checked
+            # outcome. A later absence from accounting cannot undo this refusal.
+            store.publish(attempt, f"admissions/{completion.intent['admission']}/slurm-failure.json",
+                          "slurm-completion-failure", **identity(completion.intent),
+                          job_id=completion.job_id, state=completion.state)
+        raise WorkflowError(f"Producer {attempt['task']} Completion submission {completion.submission} "
+                            f"cannot satisfy its consumer: {error or completion.state}. Run again.")
+    if not store.execution_ready(attempt):
+        raise WorkflowError(f"Producer {attempt['task']} lacks checked Completion or required record compaction")
+
+
+def acknowledge(store, attempt, intent, job_id):
+    store.publish(attempt, f"admissions/{intent['admission']}/ack.json", "submission-ack",
+                  **identity(intent), job_id=job_id)
+
+
+@contextmanager
+def submission_intent(store, attempt, local, dependencies, backend, name, outcome, *, waiting_for_completions=None):
+    token = uuid4().hex
+    fields = {**store.job_identity(attempt, local), "admission": token,
+              "submission": submission_name(attempt["jobs"][local], token),
+              "backend": backend_identity(backend, name), "dependencies": dependencies}
+    fields["producers"] = attempt["producers"] if local == "gwflow_prepare" else {}
+    if waiting_for_completions:
+        fields["waiting_for_completions"] = waiting_for_completions
+    archive = f"admissions/{token}/intent.json"
+    outcome.submission = fields["submission"]
+    try:
+        with store.records(attempt).access(write=True):
+            store.publish(attempt, archive, "submission-intent", **fields)
+            store.publish(attempt, intent_path(attempt, local), "submission-intent", **fields)
+            intent = read_intent(store, attempt, local)
+        yield intent
+    except BaseException:
+        if not outcome.entered:
+            with store.records(attempt).access(write=True):
+                if not store.exists(attempt, archive):
+                    store.publish(attempt, archive, "submission-intent", **fields)
+                store.publish(attempt, f"admissions/{token}/rejected.json", "submission-rejected", **identity(fields))
+        raise
+
+
+class _AdmissionCall:
+    """Distinguish proven non-admission from potentially accepted backend calls."""
+
+    def __init__(self, backend, before_submit, accepted, outcome):
+        self.backend = backend
+        self.before_submit = before_submit
+        self.accepted = accepted
+        self.outcome = outcome
+
+    @property
+    def target_defaults(self):
+        return self.backend.target_defaults
+
+    @property
+    def working_dir(self):
+        return self.backend.working_dir
+
+    def submit(self, target, dependencies):
+        self.before_submit(dependencies)
+        self.outcome.entered = True
+        try:
+            result = self.backend.submit(target, dependencies)
+        except LocalSubmissionRejected:
+            self.outcome.entered = False
+            raise
+        self.outcome.confirmed = True
+        job_id = self.backend.get_tracked_id(target) if hasattr(self.backend, "get_tracked_id") else None
+        self.outcome.job_id = job_id
+        self.accepted(job_id)
+        return result
+
+
+def submit(store, attempt, intent, target, dependencies, backend, hashes, outcome, *, before_submit):
+    call = _AdmissionCall(backend, before_submit, lambda job_id: acknowledge(store, attempt, intent, job_id), outcome)
+    submit_backend(target, dependencies, call, hashes)
+    job_id = backend.get_tracked_id(target) if hasattr(backend, "get_tracked_id") else None
+    return JobObservation(outcome.local, "active", intent, job_id)
+
+
+def _job(store, attempt, local, workflow, intent):
+    finishing = local == "gwflow_complete"
+    preparing = local == "gwflow_prepare"
+    computing = not (finishing or preparing)
+    declaration = workflow._task_declarations[attempt["task"]]
+    command = [sys.executable, "-m", "gwflow.execution", str(store.owner_path),
+               attempt["task"], attempt["attempt"], "finish" if finishing else "prepare" if preparing else "execute", intent["admission"]]
+    if computing:
+        command.append(local)
+    options = ({**workflow.defaults, **workflow.completion_defaults} if finishing
+               else {**workflow.defaults, **workflow.preparation_defaults} if preparing
+               else declaration.targets[local].options)
+    kwargs = {}
+    if computing and declaration.targets[local].executor is not None:
+        kwargs["executor"] = declaration.targets[local].executor
+    elif workflow.executor is not None:
+        kwargs["executor"] = workflow.executor
+    # The backend must track the managed worker itself, not a shell that can
+    # die on cancellation while its child continues publishing checked work.
+    return Target(name=intent["submission"], inputs=[], outputs=[], options=dict(options),
+                  working_dir=workflow.working_dir, spec="exec " + shlex.join(command), **kwargs)
+
+
+def _log_aliases(working_dir, public_name, job_name):
+    # Keep the scheduler-directory aliases for direct filesystem access.
+    # Each workflow resolves CLI log requests from its own submission records.
+    for alias_path, job_path in zip(get_log_paths(working_dir, public_name),
+                                    get_log_paths(working_dir, job_name)):
+        with owned_files.directory(alias_path.parent, create=True) as logs:
+            if os.path.lexists(alias_path):
+                os.unlink(alias_path.name, dir_fd=logs)
+            os.symlink(os.path.relpath(job_path, alias_path.parent), alias_path.name, dir_fd=logs)
+            owned_files.sync_directory(logs)
+
+
+def _producer_dependencies(store, attempt, submitted, backend, ctx):
+    dependencies = []
+    for name in attempt["producers"]:
+        completion = submitted[name].get("gwflow_complete")
+        if completion is None or completion.submission is None:
+            raise WorkflowError(f"Producer {name} has no available Completion submission")
+        producer = store.producer_attempt(attempt, name)
+        activity_checks.require_inactive_history(store, producer, backend, ctx, before_submit=True)
+        active = producer_dependency(store, producer, completion, backend, ctx)
+        if active is not None:
+            tracking.restore_tracking(backend, ctx.backend, {name: active})
+            dependencies.append(Target(active.submission, [], [], {}))
+    return dependencies
+
+
+def _dependencies(attempt, local, observed):
+    dependencies, references = [], []
+    for previous in predecessors(attempt, local):
+        item = observed[previous]
+        references.append({"local": previous, **identity(item.intent)})
+        if item.state != "complete":
+            if item.job_id is None:
+                raise WorkflowError(f"Unresolved dependency submission: {item.submission}")
+            dependencies.append(Target(item.submission, [], [], {}))
+    return dependencies, references
+
+
+@dataclass
+class Admission:
+    """One dispatch session, including previously admitted producer jobs."""
+
+    store: object
+    workflow: object
+    ctx: object
+    backend: object
+    hashes: object
+    submitted: dict
+    needed_roots: set
+    finish_without_workspace: set
+
+    def admit(self, task, attempt, local, outcome, waiting_for):
+        def check_admission(dependencies):
+            # A continuation can acquire an earlier Submission when its new intent is published.
+            if task.action not in ("fresh", "initialize"):
+                activity_checks.require_inactive_history(
+                    self.store, attempt, self.backend, self.ctx, before_submit=True,
+                    check_finisher=local != "gwflow_complete")
+            producers = _producer_dependencies(self.store, attempt, self.submitted, self.backend, self.ctx)
+            if local == "gwflow_prepare" or "gwflow_prepare" not in task.pending:
+                dependencies[:0] = producers
+            self.store.require_submission_storage(
+                attempt, needs_workspace=task.name not in self.finish_without_workspace)
+
+        outcome.attempt = attempt["attempt"]
+        try:
+            self.store.validate_roots(required=self.needed_roots)
+            dependencies, references = _dependencies(attempt, local, self.submitted[task.name])
+            with submission_intent(self.store, attempt, local, references, self.backend, self.ctx.backend,
+                                   outcome, waiting_for_completions=waiting_for) as intent:
+                target = _job(self.store, attempt, local, self.workflow, intent)
+                _log_aliases(self.ctx.working_dir, f"{attempt['task']}__{local}", target.name)
+                return submit(self.store, attempt, intent, target, dependencies, self.backend, self.hashes,
+                              outcome, before_submit=check_admission)
+        except BaseException:
+            outcome.failed = True
+            raise

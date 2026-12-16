@@ -6,12 +6,12 @@ import sys
 
 from gwf.exceptions import WorkflowError
 
-from gwflow import admission as submission_records
-from gwflow.lifecycle import Store
+from gwflow.attempts import submission_records
+from gwflow.attempts.store import Store
 from gwflow.authoring.dependency_graph import target_dependencies
 from gwflow.authoring.shell_templates import Command
 from gwflow.execution import apptainer
-from gwflow.transfer import finish
+from gwflow.execution.install_results import finish
 from gwflow.execution.staging import prepare_descriptors, stage
 from gwflow.inputs.staging_layout import reference_key
 from gwflow.storage import owned_files

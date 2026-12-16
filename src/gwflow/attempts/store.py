@@ -1,32 +1,30 @@
 """Owned storage and persistent evidence for the managed Task lifecycle."""
 
-from contextlib import nullcontext
-from copy import deepcopy
-from dataclasses import dataclass, field
-import hashlib
 import json
 import os
+from contextlib import nullcontext
+from copy import deepcopy
 from pathlib import Path
 from uuid import uuid4
 
 from gwf.exceptions import WorkflowError
 from gwf.utils import is_valid_name
 
-from gwflow.storage import owned_files as _files
-from gwflow.inspection import observation_cache as _observations
-from gwflow.inputs import external_files as inputs
-from gwflow.inputs import staging_layout as staging
-from gwflow.attempts import records as _records
-from gwflow.attempts.identifiers import valid_identifier as _uuid
-from gwflow.authoring.shell_templates import shell
-from gwflow.authoring.dependency_graph import ordered_targets, producer_names, target_dependencies
-from gwflow.inputs.logical import valid_selections
+from gwflow.attempts import records as attempt_records
+from gwflow.attempts import submission_records
+from gwflow.attempts.identifiers import valid_identifier
+from gwflow.attempts.validation import (
+    definition_fingerprint,
+    execution_job_name,
+    valid_attempt,
+    valid_command,
+    valid_metadata,
+)
+from gwflow.authoring.dependency_graph import ordered_targets, target_dependencies
+from gwflow.inputs import external_files
+from gwflow.inspection import observation_cache
 from gwflow.inspection.errors import InspectionBlocker, ResultOwnershipConflict
-from gwflow.storage.relative_paths import relative_path, validate_destinations
-
-
-def execution_job_name(task, local, generation):
-    return f"{task}__{local}__{generation}"
+from gwflow.storage import owned_files
 
 
 def _overlap(left, right):
@@ -49,122 +47,6 @@ def _matches(record, kind, **identity):
             and all(record.get(key) == value for key, value in identity.items()))
 
 
-def _valid_metadata(observations, paths):
-    return (isinstance(observations, dict) and observations.keys() == set(paths)
-            and all(isinstance(value, dict) and type(value.get("size")) is int
-                    and value["size"] >= 0 and type(value.get("mtime_ns")) is int
-                    for value in observations.values()))
-
-
-def _fingerprint(structure, commands, tracking):
-    definition = {"structure": structure, "commands": commands if tracking else None}
-    return hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
-
-
-def valid_command(command, target, local):
-    try:
-        if "literal" in command:
-            return set(command) == {"literal"} and isinstance(command["literal"], str)
-        if set(command) != {"template", "bindings"}:
-            return False
-        shell(command["template"], **command["bindings"])
-        for binding in command["bindings"].values():
-            if set(binding) == {"external"} and binding["external"] in target["inputs"]:
-                continue
-            if set(binding) in ({"task", "output"}, {"logical_input"}) and binding in target["inputs"]:
-                continue
-            if (set(binding) != {"target", "file"} or not
-                    ((binding["target"] == local and binding["file"] in target["outputs"]) or binding in target["inputs"])):
-                return False
-        return True
-    except (KeyError, TypeError, ValueError, AttributeError, WorkflowError):
-        return False
-
-
-def _valid_attempt(attempt):
-    """Reject incomplete or incompatible records before using any stored paths."""
-    try:
-        structure, commands = attempt["structure"], attempt["commands"]
-        targets, retained = structure["targets"], structure["retained"]
-        if (not valid_selections(structure.get("logical_inputs", {}))
-                or not isinstance(structure["inputs"], list)
-                or any(not (isinstance(path, str) and Path(path).is_absolute()
-                            or isinstance(path, dict) and set(path) == {"task", "output"}
-                            and isinstance(path["task"], str) and is_valid_name(path["task"])
-                            and isinstance(path["output"], str) and path["output"])
-                       for path in structure["inputs"])
-                or not isinstance(attempt["producers"], dict) or set(attempt["producers"]) != set(producer_names(structure))
-                or attempt["task"] in attempt["producers"] or any(not _uuid(value) for value in attempt["producers"].values())
-                or not targets
-                or set(targets) != set(attempt["executions"]) or set(targets) != set(commands)
-                or set(attempt["jobs"]) != set(targets) | {"gwflow_prepare", "gwflow_complete"}
-                or not _uuid(attempt["preparation"]) or not _uuid(attempt["operation"]) or type(attempt["command_tracking"]) is not bool
-                or "repair_from" in attempt and (not _uuid(attempt["repair_from"]) or attempt["repair_from"] == attempt["operation"])
-                or type(attempt["managed_tmpdir"]) is not bool):
-            return False
-        for local, target in targets.items():
-            if (not isinstance(local, str) or not is_valid_name(local) or local.startswith("gwflow_")
-                    or not (target["image"] is None or isinstance(target["image"], str) and target["image"] in structure["inputs"])
-                    or not _uuid(attempt["executions"][local]) or not isinstance(target["inputs"], list)
-                    or any(not (reference in structure["inputs"]
-                               or isinstance(reference, dict) and set(reference) == {"logical_input"}
-                               and reference["logical_input"] in structure.get("logical_inputs", {})
-                               or isinstance(reference, dict) and set(reference) == {"target", "file"}
-                               and reference["target"] in targets and reference["file"] in targets[reference["target"]]["outputs"])
-                           for reference in target["inputs"])
-                    or not isinstance(target["outputs"], list) or not target["outputs"]
-                    or any(relative_path(path) != path for path in target["outputs"])
-                    or attempt["jobs"][local] != execution_job_name(attempt["task"], local, attempt["executions"][local])):
-                return False
-            validate_destinations(target["outputs"])
-            if not staging.valid_layout(target.get("staged", {}),
-                                        target["inputs"] if target["image"] is not None else [], target["outputs"]):
-                return False
-            if not valid_command(commands[local], target, local):
-                return False
-        for name, item in retained.items():
-            if (not isinstance(name, str) or not name or item["target"] not in targets
-                    or item["source"] not in targets[item["target"]]["outputs"]
-                    or relative_path(item["path"]) != item["path"]):
-                return False
-        ordered_targets(structure)
-        validate_destinations([item["path"] for item in retained.values()])
-        if attempt["jobs"]["gwflow_prepare"] != execution_job_name(attempt["task"], "gwflow_prepare", attempt["preparation"]):
-            return False
-        if attempt["jobs"]["gwflow_complete"] != execution_job_name(attempt["task"], "gwflow_complete", attempt["operation"]):
-            return False
-        expected = _fingerprint(structure, commands, attempt["command_tracking"])
-        return attempt["fingerprint"] == expected and relative_path(attempt["result_dir"]) == attempt["result_dir"]
-    except (KeyError, TypeError, ValueError, AttributeError, WorkflowError):
-        return False
-
-
-@dataclass
-class TaskObservation:
-    name: str
-    action: str
-    reason: str
-    structure: dict
-    commands: dict
-    attempt: dict | None = None
-    work_present: bool = False
-    submissions: dict = field(default_factory=dict)
-    superseded_submissions: list = field(default_factory=list)
-    replacement_submissions: list = field(default_factory=list)
-    pending: list = field(default_factory=list)
-    retry: list = field(default_factory=list)
-    consumers: dict = field(default_factory=dict)
-    removal: dict | None = None
-    compare_by_logical_identity: bool = False
-    # Presentation facts survive a later submission gate without changing the plan.
-    observations_available: bool = False
-    restart_required: bool = False
-    repeated_jobs: set[str] = field(default_factory=set)
-    input_changes: dict = field(default_factory=dict)
-    reason_details: list[str] | None = None
-    reason_code: str = "no_attempt"
-
-
 class Store:
     """Own locations, initialize attempts, and validate their durable evidence."""
 
@@ -179,13 +61,13 @@ class Store:
         self._validate_locations()
         self.root = book / "gwflow"
         self.owner_path = self.root / "owner.json"
-        self.owner = _files.read_json(self.owner_path)
+        self.owner = owned_files.read_json(self.owner_path)
         if self.owner is None:
-            if _files.exists(self.root):
-                with _files.directory(self.root) as fd:
+            if owned_files.exists(self.root):
+                with owned_files.directory(self.root) as fd:
                     if os.listdir(fd):
                         raise WorkflowError("Missing or malformed managed ownership evidence; legacy records are not adopted")
-        elif (not _matches(self.owner, "owner", task=None) or not _uuid(self.owner.get("owner"))
+        elif (not _matches(self.owner, "owner", task=None) or not valid_identifier(self.owner.get("owner"))
               or self.owner.get("working_dir") != str(self.working_dir)
               or self.owner.get("locations") != {key: str(path) for key, path in self.locations.items()}):
             raise WorkflowError("Managed ownership or recorded storage locations do not match; relocation/adoption is unsupported")
@@ -194,8 +76,8 @@ class Store:
                 pending = self.owner.get(f"{key}_recreation")
                 if pending is not None:
                     root = self.locations[key]
-                    if (not isinstance(pending, dict) or not _uuid(pending.get("operation"))
-                            or not _files.valid_identity(pending.get("identity"))
+                    if (not isinstance(pending, dict) or not valid_identifier(pending.get("operation"))
+                            or not owned_files.valid_identity(pending.get("identity"))
                             or pending.get("source") != str(root.with_name(f".{root.name}-gwflow-{pending['operation']}"))):
                         raise WorkflowError(f"Malformed {key}-root recreation evidence")
         self.validate_roots()
@@ -207,7 +89,7 @@ class Store:
 
     @classmethod
     def for_job(cls, owner_path):
-        owner = _files.read_json(Path(owner_path))
+        owner = owned_files.read_json(Path(owner_path))
         if not _matches(owner, "owner") or not isinstance(owner.get("locations"), dict):
             raise WorkflowError("Missing managed owner record")
         store = cls(owner["working_dir"], work_root=owner["locations"]["work"],
@@ -226,12 +108,12 @@ class Store:
             raise WorkflowError("Results staging must share the results filesystem; configure results_staging_root")
 
     def preserve_roots(self):
-        return _files.preserve_roots(self.locations[key] for key in ("work", "results", "staging"))
+        return owned_files.preserve_roots(self.locations[key] for key in ("work", "results", "staging"))
 
     def validate_roots(self, *, required=()):
         for key, path in self.locations.items():
-            if _files.exists(path):
-                with _files.directory(path):
+            if owned_files.exists(path):
+                with owned_files.directory(path):
                     pass
             elif key in required:
                 raise WorkflowError(f"Missing managed {key} root; restore storage access and rerun gwflow run")
@@ -240,53 +122,53 @@ class Store:
         self.validate_roots(required=("work", "results", "staging") if needs_workspace else ("results", "staging"))
         if needs_workspace:
             path = self.workspace(attempt)
-            if not _files.exists(path) or not _files.same_directory(_files.identity(path), self.workspace_identity(attempt)):
+            if not owned_files.exists(path) or not owned_files.same_directory(owned_files.identity(path), self.workspace_identity(attempt)):
                 raise WorkflowError(f"Task {attempt['task']} workspace is missing or changed; restore the recorded "
                                     "workspace or start a fresh attempt")
 
     def root_needs_recreation(self, key):
         return self.owner is not None and (self.owner.get(f"{key}_recreation") is not None
-                                          or not _files.exists(self.locations[key]))
+                                          or not owned_files.exists(self.locations[key]))
 
     def recreate_root(self, key, check_activity):
         """Install a durably identified empty root before any result invalidation."""
         self.validate_roots()
-        if _files.read_json(self.owner_path) != self.owner:
+        if owned_files.read_json(self.owner_path) != self.owner:
             raise WorkflowError(f"{key.capitalize()}-root recreation ownership evidence changed")
         root = self.locations[key]
         pending = self.owner.get(f"{key}_recreation")
         if pending is None:
-            if _files.exists(root):
+            if owned_files.exists(root):
                 raise WorkflowError(f"{key.capitalize()}-root recreation destination changed")
             operation = uuid4().hex
             source = root.with_name(f".{root.name}-gwflow-{operation}")
-            with _files.directory(source.parent, create=True) as parent:
+            with owned_files.directory(source.parent, create=True) as parent:
                 os.mkdir(source.name, dir_fd=parent)
-                _files.sync_directory(parent)
-            pending = {"operation": operation, "source": str(source), "identity": _files.identity(source)}
+                owned_files.sync_directory(parent)
+            pending = {"operation": operation, "source": str(source), "identity": owned_files.identity(source)}
             self.owner = {**self.owner, f"{key}_recreation": pending}
-            _files.publish(self.owner_path, self.owner)
+            owned_files.publish(self.owner_path, self.owner)
         check_activity(key)
         self._validate_locations()
         self.validate_roots()
-        if _files.read_json(self.owner_path) != self.owner:
+        if owned_files.read_json(self.owner_path) != self.owner:
             raise WorkflowError(f"{key.capitalize()}-root recreation ownership evidence changed")
         source = Path(pending["source"])
-        if not _files.exists(root):
-            if not _files.same_directory(_files.identity(source), pending["identity"]):
+        if not owned_files.exists(root):
+            if not owned_files.same_directory(owned_files.identity(source), pending["identity"]):
                 raise WorkflowError(f"{key.capitalize()}-root recreation staging ownership changed")
-            _files.commit_directory(source, root, expected=pending["identity"], exclusive=True)
-        if not _files.same_directory(_files.identity(root), pending["identity"]) or _files.exists(source):
+            owned_files.commit_directory(source, root, expected=pending["identity"], exclusive=True)
+        if not owned_files.same_directory(owned_files.identity(root), pending["identity"]) or owned_files.exists(source):
             raise WorkflowError(f"{key.capitalize()}-root recreation destination changed")
         del self.owner[f"{key}_recreation"]
-        _files.publish(self.owner_path, self.owner)
+        owned_files.publish(self.owner_path, self.owner)
         self.validate_roots()
 
     def _task_dir(self, name):
         return self.root / "owners" / self.owner["owner"] / "tasks" / name
 
     def records(self, attempt):
-        return _records.AttemptRecords(self._task_dir(attempt["task"]), {**attempt, **self.identity(attempt)})
+        return attempt_records.AttemptRecords(self._task_dir(attempt["task"]), {**attempt, **self.identity(attempt)})
 
     def workspace(self, attempt):
         return self.locations["work"] / attempt["task"] / attempt["attempt"]
@@ -294,7 +176,7 @@ class Store:
     def workspace_identity(self, attempt):
         ready = self.read(attempt, "ready.json", "ready")
         if (ready is None or ready.get("workspace") != str(self.workspace(attempt))
-                or not _files.valid_identity(ready.get("workspace_identity"))):
+                or not owned_files.valid_identity(ready.get("workspace_identity"))):
             raise WorkflowError("Missing or malformed workspace ownership evidence")
         return ready["workspace_identity"]
 
@@ -302,7 +184,7 @@ class Store:
         record = self.read(attempt, "cleanup.json", "cleanup")
         if record is None and not self.exists(attempt, "cleanup.json"):
             return None
-        if (record is None or not _uuid(record.get("cleanup")) or record.get("state") not in ("removing", "removed")
+        if (record is None or not valid_identifier(record.get("cleanup")) or record.get("state") not in ("removing", "removed")
                 or record.get("operation") != attempt["operation"] or record.get("executions") != attempt["executions"]
                 or not isinstance(record.get("directories"), dict)):
             raise WorkflowError("Missing or malformed cleanup evidence")
@@ -330,7 +212,7 @@ class Store:
         record = self.read(attempt, "staging.json", "staging-directory", operation=attempt["operation"])
         if record is None and not self.exists(attempt, "staging.json"):
             return None
-        if (record is None or not _uuid(record.get("allocation")) or not _files.valid_identity(record.get("identity"))
+        if (record is None or not valid_identifier(record.get("allocation")) or not owned_files.valid_identity(record.get("identity"))
                 or record.get("destination") != str(self.transfer_dir(attempt))
                 or record.get("source") != str(self.transfer_dir(attempt).with_name(".staging-" + record["allocation"]))):
             raise WorkflowError("Missing or malformed transfer staging ownership")
@@ -340,30 +222,30 @@ class Store:
         """Publish the directory's identity before installing its owned namespace."""
         destination = self.transfer_dir(attempt)
         record = self.staging_record(attempt)
-        if record is None or not _files.exists(destination) and not _files.exists(record["source"]):
-            if _files.exists(destination):
+        if record is None or not owned_files.exists(destination) and not owned_files.exists(record["source"]):
+            if owned_files.exists(destination):
                 raise WorkflowError("Unowned existing transfer staging directory")
             allocation = uuid4().hex
             source = destination.with_name(".staging-" + allocation)
-            with _files.directory(source.parent, create=True) as parent:
+            with owned_files.directory(source.parent, create=True) as parent:
                 os.mkdir(source.name, dir_fd=parent)
-                _files.sync_directory(parent)
+                owned_files.sync_directory(parent)
             self.publish(attempt, "staging.json", "staging-directory", operation=attempt["operation"],
-                         allocation=allocation, source=str(source), destination=str(destination), identity=_files.identity(source))
+                         allocation=allocation, source=str(source), destination=str(destination), identity=owned_files.identity(source))
             record = self.staging_record(attempt)
         source = Path(record["source"])
-        if _files.exists(destination):
-            if not _files.same_directory(_files.identity(destination), record["identity"]) or _files.exists(source):
+        if owned_files.exists(destination):
+            if not owned_files.same_directory(owned_files.identity(destination), record["identity"]) or owned_files.exists(source):
                 raise WorkflowError("Transfer staging directory ownership changed")
         else:
-            _files.commit_directory(source, destination, expected=record["identity"])
+            owned_files.commit_directory(source, destination, expected=record["identity"])
         return destination
 
-    @_records.observing
+    @attempt_records.observing
     def staging_directories(self, attempt):
         result = {}
         for operation in self.records(attempt).names("operations"):
-            if not _uuid(operation):
+            if not valid_identifier(operation):
                 raise WorkflowError("Malformed recorded transfer operation")
             record = self.staging_record({**attempt, "operation": operation})
             if record is not None:
@@ -375,11 +257,11 @@ class Store:
         record = self.read(attempt, "transfer.json", "transfer", operation=attempt["operation"])
         if record is None and not self.exists(attempt, "transfer.json"):
             return None
-        if (record is None or not _uuid(record.get("copy"))
+        if (record is None or not valid_identifier(record.get("copy"))
                 or record.get("staging") != str(self.transfer_dir(attempt) / record["copy"])
                 or record.get("destination") != str(self.result_dir(attempt))
-                or "replaces" not in record or record["replaces"] is not None and not _files.valid_identity(record["replaces"])
-                or not _files.valid_identity(record.get("staged_identity"))):
+                or "replaces" not in record or record["replaces"] is not None and not owned_files.valid_identity(record["replaces"])
+                or not owned_files.valid_identity(record.get("staged_identity"))):
             raise WorkflowError("Missing or malformed transfer ownership evidence")
         return record
 
@@ -387,11 +269,11 @@ class Store:
         record = self.read(attempt, "repair.json", "repair", operation=attempt["operation"])
         if "repair_from" not in attempt and record is None and not self.exists(attempt, "repair.json"):
             return None
-        if (record is None or not _uuid(record.get("previous")) or record["previous"] == attempt["operation"]
+        if (record is None or not valid_identifier(record.get("previous")) or record["previous"] == attempt["operation"]
                 or record["previous"] != attempt.get("repair_from")
                 or record.get("destination") != str(self.result_dir(attempt))
                 or "result_identity" not in record or "sources" not in record
-                or record["result_identity"] is not None and not _files.valid_identity(record["result_identity"])):
+                or record["result_identity"] is not None and not owned_files.valid_identity(record["result_identity"])):
             raise WorkflowError("Missing or malformed repair intent")
         return record
 
@@ -434,26 +316,26 @@ class Store:
             fields.setdefault("admission", self.runtime_admission)
         self.records(attempt).publish(filename, _record(kind, **self.identity(attempt), **fields), replace=replace)
 
-    @_observations.observation()
+    @observation_cache.observation()
     def current(self, name, result_dir):
         destination = self.locations["results"] / result_dir
         if self.owner is None:
-            if _files.exists(destination) or _files.exists(self.locations["work"] / name):
+            if owned_files.exists(destination) or owned_files.exists(self.locations["work"] / name):
                 raise WorkflowError(f"Unowned existing Task destination: {destination}")
             return None
         task_dir = self._task_dir(name)
-        current = _files.read_json(task_dir / "current.json")
+        current = owned_files.read_json(task_dir / "current.json")
         if current is None:
-            if (_files.exists(destination) or _files.exists(self.locations["work"] / name)
-                    or _files.exists(task_dir) and not self.unselected_initialization(name)):
+            if (owned_files.exists(destination) or owned_files.exists(self.locations["work"] / name)
+                    or owned_files.exists(task_dir) and not self.unselected_initialization(name)):
                 raise WorkflowError(f"Missing ownership/attempt evidence for Task {name!r}; existing files are not adopted")
             return None
         if (not _matches(current, "current", owner=self.owner["owner"], task=name)
-                or not _uuid(current.get("attempt"))):
+                or not valid_identifier(current.get("attempt"))):
             raise WorkflowError(f"Invalid current-attempt evidence for Task {name!r}")
         with self.records(current).access():
             attempt = self.read(current, "attempt.json", "attempt")
-            if attempt is None or not _valid_attempt(attempt):
+            if attempt is None or not valid_attempt(attempt):
                 raise WorkflowError(f"Missing, malformed or unsupported managed attempt for Task {name!r}; existing data is not adopted")
             if attempt.get("result_dir") != result_dir:
                 raise WorkflowError(f"Recorded Task results location changed for {name!r}")
@@ -464,16 +346,16 @@ class Store:
     def unselected_initialization(self, name):
         """Recognize abandoned owned plans, never completed work or submissions."""
         task_dir = self._task_dir(name)
-        if _files.exists(task_dir / "current.json") or _files.exists(self.locations["work"] / name):
+        if owned_files.exists(task_dir / "current.json") or owned_files.exists(self.locations["work"] / name):
             return False
-        if _files.initialization_entries(task_dir) != {"attempts"}:
+        if owned_files.initialization_entries(task_dir) != {"attempts"}:
             return False
-        attempts = _records.attempt_ids(task_dir)
-        if not attempts or any(not _uuid(value) for value in attempts):
+        attempts = attempt_records.attempt_ids(task_dir)
+        if not attempts or any(not valid_identifier(value) for value in attempts):
             return False
         for attempt_id in attempts:
             attempt = self.read({"task": name, "attempt": attempt_id}, "attempt.json", "attempt")
-            if attempt is None or not _valid_attempt(attempt) or _files.exists(self.result_dir(attempt)):
+            if attempt is None or not valid_attempt(attempt) or owned_files.exists(self.result_dir(attempt)):
                 return False
             for filename in self.records(attempt).names(initializing=True):
                 if filename == "initialization.json":
@@ -487,18 +369,18 @@ class Store:
     def input_baseline(self, attempt):
         record = self.read(attempt, "inputs.json", "inputs", preparation=attempt["preparation"])
         if (record is None or record.get("producers") != attempt["producers"]
-                or not inputs.valid(record.get("inputs"), self.input_paths(attempt))):
+                or not external_files.valid(record.get("inputs"), self.input_paths(attempt))):
             raise WorkflowError("Missing or malformed input preparation baseline")
         return record
 
-    @_observations.observation()
+    @observation_cache.observation()
     def recorded_current(self, name):
-        current = _files.read_json(self._task_dir(name) / "current.json")
+        current = owned_files.read_json(self._task_dir(name) / "current.json")
         if (not _matches(current, "current", owner=self.owner["owner"], task=name)
-                or not _uuid(current.get("attempt"))):
+                or not valid_identifier(current.get("attempt"))):
             raise WorkflowError(f"Missing selected producer attempt for Task {name!r}")
         record = self.read(current, "attempt.json", "attempt")
-        if record is None or not _valid_attempt(record):
+        if record is None or not valid_attempt(record):
             raise WorkflowError(f"Malformed selected attempt for Task {name!r}")
         return self.current(name, record["result_dir"])
 
@@ -506,9 +388,9 @@ class Store:
         if self.owner is None:
             return []
         root = self.root / "owners" / self.owner["owner"] / "tasks"
-        if not _files.exists(root):
+        if not owned_files.exists(root):
             return []
-        with _files.directory(root) as directory:
+        with owned_files.directory(root) as directory:
             recorded_names = sorted(os.listdir(directory))
         if any(not is_valid_name(name) for name in recorded_names):
             raise WorkflowError("Malformed recorded Task name")
@@ -518,11 +400,11 @@ class Store:
     def recorded_attempts(self, *, names=None):
         result = []
         for current in self.recorded_tasks(names=names):
-            for attempt_id in _records.attempt_ids(self._task_dir(current["task"])):
-                if not _uuid(attempt_id):
+            for attempt_id in attempt_records.attempt_ids(self._task_dir(current["task"])):
+                if not valid_identifier(attempt_id):
                     raise WorkflowError("Malformed recorded Task attempt")
                 attempt = self.read({"task": current["task"], "attempt": attempt_id}, "attempt.json", "attempt")
-                if attempt is None or not _valid_attempt(attempt):
+                if attempt is None or not valid_attempt(attempt):
                     raise WorkflowError("Missing or malformed recorded Task attempt")
                 result.append(attempt)
         return result
@@ -559,10 +441,10 @@ class Store:
 
     def input_paths(self, attempt):
         structure = attempt["structure"]
-        return [*inputs.external_paths(structure),
+        return [*external_files.external_paths(structure),
                 *(str(self.retained_path(attempt, ref)) for ref in structure["inputs"] if isinstance(ref, dict))]
 
-    @_observations.observation()
+    @observation_cache.observation()
     def require_producers(self, attempt):
         for _ in range(3):
             if self._producers_unchanged(attempt):
@@ -601,7 +483,7 @@ class Store:
         # Detect transitive changes made while another branch was inspected,
         # including benign publication that can be accepted on a fresh pass.
         for producer, version, observed in checked.values():
-            selected = _files.read_json(self._task_dir(producer["task"]) / "current.json")
+            selected = owned_files.read_json(self._task_dir(producer["task"]) / "current.json")
             if (not _matches(selected, "current", **self.identity(producer))
                     or self.records(producer).version() != version
                     or self._input_metadata(producer, include_logical=False) != observed):
@@ -622,11 +504,11 @@ class Store:
 
     def _input_metadata(self, attempt, *, include_logical=True):
         references = attempt["structure"]["inputs"]
-        observed = inputs.observe(inputs.external_paths(attempt["structure"], include_logical=include_logical), self.locations)
+        observed = external_files.observe(external_files.external_paths(attempt["structure"], include_logical=include_logical), self.locations)
         for reference in references:
             if isinstance(reference, dict):
                 path = self.retained_path(attempt, reference)
-                observed[str(path)] = {"resolved": str(path), **_files.metadata(path.parent, [path.name])[path.name]}
+                observed[str(path)] = {"resolved": str(path), **owned_files.metadata(path.parent, [path.name])[path.name]}
         return observed
 
     def check_inputs(self, attempt, *, include_logical=True):
@@ -692,19 +574,19 @@ class Store:
         self.records(attempt).publish("attempt.json", attempt)
         return attempt
 
-    @_records.observing
+    @attempt_records.observing
     def checked_target(self, attempt, local, *, check_files=True):
         record = self.read(attempt, f"executions/{attempt['executions'][local]}/success.json", "target-success",
                            execution=attempt["executions"][local], target=local)
         paths = attempt["structure"]["targets"][local]["outputs"]
-        if (record is None or not _valid_metadata(record.get("outputs"), paths)
+        if (record is None or not valid_metadata(record.get("outputs"), paths)
                 or record.get("dependencies") != self.execution(attempt, local)["dependencies"]):
             raise WorkflowError(f"Target {local!r} lacks checked success evidence")
-        if check_files and _files.metadata(self.execution_dir(attempt, local) / "committed", paths) != record["outputs"]:
+        if check_files and owned_files.metadata(self.execution_dir(attempt, local) / "committed", paths) != record["outputs"]:
             raise WorkflowError(f"Target {local!r} work metadata changed")
         return record
 
-    @_records.observing
+    @attempt_records.observing
     def source_evidence(self, attempt):
         sources = {}
         for local in attempt["executions"]:
@@ -716,16 +598,16 @@ class Store:
         """Explain missing or changed retained metadata without trusting file presence."""
         completion = self.read(attempt, "completion.json", "completion", operation=attempt["operation"])
         paths = [item["path"] for item in attempt["structure"]["retained"].values()]
-        if completion is None or not _valid_metadata(completion.get("outputs"), paths):
+        if completion is None or not valid_metadata(completion.get("outputs"), paths):
             return ["Completion has no valid retained metadata"]
         changes = []
         for relative in paths:
             path = self.result_dir(attempt) / relative
             try:
-                if not _files.exists(path):
+                if not owned_files.exists(path):
                     changes.append(f"missing retained output: {path}")
                     continue
-                observed = _files.metadata(self.result_dir(attempt), [relative])[relative]
+                observed = owned_files.metadata(self.result_dir(attempt), [relative])[relative]
                 previous = completion["outputs"][relative]
                 fields = [f"{key}: {previous[key]} -> {value}" for key, value in observed.items() if previous[key] != value]
                 if fields:
@@ -734,7 +616,7 @@ class Store:
                 changes.append(f"retained output unavailable: {path}: {error}")
         return changes
 
-    @_observations.observation()
+    @observation_cache.observation()
     def completed(self, attempt):
         self.check_inputs(attempt, include_logical=False)
         return self.completed_results(attempt)
@@ -745,15 +627,15 @@ class Store:
         # this attempt's own evidence is unchanged. Never nest attempt locks.
         with self.records(attempt).access():
             key = (self, json.dumps(attempt, sort_keys=True), self.records(attempt).version())
-            return _observations.reuse("completion", key, lambda: self._completion_records(attempt))
+            return observation_cache.reuse("completion", key, lambda: self._completion_records(attempt))
 
     def _completion_records(self, attempt):
         manifest = self.completion_manifest(attempt)
         return (manifest is not None
-                and _files.same_directory(manifest["staged_identity"], _files.identity(self.result_dir(attempt)))
-                and _files.metadata(self.result_dir(attempt), manifest["outputs"]) == manifest["outputs"])
+                and owned_files.same_directory(manifest["staged_identity"], owned_files.identity(self.result_dir(attempt)))
+                and owned_files.metadata(self.result_dir(attempt), manifest["outputs"]) == manifest["outputs"])
 
-    @_records.observing
+    @attempt_records.observing
     def completion_manifest(self, attempt):
         """Return checked Completion evidence independently of damage to the installed files."""
         operation = attempt["operation"]
@@ -765,13 +647,13 @@ class Store:
                 or completion.get("producers") != attempt["producers"]
                 or completion.get("outputs") != installed.get("outputs")
                 or installed.get("outputs") != manifest.get("outputs")
-                or not _valid_metadata(completion.get("outputs"), destinations)):
+                or not valid_metadata(completion.get("outputs"), destinations)):
             return None
         sources = self.source_evidence(attempt)
         if (manifest.get("sources") != sources
                 or manifest.get("retained") != attempt["structure"]["retained"]
                 or manifest.get("destination") != str(self.result_dir(attempt))
-                or not _files.valid_identity(manifest.get("staged_identity"))):
+                or not owned_files.valid_identity(manifest.get("staged_identity"))):
             return None
         return manifest
 
@@ -780,18 +662,16 @@ class Store:
             raise WorkflowError("Missing or malformed record compaction obligation")
 
     def compaction_succeeded(self, attempt, intent=None):
-        from . import admission
-
         with self.records(attempt).access() as state:
             self.check_compaction_obligation(attempt)
-            selected = admission.read_intent(self, attempt, "gwflow_complete")
+            selected = submission_records.read_intent(self, attempt, "gwflow_complete")
             if selected is None or intent is not None and intent != selected:
                 return False
             outcome = self.read(attempt, f"admissions/{selected['admission']}/outcome.json", "job-outcome",
-                                **admission.identity(selected), operation=attempt["operation"])
+                                **submission_records.identity(selected), operation=attempt["operation"])
             return (state.document["phase"] == "compacted" and outcome is not None
                     and outcome.get("state") == "complete" and outcome.get("compaction") is True
-                    and admission.slurm_completion_failure(self, attempt, selected) is None)
+                    and submission_records.slurm_completion_failure(self, attempt, selected) is None)
 
     def execution_ready(self, attempt):
         """Checked results alone cannot satisfy unfinished completion work."""
@@ -799,12 +679,11 @@ class Store:
 
     def compact(self, attempt, intent):
         """Publish completion-job success only after required record conversion."""
-        from . import admission
 
         def validate():
             self.validate_roots()
             if (self.current(attempt["task"], attempt["result_dir"]) != attempt
-                    or admission.read_intent(self, attempt, "gwflow_complete") != intent):
+                    or submission_records.read_intent(self, attempt, "gwflow_complete") != intent):
                 raise WorkflowError("Current attempt, operation or completion admission changed before compaction")
             if not self._completion_records(attempt):
                 raise WorkflowError("Record compaction requires checked Completion")
@@ -814,7 +693,7 @@ class Store:
         if not self.completed(attempt):
             raise WorkflowError("Record compaction requires checked Completion")
         name = f"admissions/{intent['admission']}/outcome.json"
-        fields = {**admission.identity(intent), "operation": attempt["operation"]}
+        fields = {**submission_records.identity(intent), "operation": attempt["operation"]}
         outcome = _record("job-outcome", **self.identity(attempt), **fields, state="complete", compaction=True)
         try:
             self.records(attempt).compact(name, outcome, validate=validate)
@@ -830,30 +709,30 @@ class Store:
 
     def result_removal(self, attempt):
         destination = self.result_dir(attempt)
-        if not _files.exists(destination):
+        if not owned_files.exists(destination):
             return None
         if self.read(attempt, "ready.json", "ready") is None:
             expected = self.initialization(attempt)["result_identity"]
-            if not _files.same_directory(expected, _files.identity(destination)):
+            if not owned_files.same_directory(expected, owned_files.identity(destination)):
                 raise WorkflowError(f"Previous results ownership changed during initialization: {destination}")
             return expected
         if not self.exists(attempt, "completion.json"):
             transfer = self.transfer_ownership(attempt)
-            if transfer is not None and any(_files.same_directory(_files.identity(destination), identity)
+            if transfer is not None and any(owned_files.same_directory(owned_files.identity(destination), identity)
                                             for identity in (transfer["staged_identity"], transfer["replaces"])):
-                return _files.identity(destination)
+                return owned_files.identity(destination)
             repair = self.repair_intent(attempt)
-            if repair is not None and _files.same_directory(repair["result_identity"], _files.identity(destination)):
+            if repair is not None and owned_files.same_directory(repair["result_identity"], owned_files.identity(destination)):
                 return repair["result_identity"]
         manifest = self.read(attempt, "manifest.json", "manifest", operation=attempt["operation"])
         if (manifest is None or manifest.get("destination") != str(destination)
                 or manifest.get("retained") != attempt["structure"]["retained"]
-                or not _valid_metadata(manifest.get("outputs"), [item["path"] for item in attempt["structure"]["retained"].values()])
+                or not valid_metadata(manifest.get("outputs"), [item["path"] for item in attempt["structure"]["retained"].values()])
                 or not isinstance(manifest.get("sources"), dict) or manifest["sources"].keys() != attempt["executions"].keys()
                 or any(not isinstance(source, dict) or source.get("execution") != attempt["executions"][local]
-                       or not _valid_metadata(source.get("outputs"), attempt["structure"]["targets"][local]["outputs"])
+                       or not valid_metadata(source.get("outputs"), attempt["structure"]["targets"][local]["outputs"])
                        for local, source in manifest["sources"].items())
-                or not _files.same_directory(manifest.get("staged_identity"), _files.identity(destination))):
+                or not owned_files.same_directory(manifest.get("staged_identity"), owned_files.identity(destination))):
             raise WorkflowError(f"Cannot establish ownership of previous results: {destination}")
         return manifest["staged_identity"]
 
@@ -861,9 +740,9 @@ class Store:
         record = self.read(attempt, "initialization.json", "initialization")
         if (record is None or not {"previous", "result_identity"} <= record.keys()
                 or record.get("destination") != str(self.result_dir(attempt))
-                or record.get("previous") is not None and not _uuid(record["previous"])
+                or record.get("previous") is not None and not valid_identifier(record["previous"])
                 or record.get("result_identity") is not None and
-                not _files.valid_identity(record["result_identity"])):
+                not owned_files.valid_identity(record["result_identity"])):
             raise WorkflowError("Missing or malformed Task initialization evidence")
         return record
 
@@ -872,7 +751,7 @@ class Store:
         if previous is None:
             return None
         record = self.read({"task": attempt["task"], "attempt": previous}, "attempt.json", "attempt")
-        if record is None or not _valid_attempt(record):
+        if record is None or not valid_attempt(record):
             raise WorkflowError("Missing previous-attempt evidence for initialization")
         return record
 
@@ -892,19 +771,19 @@ class Store:
             return attempt
         if self.exists(attempt, "admissions"):
             raise WorkflowError("Unready Task has submission evidence; initialization cannot remove results")
-        inputs.check_fresh_inputs(attempt["structure"], self.locations, refresh=True)
+        external_files.check_fresh_inputs(attempt["structure"], self.locations, refresh=True)
         self.validate_roots(required=("work", "results", "staging"))
         destination = self.result_dir(attempt)
-        if _files.exists(destination):
+        if owned_files.exists(destination):
             if record["result_identity"] is None:
                 raise WorkflowError("Unexpected unowned results appeared during initialization")
-            _files.remove_directory(destination, record["result_identity"])
-        _files.mkdir(self.workspace(attempt))
+            owned_files.remove_directory(destination, record["result_identity"])
+        owned_files.mkdir(self.workspace(attempt))
         for local in ordered_targets(attempt["structure"]):
             self.write_execution(attempt, local, attempt["commands"][local], tracking=attempt["command_tracking"])
         self.publish(attempt, "compaction.json", "compaction", operation=attempt["operation"])
         self.publish(attempt, "ready.json", "ready", workspace=str(self.workspace(attempt)),
-                     workspace_identity=_files.identity(self.workspace(attempt)))
+                     workspace_identity=owned_files.identity(self.workspace(attempt)))
         return attempt
 
     def select_fresh_attempt(self, observation, result_dir, *, tracking, managed_tmpdir, producers):
@@ -917,7 +796,7 @@ class Store:
         jobs = {local: execution_job_name(observation.name, local, execution) for local, execution in executions.items()}
         jobs["gwflow_prepare"] = execution_job_name(observation.name, "gwflow_prepare", preparation)
         jobs["gwflow_complete"] = execution_job_name(observation.name, "gwflow_complete", operation)
-        fingerprint = _fingerprint(observation.structure, observation.commands, tracking)
+        fingerprint = definition_fingerprint(observation.structure, observation.commands, tracking)
         attempt = _record("attempt", owner=self.owner["owner"], task=observation.name, attempt=attempt_id,
                           operation=operation, preparation=preparation, executions=executions, jobs=jobs, result_dir=result_dir,
                           structure=observation.structure, commands=observation.commands, producers=producers,
@@ -926,8 +805,8 @@ class Store:
         self.publish(attempt, "initialization.json", "initialization", destination=str(self.result_dir(attempt)),
                      previous=observation.attempt["attempt"] if observation.attempt else None,
                      result_identity=observation.removal)
-        inputs.check_representation_files(observation.structure, self.locations, refresh=True)
-        _files.publish(self._task_dir(observation.name) / "current.json",
+        external_files.check_representation_files(observation.structure, self.locations, refresh=True)
+        owned_files.publish(self._task_dir(observation.name) / "current.json",
                        _record("current", **self.identity(attempt)))
         return attempt
 
@@ -935,8 +814,8 @@ class Store:
         if self.owner is None:
             return default
         path = self.root / "scheduler.json"
-        record = _files.read_json(path)
-        if record is None and not _files.exists(path):
+        record = owned_files.read_json(path)
+        if record is None and not owned_files.exists(path):
             return default
         if (not _matches(record, "scheduler", owner=self.owner["owner"])
                 or not isinstance(record.get("directory"), str) or not Path(record["directory"]).is_absolute()):
@@ -950,7 +829,7 @@ class Store:
         directory = str(Path(scheduler_dir).resolve())
         if recorded is None:
             if claim:
-                _files.publish(self.root / "scheduler.json", _record("scheduler", owner=self.owner["owner"],
+                owned_files.publish(self.root / "scheduler.json", _record("scheduler", owner=self.owner["owner"],
                                                                     directory=directory), replace=False)
         elif recorded != directory:
             raise WorkflowError(f"Use a workflow file in the recorded scheduler directory: {recorded}")
@@ -967,29 +846,29 @@ class Store:
                         locations={key: str(path) for key, path in self.locations.items()})
         allocation = self.root.with_name(".gwflow-bootstrap-" + owner["owner"])
         try:
-            with _files.directory(allocation.parent, create=True) as parent:
+            with owned_files.directory(allocation.parent, create=True) as parent:
                 os.mkdir(allocation.name, dir_fd=parent)
-                _files.sync_directory(parent)
-            identity = _files.identity(allocation)
-            with _files.directory(allocation) as source:
-                if not _files.same_directory({"inode": os.fstat(source).st_ino}, identity):
+                owned_files.sync_directory(parent)
+            identity = owned_files.identity(allocation)
+            with owned_files.directory(allocation) as source:
+                if not owned_files.same_directory({"inode": os.fstat(source).st_ino}, identity):
                     raise WorkflowError("Managed storage allocation changed during initialization")
-                _files.publish(allocation / "owner.json", owner, replace=False, parent_directory=nullcontext(source))
-                if not _files.same_directory(_files.identity(allocation), identity):
+                owned_files.publish(allocation / "owner.json", owner, replace=False, parent_directory=nullcontext(source))
+                if not owned_files.same_directory(owned_files.identity(allocation), identity):
                     raise WorkflowError("Managed storage allocation changed during initialization")
-                with _files.directory(self.root, create=True) as destination:
+                with owned_files.directory(self.root, create=True) as destination:
                     if os.listdir(destination):
                         raise WorkflowError("Managed storage appeared during initialization; existing files are not adopted")
                     # A no-clobber link exposes only the complete, synchronized file.
                     os.link("owner.json", "owner.json", src_dir_fd=source, dst_dir_fd=destination,
                             follow_symlinks=False)
-                    if not _files.same_directory({"inode": os.fstat(destination).st_ino}, _files.identity(self.root)):
+                    if not owned_files.same_directory({"inode": os.fstat(destination).st_ino}, owned_files.identity(self.root)):
                         raise WorkflowError("Managed storage directory changed during initialization")
-                    _files.sync_directory(destination)
+                    owned_files.sync_directory(destination)
             self.owner = owner
-            _files.remove_directory(allocation, identity)
+            owned_files.remove_directory(allocation, identity)
             for path in self.locations.values():
-                _files.mkdir(path)
+                owned_files.mkdir(path)
             self.validate_roots()
         except OSError as exc:
             raise WorkflowError(f"Managed storage initialization failed: {exc}. "
@@ -1004,18 +883,18 @@ class Store:
         """
         task_dir = self._task_dir(attempt["task"])
         allocation = task_dir.parent.parent / (".initializing-" + attempt["attempt"])
-        with _files.directory(allocation.parent, create=True) as parent:
+        with owned_files.directory(allocation.parent, create=True) as parent:
             os.mkdir(allocation.name, dir_fd=parent)
-            _files.sync_directory(parent)
-        identity = _files.identity(allocation)
+            owned_files.sync_directory(parent)
+        identity = owned_files.identity(allocation)
         staged_task = allocation / "tasks" / attempt["task"]
-        records = _records.AttemptRecords(staged_task, attempt)
+        records = attempt_records.AttemptRecords(staged_task, attempt)
         records.initialize()
         records.publish("attempt.json", attempt)
-        if _files.exists(task_dir):
-            _files.commit_directory(staged_task / "attempts" / attempt["attempt"],
+        if owned_files.exists(task_dir):
+            owned_files.commit_directory(staged_task / "attempts" / attempt["attempt"],
                                     task_dir / "attempts" / attempt["attempt"])
         else:
             # Installing the first Task must not expose an empty Task directory.
-            _files.commit_directory(staged_task, task_dir)
-        _files.remove_directory(allocation, identity)
+            owned_files.commit_directory(staged_task, task_dir)
+        owned_files.remove_directory(allocation, identity)

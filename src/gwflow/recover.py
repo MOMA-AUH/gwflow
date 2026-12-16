@@ -6,14 +6,14 @@ import click
 from gwf.core import pass_context
 from gwf.exceptions import WorkflowError
 
-from . import admission
+from gwflow.submissions import recovery
 from gwflow.backends.factory import create_backend
 from gwflow.display.activity import activity
 from .diagnostics import report_error
 from gwflow.storage.submission_lock import submission_guard as _submission_guard
 from ._frontend import load_workflow
 from gwflow.backends.observation_deadline import observation_deadline
-from .lifecycle import Store
+from gwflow.attempts.store import Store
 from .presentation import Report
 
 
@@ -54,7 +54,7 @@ def recover(ctx, task):
                     report_error(error, f"Observing Task {task}")
                     unavailable = str(error)
                     backend = None
-                outcomes.extend(admission.resolve_submissions(store, attempt, backend, ctx))
+                outcomes.extend(recovery.resolve_submissions(store, attempt, backend, ctx))
         except BaseException:
             interrupted = True
             raise

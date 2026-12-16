@@ -152,7 +152,7 @@ if options.get("device_offset"):
         return observe
     os.stat, os.fstat = shifted_stat(os.stat), shifted_stat(os.fstat)
 if options.get("gate_before_compaction"):
-    from gwflow.lifecycle import Store
+    from gwflow.attempts.store import Store
     original_compact = Store.compact
 
     def gated_compact(store, attempt, intent):
@@ -170,7 +170,7 @@ if "execution_path" in options:
 def published_record(frame, event, arg):
     # Pause after the logical publication releases its attempt lock. Crash
     # injection above still interrupts the actual filesystem operations.
-    if (event == "return" and frame.f_globals.get("__name__") == "gwflow.lifecycle"
+    if (event == "return" and frame.f_globals.get("__name__") == "gwflow.attempts.store"
             and frame.f_code.co_name == "publish"):
         filename = frame.f_locals["filename"]
         if filename == "inputs.json" and options.get("gate_after_baseline"):

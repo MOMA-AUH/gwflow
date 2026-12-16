@@ -9,7 +9,7 @@ import time
 
 from gwflow.cli import main
 from gwflow.storage import owned_files
-from gwflow.lifecycle import Store
+from gwflow.attempts.store import Store
 
 
 work, phase, task = Path(sys.argv[1]), sys.argv[2], sys.argv[3]

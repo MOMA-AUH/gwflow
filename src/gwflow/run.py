@@ -5,10 +5,10 @@ from gwf.core import pass_context
 
 from gwflow.storage.submission_lock import submission_guard as _submission_guard
 from ._frontend import load_workflow
-from .admission import SubmissionOutcome
-from .planning import plan_workflow
+from gwflow.submissions.admission import SubmissionOutcome
+from gwflow.planning.inspection import plan_workflow
 from .presentation import Report, output_options, selected_rows
-from .submission import submit_plan
+from gwflow.execution.dispatch import submit_plan
 
 
 @output_options

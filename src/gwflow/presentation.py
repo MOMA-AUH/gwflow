@@ -19,7 +19,7 @@ from rich.text import Text
 from gwflow.reports.task_details import blockage_line, condition, task_details
 from gwflow.display.activity import activity, live_report
 from gwflow.authoring.dependency_graph import ordered_targets, producer_names
-from .lifecycle import TaskObservation
+from gwflow.planning.plan import TaskObservation
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.display.progress import progress_bar, progress_display
 from gwflow.display.states import STATE_STYLES as _VISUALS
