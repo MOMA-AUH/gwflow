@@ -26,7 +26,7 @@ from gwflow.browser.widgets import (
     task_summary,
 )
 from gwflow.display.progress import progress_display
-from gwflow.presentation import ACTIVE
+from gwflow.reports.task_status import ACTIVE
 
 
 class GroupsView(BrowserView):

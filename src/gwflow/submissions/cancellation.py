@@ -19,7 +19,7 @@ from gwflow.authoring.dependency_graph import ordered_targets
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.backends.local import ManagedLocalOps
 from gwflow.backends.slurm import ManagedSlurmOps
-from gwflow.diagnostics import report_error
+from gwflow.display.diagnostics import report_error
 from gwflow.inspection import observation_cache
 from gwflow.submissions.observations import (
     JobObservation,

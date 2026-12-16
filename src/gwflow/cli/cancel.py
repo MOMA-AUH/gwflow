@@ -7,17 +7,19 @@ import click
 from gwf.backends import BackendStatus
 from gwf.core import pass_context
 
-from gwflow.inspection import observation_cache as _observations
-from gwflow.submissions import cancellation, observations as job_observations
-from gwflow.backends.factory import create_backend
-from gwflow.display.activity import activity
-from .diagnostics import report_error
-from gwflow.storage.submission_lock import submission_guard as _submission_guard
-from ._frontend import load_workflow
-from gwflow.backends.slurm_observations import is_slurm_job_id
 from gwflow.attempts.store import Store
-from .presentation import Report, output_options
+from gwflow.backends.factory import create_backend
+from gwflow.backends.slurm_observations import is_slurm_job_id
+from gwflow.cli.options import output_options
+from gwflow.cli.workflow_loading import load_workflow
+from gwflow.display.activity import activity
+from gwflow.display.diagnostics import report_error
+from gwflow.inspection import observation_cache
 from gwflow.planning.selection import task_selection
+from gwflow.reports.operation_receipts import OperationReceipts
+from gwflow.storage.submission_lock import submission_guard
+from gwflow.submissions import cancellation
+from gwflow.submissions import observations as job_observations
 
 
 @dataclass
@@ -70,7 +72,7 @@ def cancel(ctx, selectors, dry_run, details, plain):
     workflow = load_workflow(ctx)
     errors = 0
     try:
-        with _submission_guard(ctx.working_dir, workflow.working_dir):
+        with submission_guard(ctx.working_dir, workflow.working_dir):
             store = Store.for_workflow(workflow)
             attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
             selected = task_selection(set(workflow._task_declarations) | set(attempts), selectors)
@@ -80,7 +82,7 @@ def cancel(ctx, selectors, dry_run, details, plain):
             totals = {}
             interrupted = False
             try:
-                with activity("Waiting for scheduler..."), connection as backend, _observations.observation():
+                with activity("Waiting for scheduler..."), connection as backend, observation_cache.observation():
                     for name in sorted(selected):
                         attempt = attempts.get(name)
                         outcomes = outcomes_by_task[name] = []
@@ -93,7 +95,7 @@ def cancel(ctx, selectors, dry_run, details, plain):
                 interrupted = True
                 raise
             finally:
-                report = Report(store, plain=plain)
+                report = OperationReceipts(store, plain=plain)
                 for name, outcomes in outcomes_by_task.items():
                     attempt = attempts.get(name)
                     removed = "; no longer declared" if name not in workflow._task_declarations else ""

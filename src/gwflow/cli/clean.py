@@ -4,15 +4,15 @@ import click
 from gwf.core import pass_context
 from gwf.exceptions import WorkflowError
 
-from gwflow.execution import cleanup_eligibility, work_cleanup
-from gwflow.backends.factory import create_backend
-from gwflow.display.activity import activity
-from gwflow.storage.submission_lock import submission_guard as _submission_guard
-from ._frontend import load_workflow
-from gwflow.authoring.declarations import declarations
 from gwflow.attempts.store import Store
-from .presentation import Report
+from gwflow.authoring.declarations import declarations
+from gwflow.backends.factory import create_backend
+from gwflow.cli.workflow_loading import load_workflow
+from gwflow.display.activity import activity
+from gwflow.execution import cleanup_eligibility, work_cleanup
 from gwflow.planning.selection import task_selection
+from gwflow.reports.operation_receipts import OperationReceipts
+from gwflow.storage.submission_lock import submission_guard
 
 
 @click.command("clean")
@@ -31,7 +31,7 @@ def clean_work(ctx, selectors, delete, attempt_ids, plain):
     if selectors and attempt_ids:
         raise WorkflowError("Cannot combine Task selectors and --attempt")
     workflow = load_workflow(ctx)
-    with _submission_guard(ctx.working_dir, workflow.working_dir):
+    with submission_guard(ctx.working_dir, workflow.working_dir):
         store = Store.for_workflow(workflow)
         for name, declaration in workflow._task_declarations.items():
             declarations(declaration, store, workflow)
@@ -68,4 +68,4 @@ def clean_work(ctx, selectors, delete, attempt_ids, plain):
                 for item in observations:
                     if item.action == "eligible":
                         item.action, item.reason = "not_processed", "eligible work was not processed"
-            Report(store, plain=plain).cleanup(observations, selected_names, delete=delete, interrupted=interrupted)
+            OperationReceipts(store, plain=plain).cleanup(observations, selected_names, delete=delete, interrupted=interrupted)

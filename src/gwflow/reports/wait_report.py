@@ -1,8 +1,8 @@
 """Compact waiting observations on stderr, with a live terminal view."""
 
-from contextlib import nullcontext
 import os
 import sys
+from contextlib import nullcontext
 
 import click
 from rich.console import Console, Group
@@ -10,8 +10,8 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from .presentation import _VISUALS
 from gwflow.display.progress import progress_display
+from gwflow.display.states import STATE_STYLES
 from gwflow.display.terminal import supports_decoration
 
 
@@ -22,6 +22,7 @@ class WaitReport:
         self.decorated = supports_decoration(sys.stderr)
         self.tasks = []
         self.previous = {}
+        self.scheduler_errors = []
         self.phase = 'Inspecting workflow...'
 
     def live(self):
@@ -32,11 +33,20 @@ class WaitReport:
     def render(self):
         table = Table.grid(padding=(0, 2))
         for task in self.tasks:
-            icon, style = _VISUALS[task['state']]
+            icon, style = STATE_STYLES[task['state']]
             table.add_row(Text(task['name']), Text(f"{icon} {task['state']}", style=style),
                           progress_display(task['completed'], task['total'], width=10),
                           Text('' if task['routine'] else task['detail']))
         return Group(Text(self.phase, style='dim'), table)
+
+    def scheduler_status(self, errors):
+        if errors == self.scheduler_errors:
+            return
+        if errors:
+            self.message('Scheduler unavailable; current job states are unavailable: ' + '; '.join(errors))
+        else:
+            self.message('Scheduler observations recovered.')
+        self.scheduler_errors = errors
 
     def update(self, tasks):
         self.tasks = tasks

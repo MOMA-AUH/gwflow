@@ -75,7 +75,7 @@ class Probe:
                         or module == "gwf.backends.slurm" and name == "get_job_states"
                         or module == "state_backend" and name == "status"):
                     self.counts[phase]["scheduler_requests"] += 1
-            elif module == "gwflow.presentation":
+            elif module.startswith("gwflow.reports."):
                 phase = "rendering"
             elif module == "gwflow.inputs.image_cache" and name == "_pull":
                 phase = "image_acquisition"

@@ -1,21 +1,29 @@
 """Acquire serializable status observations in a disposable CLI process."""
 
-from contextlib import redirect_stdout
 import io
 import json
-from pathlib import Path
 import time
+from pathlib import Path
 
 import click
 from gwf.core import pass_context
 
-from gwflow.storage.submission_lock import submission_guard as _submission_guard
-from ._frontend import load_workflow
+from gwflow.cli.options import command_hints
+from gwflow.cli.status import status_selection
+from gwflow.cli.workflow_loading import load_workflow
 from gwflow.display.activity import observe_activity
-from gwflow.submissions.log_paths import submission_log_paths
 from gwflow.planning.inspection import plan_workflow
-from .presentation import NEXT_ACTIONS, Report, observed_job_state, plan_reason, selected_rows, task_groups, task_order
-from .status import status_selection
+from gwflow.reports.static_status import Report
+from gwflow.reports.task_status import (
+    NEXT_ACTIONS,
+    observed_job_state,
+    plan_reason,
+    selected_rows,
+    task_groups,
+    task_order,
+)
+from gwflow.storage.submission_lock import submission_guard
+from gwflow.submissions.log_paths import submission_log_paths
 
 
 @click.command(name="status")
@@ -35,10 +43,11 @@ def capture(ctx, destination, selectors):
 
 def capture_snapshot(ctx, destination, selectors):
     workflow = load_workflow(ctx, cache_parent=destination.parent)
-    with _submission_guard(ctx.working_dir, workflow.working_dir):
-        names = status_selection(workflow, selectors)
+    with submission_guard(ctx.working_dir, workflow.working_dir):
+        hints = command_hints()
+        names = status_selection(workflow, selectors, hints)
         plan = plan_workflow(workflow, ctx, selectors=names)
-        rows = selected_rows(workflow, plan, names=names)
+        rows = selected_rows(workflow, plan, names=names, hints=hints)
         scheduler_dir = plan.store.recorded_scheduler_directory(default=ctx.working_dir)
         tasks = []
         for row in rows:
@@ -62,8 +71,9 @@ def capture_snapshot(ctx, destination, selectors):
                           "fresh_attempt_required": task.action == 'fresh',
                           "previous_results": str(plan.store.result_dir(task.attempt))
                           if task.restart_required and task.removal is not None else None})
-        with redirect_stdout(io.StringIO()) as notices:
-            Report(plan.store, plain=True).workflow_notices(task_order(workflow, plan), rows, include_reasons=True)
+        notices = io.StringIO()
+        report = Report(plan.store, plain=True, hints=hints, stream=notices)
+        report.workflow_notices(task_order(workflow, plan), rows, include_reasons=True)
         snapshot = {
             "finished": time.time(),
             "storage": {"scheduler_dir": str(ctx.working_dir), "working_dir": str(plan.store.working_dir),
@@ -81,6 +91,6 @@ def capture_snapshot(ctx, destination, selectors):
 
 
 if __name__ == "__main__":
-    from .cli import inspection_main
+    from gwflow.cli import inspection_main
 
     inspection_main(capture)

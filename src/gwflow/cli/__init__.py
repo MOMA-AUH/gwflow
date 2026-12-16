@@ -1,13 +1,13 @@
 """The dedicated managed-workflow executable, using gwf's backend services."""
 
-from contextlib import ExitStack, nullcontext
-from importlib.metadata import entry_points, version
 import logging
 import os
 import signal
-from pathlib import Path
 import sys
 import time
+from contextlib import ExitStack, nullcontext
+from importlib.metadata import entry_points, version
+from pathlib import Path
 
 import click
 from gwf.backends import guess_backend
@@ -16,16 +16,17 @@ from gwf.plugins.config import config
 from gwf.utils import find_workflow
 
 from gwflow.authoring.managed_context import ManagedContext
+from gwflow.cli.cancel import cancel
+from gwflow.cli.clean import clean_work
+from gwflow.cli.command_group import CommandGroup
+from gwflow.cli.logs import logs
+from gwflow.cli.recover import recover
+from gwflow.cli.run import run
+from gwflow.cli.status import status
+from gwflow.cli.wait import wait
+from gwflow.cli.workers import workers
 from gwflow.display.activity import DiagnosticHandler
-from .cancel import cancel
-from .clean_work import clean_work
-from .diagnostics import CommandGroup, diagnostics_on_stderr
-from .logs import logs
-from .recover import recover
-from .run import run
-from .status import status
-from .workers import workers
-from .wait import wait
+from gwflow.display.diagnostics import diagnostics_on_stderr
 
 
 @click.group(cls=CommandGroup)

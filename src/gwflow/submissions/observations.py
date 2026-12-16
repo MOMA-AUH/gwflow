@@ -38,7 +38,7 @@ from gwflow.backends.observation_deadline import observation_deadline
 from gwflow.backends.slurm import ManagedSlurmOps
 from gwflow.backends.slurm_observations import SlurmIdentityUnresolved, SlurmSubmissionAbsent
 from gwflow.display.activity import activity as report_activity
-from gwflow.diagnostics import report_error
+from gwflow.display.diagnostics import report_error
 from gwflow.inspection import observation_cache
 from gwflow.inspection.errors import InspectionBlocker
 

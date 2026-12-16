@@ -3,12 +3,15 @@
 import click
 from gwf.core import pass_context
 
-from gwflow.storage.submission_lock import submission_guard as _submission_guard
-from ._frontend import load_workflow
-from gwflow.submissions.admission import SubmissionOutcome
-from gwflow.planning.inspection import plan_workflow
-from .presentation import Report, output_options, selected_rows
+from gwflow.cli.options import command_hints, output_options
+from gwflow.cli.workflow_loading import load_workflow
 from gwflow.execution.dispatch import submit_plan
+from gwflow.planning.inspection import plan_workflow
+from gwflow.reports.operation_receipts import OperationReceipts
+from gwflow.reports.static_status import Report
+from gwflow.reports.task_status import selected_rows
+from gwflow.storage.submission_lock import submission_guard
+from gwflow.submissions.admission import SubmissionOutcome
 
 
 @output_options
@@ -26,11 +29,13 @@ def run(ctx, selectors, dry_run, force, details, plain):
     in the default report.
     """
     workflow = load_workflow(ctx)
-    with _submission_guard(ctx.working_dir, workflow.working_dir):
+    with submission_guard(ctx.working_dir, workflow.working_dir):
         plan = plan_workflow(workflow, ctx, selectors=selectors, force=force, command="run")
-        report = Report(plan.store, plain=plain)
-        report.plan(plan, selected_rows(workflow, plan), scheduler_dir=ctx.working_dir,
+        hints = command_hints()
+        report = Report(plan.store, plain=plain, hints=hints)
+        report.plan(plan, selected_rows(workflow, plan, hints=hints), scheduler_dir=ctx.working_dir,
                     expand=details, preview=dry_run)
+        receipts = OperationReceipts(plan.store, plain=plain, hints=hints)
         outcomes = {(task.name, local): SubmissionOutcome(task.name, local)
                     for task in plan.tasks for local in task.pending}
         try:
@@ -38,7 +43,7 @@ def run(ctx, selectors, dry_run, force, details, plain):
                         progress=report.submission_progress(outcomes.values()))
         except BaseException:
             if not dry_run and not plan.blocked:
-                report.submissions(outcomes.values(), interrupted=True, details=details)
+                receipts.submissions(outcomes.values(), interrupted=True, details=details)
             raise
         if not dry_run:
-            report.submissions(outcomes.values(), details=details)
+            receipts.submissions(outcomes.values(), details=details)

@@ -7,13 +7,13 @@ import click
 from gwf.core import pass_context
 from gwf.exceptions import WorkflowError
 
+from gwflow.cli.workflow_loading import load_workflow
 from gwflow.display.activity import observe_activity
-from gwflow.submissions.observations import waiting_observations
-from gwflow.storage.submission_lock import submission_guard as _submission_guard
-from ._frontend import load_workflow
-from gwflow.planning.next_action import definition_change, input_metadata_changes
 from gwflow.planning.inspection import plan_workflow
-from .presentation import task_row
+from gwflow.planning.next_action import definition_change, input_metadata_changes
+from gwflow.reports.task_status import task_row
+from gwflow.storage.submission_lock import submission_guard
+from gwflow.submissions.observations import waiting_observations
 
 
 @click.command(name='wait-snapshot')
@@ -45,7 +45,7 @@ def capture_snapshot(ctx, destination, selectors):
         if missing:
             raise WorkflowError("Awaited Tasks removed: " + ", ".join(sorted(missing)))
         selectors = tuple(awaited)
-    with _submission_guard(ctx.working_dir, workflow.working_dir), waiting_observations() as scheduler_errors:
+    with submission_guard(ctx.working_dir, workflow.working_dir), waiting_observations() as scheduler_errors:
         plan = plan_workflow(workflow, ctx, selectors=selectors, command="wait")
         observations = {task.name: task for task in plan.tasks}
         for task in plan.tasks:
@@ -98,6 +98,6 @@ def observe_task(task):
 
 
 if __name__ == "__main__":
-    from .cli import inspection_main
+    from gwflow.cli import inspection_main
 
     inspection_main(capture)

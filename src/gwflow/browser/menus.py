@@ -7,7 +7,7 @@ from textual.screen import Screen
 from textual.widgets import Input, SelectionList, Static
 
 from gwflow.browser.widgets import BrowserView, FilterList, InspectionStatus, Shortcuts, VimScroll, state_text
-from gwflow.presentation import STATES
+from gwflow.reports.task_status import STATES
 
 
 class HelpView(BrowserView):

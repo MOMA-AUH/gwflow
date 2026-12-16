@@ -9,7 +9,7 @@ from gwf.exceptions import WorkflowError
 
 from gwflow.attempts.submission_records import identity, read_intent, read_recovery, recovery_path
 from gwflow.authoring.workflow import lifecycle_jobs
-from gwflow.diagnostics import report_error
+from gwflow.display.diagnostics import report_error
 from gwflow.inspection import observation_cache
 from gwflow.submissions.activity_checks import replacement_attempts, replacement_observations
 from gwflow.submissions.observations import (

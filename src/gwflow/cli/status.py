@@ -1,20 +1,23 @@
 """Compact managed Task status."""
 
-from fnmatch import fnmatchcase
 import os
 import shlex
 import sys
+from fnmatch import fnmatchcase
 
 import click
 from gwf.core import pass_context
 
-from gwflow.storage.submission_lock import submission_guard as _submission_guard
-from ._frontend import load_workflow
-from gwflow.planning.inspection import plan_workflow
-from .presentation import STATES, Report, inspection_command, output_options, selected_rows, task_groups, task_order
-from gwflow.planning.selection import task_selection
-from .status_json import StatusCommand, status_document
+from gwflow.cli.options import command_hints, output_options
+from gwflow.cli.status_errors import StatusCommand
+from gwflow.cli.workflow_loading import load_workflow
 from gwflow.display.terminal import supports_decoration, supports_keyboard
+from gwflow.planning.inspection import plan_workflow
+from gwflow.planning.selection import task_selection
+from gwflow.reports.static_status import Report
+from gwflow.reports.status_json import status_document
+from gwflow.reports.task_status import STATES, selected_rows, task_groups, task_order
+from gwflow.storage.submission_lock import submission_guard
 
 
 class _StatusChoice(click.Choice):
@@ -22,7 +25,7 @@ class _StatusChoice(click.Choice):
         return super().convert("canceled" if value == "cancelled" else value, param, ctx)
 
 
-def status_selection(workflow, selectors):
+def status_selection(workflow, selectors, inspection_command):
     """Explain display labels without adding a group-selector language."""
     names = workflow._task_declarations
     try:
@@ -68,12 +71,13 @@ def status(ctx, selectors, statuses, details, plain, static_report, json_report)
         click.echo("Terminal too small for interactive status (minimum 40 × 12); using plain static output.", err=True)
         plain = True
         click.get_current_context().params["plain"] = True
+    inspection_command = command_hints()
     workflow = load_workflow(ctx)
-    with _submission_guard(ctx.working_dir, workflow.working_dir, waiting_message="Waiting for frontend submission bookkeeping..."):
-        names = status_selection(workflow, selectors)
+    with submission_guard(ctx.working_dir, workflow.working_dir, waiting_message="Waiting for frontend submission bookkeeping..."):
+        names = status_selection(workflow, selectors, inspection_command)
         plan = plan_workflow(workflow, ctx, selectors=names)
-        report = Report(plan.store, plain=plain)
-        selected = selected_rows(workflow, plan, names=names)
+        report = Report(plan.store, plain=plain, hints=inspection_command)
+        selected = selected_rows(workflow, plan, names=names, hints=inspection_command)
         rows = [row for row in selected if not statuses or row.state in statuses]
         if json_report:
             return status_document(rows, task_order(workflow, plan), details=details)

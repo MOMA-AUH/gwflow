@@ -8,7 +8,7 @@ from textual.containers import Vertical
 from textual.widgets import Collapsible, Static
 
 from gwflow.browser.widgets import VimScroll
-from gwflow.presentation import format_reason
+from gwflow.reports.task_status import format_reason
 
 
 class TaskReason(Vertical):

@@ -1,13 +1,14 @@
-"""Coordinate frontend operations until their bookkeeping is saved."""
+"""Load the selected managed workflow from fresh source."""
 
-from contextlib import contextmanager
-from pathlib import Path
 import sys
 import tempfile
+from contextlib import contextmanager
+from pathlib import Path
 
 from gwf import Workflow as GwfWorkflow
 from gwf.exceptions import WorkflowError
 
+from gwflow.authoring.workflow import Workflow
 from gwflow.display.activity import activity
 
 
@@ -27,8 +28,6 @@ def _fresh_source(cache_parent):
 
 
 def load_workflow(ctx, *, cache_parent=None):
-    from gwflow.authoring.workflow import Workflow
-
     if not ctx.workflow_file.is_file():
         raise WorkflowError(f"Could not find workflow file {ctx.workflow_file}; use --file PATH[:OBJECT] to select one.")
     with activity("Inspecting workflow..."), _fresh_source(cache_parent):

@@ -6,15 +6,16 @@ import click
 from gwf.core import pass_context
 from gwf.exceptions import WorkflowError
 
-from gwflow.submissions import recovery
-from gwflow.backends.factory import create_backend
-from gwflow.display.activity import activity
-from .diagnostics import report_error
-from gwflow.storage.submission_lock import submission_guard as _submission_guard
-from ._frontend import load_workflow
-from gwflow.backends.observation_deadline import observation_deadline
 from gwflow.attempts.store import Store
-from .presentation import Report
+from gwflow.backends.factory import create_backend
+from gwflow.backends.observation_deadline import observation_deadline
+from gwflow.cli.options import command_hints
+from gwflow.cli.workflow_loading import load_workflow
+from gwflow.display.activity import activity
+from gwflow.display.diagnostics import report_error
+from gwflow.reports.operation_receipts import OperationReceipts
+from gwflow.storage.submission_lock import submission_guard
+from gwflow.submissions import recovery
 
 
 @click.command()
@@ -31,13 +32,13 @@ def recover(ctx, task):
     submission receipts from this invocation.
     """
     workflow = load_workflow(ctx)
-    with _submission_guard(ctx.working_dir, workflow.working_dir):
+    with submission_guard(ctx.working_dir, workflow.working_dir):
         store = Store.for_workflow(workflow)
         attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
         if task not in set(workflow._task_declarations) | set(attempts):
             raise WorkflowError(f"Unknown Task {task!r}; recover requires one exact Task name")
         attempt = attempts.get(task)
-        report = Report(store)
+        report = OperationReceipts(store, hints=command_hints())
         declared = task in workflow._task_declarations
         if attempt is None:
             report.recovery(task, attempt, [], declared=declared)

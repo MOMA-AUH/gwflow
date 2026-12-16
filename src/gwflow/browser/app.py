@@ -19,7 +19,7 @@ from gwflow.browser.log_view import LogView, StreamChooser
 from gwflow.browser.menus import HelpView, ResizeView, SearchView, StateFilterView
 from gwflow.browser.task_views import GroupsView, TasksView
 from gwflow.browser.widgets import BrowserView, ErrorView, InspectionStatus, Shortcuts
-from gwflow.diagnostics import error_message
+from gwflow.display.diagnostics import error_message
 from gwflow.display.progress import progress_display
 from gwflow.supervision.inspection_client import InspectionProcess
 
