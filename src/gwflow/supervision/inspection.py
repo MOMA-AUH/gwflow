@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from ._process_tree import become_subreaper, stop_descendants
+from gwflow.supervision.descendants import become_subreaper, stop_descendants
 
 
 def main():

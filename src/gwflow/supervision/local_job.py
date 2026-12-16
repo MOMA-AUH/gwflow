@@ -6,8 +6,7 @@ import signal
 import subprocess
 import sys
 
-from ._process_tree import become_subreaper, stop_descendants
-
+from gwflow.supervision.descendants import become_subreaper, stop_descendants
 
 # These exit codes attest that cleanup completed. An unhandled supervisor
 # exception exits with 1, and cannot establish that its descendants stopped.

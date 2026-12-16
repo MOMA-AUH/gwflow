@@ -2,12 +2,12 @@
 
 import json
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 
 class InspectionProcess:
@@ -22,7 +22,7 @@ class InspectionProcess:
             (self.root / "request.json").write_text(json.dumps(request))
         with (self.root / "stdout").open("wb") as output, (self.root / "stderr").open("wb") as errors:
             self.process = subprocess.Popen(
-                [sys.executable, "-m", "gwflow._inspection_process", module, *arguments[0],
+                [sys.executable, "-m", "gwflow.supervision.inspection", module, *arguments[0],
                  command, "--snapshot-file", str(self.result), "--", *arguments[1]],
                 stdin=subprocess.DEVNULL, stdout=output, stderr=errors, start_new_session=True,
             )
@@ -72,4 +72,3 @@ class InspectionProcess:
             self.stop()
         finally:
             self.directory.cleanup()
-

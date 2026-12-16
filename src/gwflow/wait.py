@@ -5,7 +5,7 @@ import time
 
 import click
 
-from ._inspection import InspectionProcess
+from gwflow.supervision.inspection_client import InspectionProcess
 from .wait_report import WaitReport
 
 

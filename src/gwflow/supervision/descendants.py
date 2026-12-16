@@ -2,9 +2,9 @@
 
 import ctypes
 import os
-from pathlib import Path
 import signal
 import time
+from pathlib import Path
 
 
 def become_subreaper():

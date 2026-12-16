@@ -15,7 +15,7 @@ spawn = asyncio.create_subprocess_exec
 async def held_spawn(*args, **kwargs):
     process = await spawn(*args, **kwargs)
     root = Path(os.environ["GWFLOW_LAUNCH_GATE"])
-    if ("gwflow._worker_process" in args and "sample__right__" in Path(args[-1]).read_text()
+    if ("gwflow.supervision.local_job" in args and "sample__right__" in Path(args[-1]).read_text()
             and not (root / "launch-held").exists()):
         (root / "launch-held").write_text(str(process.pid))
         while not (root / "launch-release").exists():

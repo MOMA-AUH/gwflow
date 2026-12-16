@@ -19,7 +19,7 @@ from textual.widgets import Collapsible, DataTable, Input, OptionList, Selection
 from textual.widgets._collapsible import CollapsibleTitle
 from textual.widgets.option_list import Option
 
-from ._inspection import InspectionProcess
+from gwflow.supervision.inspection_client import InspectionProcess
 from .diagnostics import error_message
 from .presentation import ACTIVE, STATES, _VISUALS
 from gwflow.display.progress import progress_display

@@ -17,7 +17,7 @@ from gwf.backends.exceptions import BackendError
 from gwf.backends.local import LocalStatus, Scheduler, Server, get_socket_path
 from gwf.log_storage import get_log_paths, prepare_log_storage_for_target
 
-from . import _worker_process
+from gwflow.supervision import local_job
 from ._local_termination import TerminationRecords
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ async def _launch_supervisor(control, stdin, script, **options):
     try:
         with stdin:
             return await asyncio.create_subprocess_exec(
-                sys.executable, "-m", "gwflow._worker_process", script,
+                sys.executable, "-m", "gwflow.supervision.local_job", script,
                 stdin=stdin, start_new_session=True, **options,
             )
     except OSError as error:
@@ -122,7 +122,7 @@ class ManagedScheduler(Scheduler):
                 try:
                     process = await asyncio.shield(launch)
                     await asyncio.wait_for(process.wait(), timeout=target.time_limit)
-                    terminal = LocalStatus.COMPLETED if process.returncode == _worker_process.COMPLETED else LocalStatus.FAILED
+                    terminal = LocalStatus.COMPLETED if process.returncode == local_job.COMPLETED else LocalStatus.FAILED
                 except (asyncio.CancelledError, TimeoutError) as error:
                     # Later cancellation or shutdown must not interrupt attestation.
                     target.cancel_requested = True
@@ -130,7 +130,7 @@ class ManagedScheduler(Scheduler):
                     control.close()
                     await process.wait()
                     terminal = LocalStatus.CANCELLED if isinstance(error, asyncio.CancelledError) else LocalStatus.KILLED
-                if process.returncode in _worker_process.CONFIRMED_TERMINATION:
+                if process.returncode in local_job.CONFIRMED_TERMINATION:
                     outcome = terminal
         except _JobNotStarted:
             outcome = LocalStatus.FAILED
