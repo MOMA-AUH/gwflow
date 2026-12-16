@@ -7,6 +7,7 @@ import click
 from gwf.core import pass_context
 from gwf.exceptions import WorkflowError
 
+from gwflow.cli.options import command_hints
 from gwflow.cli.workflow_loading import load_workflow
 from gwflow.display.activity import observe_activity
 from gwflow.planning.inspection import plan_workflow
@@ -51,7 +52,8 @@ def capture_snapshot(ctx, destination, selectors):
         for task in plan.tasks:
             if awaited is None or task.name in awaited:
                 validate_attempt(plan.store, task, observations)
-        tasks = [observe_task(task) for task in plan.tasks if awaited is None or task.name in awaited]
+        hints = command_hints()
+        tasks = [observe_task(task, hints) for task in plan.tasks if awaited is None or task.name in awaited]
         if awaited is not None:
             for task in tasks:
                 if task['attempt'] != awaited[task['name']]:
@@ -76,7 +78,7 @@ def validate_attempt(store, task, observations):
         raise WorkflowError(f"Awaited Task {task.name} invalidated: input metadata changed: " + '; '.join(changes))
 
 
-def observe_task(task):
+def observe_task(task, hints):
     failures = [local for local, item in task.submissions.items() if item.state in ('failed', 'cancelled')]
     unknown = any(item.state == 'uncertain' for item in task.submissions.values())
     missing = [local for local, item in task.submissions.items() if item.state == 'pending']
@@ -88,7 +90,7 @@ def observe_task(task):
     waiting_on_jobs = (task.action == 'active' or
                        task.reason_code in ('submission_unresolved', 'activity_conflict')
                        and (unknown or bool(task.superseded_submissions)))
-    row = task_row(task)
+    row = task_row(task, hints)
     return {'name': task.name, 'attempt': task.attempt['attempt'] if task.attempt else None,
             'state': row.state, 'reason': reason,
             'completed': row.completed, 'total': row.total, 'detail': row.detail,
