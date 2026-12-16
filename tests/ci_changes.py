@@ -16,7 +16,9 @@ PROSE_PATHS = frozenset({"README.md", "CHANGELOG.md", "docs/authoring.md", "docs
 # Only reviewed presentation surfaces can avoid release-plumbing simulations.
 # New paths and lifecycle/runtime changes deliberately keep the conservative run.
 APPLICATION_PATHS = frozenset({
-    "src/gwflow/presentation.py", "src/gwflow/browser.py", "src/gwflow/terminal.py",
+    "src/gwflow/reports/static_status.py", "src/gwflow/display/progress.py", "src/gwflow/display/terminal.py",
+    "src/gwflow/browser/app.py", "src/gwflow/browser/widgets.py", "src/gwflow/browser/menus.py",
+    "src/gwflow/browser/task_views.py", "src/gwflow/browser/job_details.py",
     "tests/test_presentation.py", "tests/test_progress_presentation.py",
     "tests/test_command_presentation.py", "tests/test_browser_interaction.py",
     "tests/test_browser_shortcuts.py", "tests/test_browser_vim_keys.py",
