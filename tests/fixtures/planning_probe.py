@@ -87,7 +87,7 @@ class Probe:
         elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.lifecycle"
               and frame.f_code.co_name == "require_producers"):
             self.producer_depth -= 1
-        elif (event == "return" and frame.f_globals.get("__name__") == "gwflow._records"
+        elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.attempts.records"
               and frame.f_code.co_name == "read" and type(frame.f_locals.get("self")).__name__ == "_Documents"):
             self.peak_cached_documents = max(self.peak_cached_documents, len(frame.f_locals["self"].values))
         elif event == "return" and id(frame) in self.frames:

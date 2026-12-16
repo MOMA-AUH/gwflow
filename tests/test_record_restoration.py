@@ -180,7 +180,7 @@ class RecordRestorationTests(unittest.TestCase):
         from threading import Event
         from unittest.mock import patch
         import os
-        from gwflow._records import AttemptRecords
+        from gwflow.attempts.records import AttemptRecords
 
         self.compact()
         entered, release, reading, writing = (Event() for _ in range(4))

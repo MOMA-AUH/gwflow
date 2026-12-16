@@ -6,19 +6,18 @@ each other, both withdraw and retry with jitter. A fresh name on every
 try makes concurrent cleanup of a dead participant safe for successors.
 """
 
-from contextlib import contextmanager
-from functools import cache
 import os
-from pathlib import Path
 import random
 import re
 import stat
 import time
+from contextlib import contextmanager
+from functools import cache
+from pathlib import Path
 from typing import NamedTuple
 from uuid import uuid4
 
 from gwf.exceptions import WorkflowError
-
 
 _PREFIX = ".record-access-"
 _MARKER = re.compile(r"\.record-access-[rw]-[0-9a-f]{32}")
@@ -55,6 +54,7 @@ def _inactive(owner, *, check_scheduler):
         return False
     if check_scheduler and slurm:
         from gwf.backends.exceptions import BackendError
+
         from gwflow.backends.slurm import ManagedSlurmOps
         from gwflow.backends.slurm_observations import SlurmIdentityUnresolved
 

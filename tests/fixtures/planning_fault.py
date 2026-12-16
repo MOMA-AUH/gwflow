@@ -32,7 +32,7 @@ def fault(frame, event, arg):
         boundary = "image:" + str(frame.f_locals["path"])
     elif module == "gwflow.storage.owned_files" and name == "read_json" and arg is None:
         boundary = "missing:" + str(frame.f_locals["path"])
-    elif module == "gwflow._records" and frame.f_code.co_qualname == "AttemptRecords.read":
+    elif module == "gwflow.attempts.records" and frame.f_code.co_qualname == "AttemptRecords.read":
         records = frame.f_locals["self"]
         boundary = ("missing:" if arg is None else "") + str(records._root / frame.f_locals["name"])
     elif module == "gwflow.storage.owned_files" and name == "metadata" and arg:

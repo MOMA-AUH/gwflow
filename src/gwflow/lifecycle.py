@@ -16,8 +16,8 @@ from gwflow.storage import owned_files as _files
 from gwflow.inspection import observation_cache as _observations
 from gwflow.inputs import external_files as inputs
 from gwflow.inputs import staging_layout as staging
-from . import _records
-from ._records import _uuid
+from gwflow.attempts import records as _records
+from gwflow.attempts.identifiers import valid_identifier as _uuid
 from gwflow.authoring.shell_templates import shell
 from gwflow.authoring.dependency_graph import ordered_targets, producer_names, target_dependencies
 from gwflow.inputs.logical import valid_selections

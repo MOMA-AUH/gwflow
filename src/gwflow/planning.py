@@ -16,7 +16,8 @@ from gwflow.inspection import observation_cache as _observations
 from gwflow.inputs import image_cache as images
 from gwflow.inputs import external_files as inputs
 from gwflow.inputs import logical as logical_inputs
-from . import _records, admission, transfer
+from gwflow.attempts import records as _records
+from . import admission, transfer
 from gwflow.display.activity import activity as report_activity
 from gwflow.inspection.errors import InspectionBlocker, ResultOwnershipConflict
 from gwflow.authoring.declarations import declarations

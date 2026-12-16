@@ -10,9 +10,9 @@ import unittest
 
 from gwf.exceptions import WorkflowError
 
-from gwflow.storage import owned_files as _files
-from gwflow.inspection import observation_cache as _observations
-from gwflow._records import AttemptRecords
+from gwflow.inspection import observation_cache
+from gwflow.storage import owned_files
+from gwflow.attempts.records import AttemptRecords
 
 
 class AttemptRecordTests(unittest.TestCase):
@@ -69,7 +69,7 @@ class AttemptRecordTests(unittest.TestCase):
     def test_late_acknowledgement_is_visible_in_the_same_observation(self):
         peer = AttemptRecords(self.task_directory, self.attempt)
         peer.publish("admissions/first/intent.json", {"submission": "first"})
-        with _observations.planning_pass():
+        with observation_cache.planning_pass():
             self.assertIsNone(self.records.read("admissions/first/ack.json"))
             self.assertEqual(self.records.names("admissions"), ["first"])
             peer.publish("admissions/first/ack.json", {"job_id": 17})
@@ -79,7 +79,7 @@ class AttemptRecordTests(unittest.TestCase):
             self.assertEqual(self.records.read("admissions/first/ack.json"), {"job_id": 18})
             self.assertEqual(self.records.names("admissions"), ["first", "second"])
         peer.publish("admissions/first/ack.json", {"job_id": 19})
-        with _observations.planning_pass():
+        with observation_cache.planning_pass():
             self.assertEqual(self.records.read("admissions/first/ack.json"), {"job_id": 19})
 
     def test_failed_publication_preserves_existing_evidence(self):
@@ -101,15 +101,15 @@ class AttemptRecordTests(unittest.TestCase):
             path.write_text("{}")
             paths.append(path)
         before = len(os.listdir("/proc/self/fd"))
-        with _observations.planning_pass():
+        with observation_cache.planning_pass():
             for path in paths:
-                _files.read_json(path)
+                owned_files.read_json(path)
             for _ in range(2):
                 with self.records.access():
                     # Retained-output inspection may evict the attempt's
                     # borrowed directory from the wider planning cache.
                     for path in paths:
-                        _files.read_json(path)
+                        owned_files.read_json(path)
                     for name in names:
                         self.assertEqual(self.records.read(name), {"value": name})
                     # Leave one descriptor for a transient record read within
@@ -146,12 +146,12 @@ class AttemptRecordTests(unittest.TestCase):
             path.parent.mkdir()
             path.write_text("{}")
             paths.append(path)
-        with self.assertRaises(WorkflowError), _observations.planning_pass(), self.records.access():
+        with self.assertRaises(WorkflowError), observation_cache.planning_pass(), self.records.access():
             root.rename(root.with_name("displaced"))
             root.mkdir()
             (root / "sentinel").touch()
             for path in paths:
-                _files.read_json(path)
+                owned_files.read_json(path)
             self.records.read("inputs.json")
         self.assertEqual([path.name for path in root.iterdir()], ["sentinel"])
 
@@ -161,7 +161,7 @@ class AttemptRecordTests(unittest.TestCase):
         root = self.task_directory / "attempts" / self.attempt["attempt"]
         consolidate(self.records, root)
         peer = AttemptRecords(self.task_directory, self.attempt)
-        with _observations.planning_pass():
+        with observation_cache.planning_pass():
             with self.records.access():
                 self.assertEqual(self.records.read("inputs.json"), {"value": "before"})
             peer.publish("inputs.json", {"value": "after"})
@@ -194,7 +194,7 @@ class AttemptRecordTests(unittest.TestCase):
         def reader():
             peer = AttemptRecords(self.task_directory, self.attempt)
             ready.wait(timeout=5)
-            with _observations.planning_pass():
+            with observation_cache.planning_pass():
                 for _ in range(40):
                     with peer.access():
                         self.assertEqual(peer.read("left.json"), peer.read("right.json"))
@@ -374,7 +374,7 @@ class ConsolidatedObservationScaleTests(unittest.TestCase):
                 attempts.append((records, path))
             probe = Probe()
             with probe:
-                with _observations.planning_pass():
+                with observation_cache.planning_pass():
                     for records, _ in attempts:
                         for n in range(32):
                             self.assertEqual(records.read(f'admissions/{n}/ack.json'), {'job_id': n})
@@ -385,7 +385,7 @@ class ConsolidatedObservationScaleTests(unittest.TestCase):
                     first.publish('admissions/0/ack.json', {'job_id': 'late'})
                     self.assertEqual(first.read('admissions/0/ack.json'), {'job_id': 'late'})
                     self.assertEqual(probe.document_decodes[str(path)], 3)
-                with _observations.planning_pass():
+                with observation_cache.planning_pass():
                     self.assertEqual(first.read('admissions/0/ack.json'), {'job_id': 'late'})
                     self.assertEqual(probe.document_decodes[str(path)], 4)
             self.assertLessEqual(probe.report()['peak_cached_documents'], 8)

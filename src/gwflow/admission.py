@@ -25,7 +25,7 @@ from gwf.exceptions import WorkflowError
 from gwf.scheduling import submit_backend
 
 from gwflow.inspection import observation_cache as _observations
-from . import _records
+from gwflow.attempts import records as _records
 from gwflow.backends.factory import create_backend
 from gwflow.backends.local import (LocalSubmissionRejected, LocalTerminationUnresolved, LocalWorkerUnavailable, ManagedLocalOps,
                        local_termination_state)
@@ -36,7 +36,7 @@ from gwflow.inspection.errors import InspectionBlocker
 from gwflow.backends.slurm import ManagedSlurmOps
 from gwflow.backends.slurm_observations import SlurmAccountingUnavailable, SlurmIdentityUnresolved, SlurmSubmissionAbsent
 from gwflow.authoring.dependency_graph import ordered_targets, target_dependencies
-from .lifecycle import _uuid
+from gwflow.attempts.identifiers import valid_identifier as _uuid
 from gwflow.authoring.workflow import lifecycle_jobs
 
 
