@@ -9,7 +9,7 @@ from gwf.core import pass_context
 
 from . import _observations, admission
 from .backends import create_backend
-from .activity import activity
+from gwflow.display.activity import activity
 from .diagnostics import report_error
 from ._frontend import _submission_guard, load_workflow
 from ._slurm import is_slurm_job_id

@@ -16,7 +16,7 @@ from gwf.plugins.config import config
 from gwf.utils import find_workflow
 
 from ._frontend import ManagedContext
-from .activity import DiagnosticHandler
+from gwflow.display.activity import DiagnosticHandler
 from .cancel import cancel
 from .clean_work import clean_work
 from .diagnostics import CommandGroup, diagnostics_on_stderr

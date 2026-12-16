@@ -12,7 +12,7 @@ from gwf.exceptions import WorkflowError
 from gwf.log_storage import get_log_paths, get_logs_dir
 
 from . import _files, _observations, _records, admission, images, inputs, logical_inputs, transfer
-from .activity import activity as report_activity
+from gwflow.display.activity import activity as report_activity
 from .inspection_errors import InspectionBlocker, ResultOwnershipConflict
 from .lifecycle import (Store, TaskObservation, declarations, execution_job_name, ordered_tasks,
                         ordered_targets, producer_names, target_dependencies)

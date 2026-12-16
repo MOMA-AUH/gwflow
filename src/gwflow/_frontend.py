@@ -13,7 +13,7 @@ from gwf import Workflow as GwfWorkflow
 from gwf.core import Context
 from gwf.exceptions import WorkflowError
 
-from .activity import activity
+from gwflow.display.activity import activity
 
 
 class _ObservationTimeout(click.ClickException):

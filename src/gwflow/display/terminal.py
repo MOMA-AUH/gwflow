@@ -1,7 +1,7 @@
 """Shared display capabilities for reports and frontend activity."""
 
-import os
 import fcntl
+import os
 
 
 def supports_unicode(stream):

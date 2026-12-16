@@ -10,8 +10,9 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from .presentation import _VISUALS, progress_display
-from .terminal import supports_decoration
+from .presentation import _VISUALS
+from gwflow.display.progress import progress_display
+from gwflow.display.terminal import supports_decoration
 
 
 class WaitReport:

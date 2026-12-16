@@ -13,7 +13,7 @@ from .planning import plan_workflow
 from .presentation import STATES, Report, inspection_command, output_options, selected_rows, task_groups, task_order
 from .selection import task_selection
 from .status_json import StatusCommand, status_document
-from .terminal import supports_decoration, supports_keyboard
+from gwflow.display.terminal import supports_decoration, supports_keyboard
 
 
 class _StatusChoice(click.Choice):

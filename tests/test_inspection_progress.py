@@ -3,7 +3,7 @@
 from pathlib import Path
 import unittest
 
-from gwflow.activity import activity, observe_activity
+from gwflow.display.activity import activity, observe_activity
 from support import FIXTURES, LocalBackendTestCase
 import test_grouped_status
 import test_interactive_status

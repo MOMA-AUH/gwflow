@@ -17,10 +17,11 @@ from rich.table import Table
 from rich.text import Text
 
 from .inspection import blockage_line, condition, task_details
-from .activity import activity, live_report
+from gwflow.display.activity import activity, live_report
 from .lifecycle import TaskObservation, ordered_targets, producer_names
 from .workflow import lifecycle_jobs
-from .terminal import supports_decoration, supports_unicode
+from gwflow.display.progress import progress_bar, progress_display
+from gwflow.display.terminal import supports_decoration, supports_unicode
 
 
 STATES = ("pending", "queued", "preparing", "running", "finishing", "reusable",
@@ -86,26 +87,6 @@ def task_order(workflow, plan):
         name = next(name for name, task in remaining.items()
                     if not set(producer_names(task.structure)).intersection(remaining))
         yield remaining.pop(name)
-
-
-def progress_bar(completed, total, width=14):
-    """Render counted progress consistently in interactive and static reports."""
-    bar = Text("[", style="#808080 not dim not bold")
-    if completed is None:
-        bar.append("/" * width, "yellow not dim")
-    else:
-        filled = int(width * completed / total) if total else 0
-        bar.append("❯" * filled, "green not dim")
-        bar.append("›" * (width - filled))
-    bar.append("]")
-    return bar
-
-
-def progress_display(completed, total, width=14, *, fraction_width=0):
-    fraction = f"{'?' if completed is None else completed}/{total}"
-    text = Text(fraction.rjust(fraction_width) + " ", style="default not dim not bold")
-    text.append_text(progress_bar(completed, total, width))
-    return text
 
 
 def submission_state(item):

@@ -21,7 +21,8 @@ from textual.widgets.option_list import Option
 
 from ._inspection import InspectionProcess
 from .diagnostics import error_message
-from .presentation import ACTIVE, STATES, _VISUALS, progress_display
+from .presentation import ACTIVE, STATES, _VISUALS
+from gwflow.display.progress import progress_display
 
 
 def state_text(state):

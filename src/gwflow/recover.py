@@ -8,7 +8,7 @@ from gwf.exceptions import WorkflowError
 
 from . import admission
 from .backends import create_backend
-from .activity import activity
+from gwflow.display.activity import activity
 from .diagnostics import report_error
 from ._frontend import _submission_guard, load_workflow, observation_deadline
 from .lifecycle import Store

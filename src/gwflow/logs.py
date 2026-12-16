@@ -13,7 +13,7 @@ from gwf.backends import BackendStatus
 from gwf.core import pass_context
 
 from .backends import create_backend
-from .activity import activity
+from gwflow.display.activity import activity
 from .diagnostics import diagnostics_on_stderr, report_error
 
 from . import admission

@@ -11,7 +11,7 @@ from gwf.log_storage import get_log_paths
 
 from . import _files, _observations, admission, transfer
 from .backends import create_backend
-from .activity import activity as report_activity
+from gwflow.display.activity import activity as report_activity
 from .lifecycle import producer_names
 
 from .workflow import lifecycle_jobs

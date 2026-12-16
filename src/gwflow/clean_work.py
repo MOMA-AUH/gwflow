@@ -6,7 +6,7 @@ from gwf.exceptions import WorkflowError
 
 from . import cleanup
 from .backends import create_backend
-from .activity import activity
+from gwflow.display.activity import activity
 from ._frontend import _submission_guard, load_workflow
 from .lifecycle import Store, declarations
 from .presentation import Report

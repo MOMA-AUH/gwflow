@@ -1,18 +1,18 @@
 """Elapsed phases and counted inspection; concise phase messages for plain output."""
 
-from contextlib import contextmanager, nullcontext
-from contextvars import ContextVar
 import logging
 import os
 import sys
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 
 import click
 from rich.console import Console
 from rich.live import Live
 from rich.progress import Progress, ProgressColumn, SpinnerColumn, TextColumn, TimeElapsedColumn
 
-from .terminal import supports_decoration
-
+from gwflow.display.progress import progress_display
+from gwflow.display.terminal import supports_decoration
 
 _current = ContextVar("gwflow_activity", default=None)
 _report = ContextVar("gwflow_live_report", default=None)
@@ -42,7 +42,6 @@ class ActivityProgress(ProgressColumn):
     def render(self, task):
         if task.total is None:
             return self.spinner.render(task)
-        from .presentation import progress_display
         fraction = f"{int(task.completed)}/{int(task.total)}"
         width = max(3, min(14, self.console.width - len(task.description) - len(fraction) - 14))
         return progress_display(int(task.completed), int(task.total), width)

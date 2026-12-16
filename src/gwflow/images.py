@@ -14,7 +14,7 @@ from gwf.exceptions import WorkflowError
 from gwf.executors import Bash
 
 from . import _observations, inputs
-from .activity import activity, message
+from gwflow.display.activity import activity, message
 
 
 # Docker distribution reference grammar, shared by both registry transports.

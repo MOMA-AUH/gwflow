@@ -7,7 +7,7 @@ import click
 from gwf.core import pass_context
 from gwf.exceptions import WorkflowError
 
-from .activity import observe_activity
+from gwflow.display.activity import observe_activity
 from .admission import waiting_observations
 from ._frontend import _submission_guard, load_workflow
 from .planning import definition_change, input_metadata_changes, plan_workflow

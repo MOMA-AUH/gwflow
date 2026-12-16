@@ -27,7 +27,7 @@ from gwf.scheduling import submit_backend
 from . import _observations, _records
 from .backends import (LocalSubmissionRejected, LocalTerminationUnresolved, LocalWorkerUnavailable, ManagedLocalOps,
                        create_backend, local_termination_state)
-from .activity import activity as report_activity
+from gwflow.display.activity import activity as report_activity
 from ._frontend import observation_deadline
 from .diagnostics import report_error
 from .inspection_errors import InspectionBlocker

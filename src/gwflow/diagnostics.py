@@ -8,7 +8,7 @@ import traceback
 
 import click
 
-from .activity import message
+from gwflow.display.activity import message
 
 
 @contextmanager

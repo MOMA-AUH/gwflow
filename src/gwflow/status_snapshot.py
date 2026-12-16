@@ -10,7 +10,7 @@ import click
 from gwf.core import pass_context
 
 from ._frontend import _submission_guard, load_workflow
-from .activity import observe_activity
+from gwflow.display.activity import observe_activity
 from .inspection import submission_log_paths
 from .planning import plan_workflow
 from .presentation import NEXT_ACTIONS, Report, observed_job_state, plan_reason, selected_rows, task_groups, task_order
