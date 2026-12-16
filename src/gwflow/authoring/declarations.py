@@ -2,12 +2,13 @@
 
 import json
 import os
+from dataclasses import dataclass
 
 from gwf.exceptions import WorkflowError
 
 from gwflow.authoring.dependency_graph import ordered_targets
 from gwflow.authoring.shell_templates import Command
-from gwflow.authoring.workflow import RetainedOutput, TargetOutput
+from gwflow.authoring.workflow import CompositeTask, RetainedOutput, TargetOutput
 from gwflow.inputs import staging_layout
 from gwflow.inputs.declared_paths import declared_path
 from gwflow.inputs.image_references import binding, validate_executors
@@ -15,13 +16,71 @@ from gwflow.inputs.logical import LogicalInput
 from gwflow.storage.relative_paths import relative_path, validate_destinations
 
 
-def _boundary_reference(value, store, workflow):
-    if isinstance(value, RetainedOutput):
-        if (value.workflow is not workflow or value.task_name not in workflow._task_declarations
-                or value.name not in workflow._task_declarations[value.task_name].retained):
-            raise WorkflowError("Retained input must name a registered output in this Workflow")
-        return {"task": value.task_name, "output": value.name}
-    return declared_path(value, store.working_dir)
+def _handle_key(value):
+    # Workflows can compare equal by content and are unhashable. Handles
+    # belong to exactly the namespace that issued them.
+    return id(value.workflow), value.task_name, value.name
+
+
+@dataclass
+class _Scope:
+    """Resolve local handles and the inputs admitted by the enclosing Task."""
+
+    owner: object
+    prefix: str = ""
+    incoming: dict | None = None
+
+    def reference(self, value, store):
+        if isinstance(value, RetainedOutput):
+            if value.workflow is self.owner:
+                child = self.owner._task_declarations.get(value.task_name)
+                if child is None or value.name not in child.retained:
+                    raise WorkflowError("Retained input must name a registered output in this Workflow")
+                return {"task": self.prefix + value.task_name, "output": value.name}
+            if self.incoming is not None and _handle_key(value) in self.incoming:
+                return self.incoming[_handle_key(value)]
+            raise WorkflowError("Foreign or private retained input must be declared at every Task boundary")
+        path = declared_path(value, store.working_dir)
+        if self.incoming is not None and path not in self.incoming:
+            raise WorkflowError(f"Undeclared composite Task boundary input: {path}")
+        return path
+
+
+def _retained_path(workflow, reference):
+    producer = workflow._task_at(reference["task"])
+    output = reference["output"]
+    while isinstance(producer, CompositeTask):
+        source = producer.retained[output]
+        producer = producer._task_declarations[source.task_name]
+        output = source.name
+    return producer.retained[output][1]
+
+
+def workflow_declarations(workflow, store):
+    """Compile each instance in its own namespace, preserving public mappings."""
+    declared = {}
+
+    def visit(scope):
+        for local, task in scope.owner._task_declarations.items():
+            name = scope.prefix + local
+            if not isinstance(task, CompositeTask):
+                declared[name] = declarations(task, store, workflow, scope=scope)
+                continue
+            incoming = {}
+            for value in task.inputs:
+                reference = scope.reference(value, store)
+                incoming[_handle_key(value) if isinstance(value, RetainedOutput) else reference] = reference
+            nested = _Scope(task, name + "/", incoming)
+            structure = {
+                "inputs": sorted(incoming.values(), key=lambda item: json.dumps(item, sort_keys=True)),
+                "children": sorted(nested.prefix + child for child in task._task_declarations),
+                "retained": {key: nested.reference(value, store) for key, value in task.retained.items()},
+            }
+            declared[name] = structure, {}
+            visit(nested)
+
+    visit(_Scope(workflow))
+    return declared
 
 
 def _target_reference(task, reference):
@@ -31,22 +90,23 @@ def _target_reference(task, reference):
     return {"target": reference.target.name, "file": reference.filename}
 
 
-def _local_input_reference(task, value, store, workflow):
+def _local_input_reference(task, value, store, scope):
     if isinstance(value, TargetOutput):
         return _target_reference(task, value)
     if isinstance(value, LogicalInput):
         if task._logical_inputs.get(value.name) is not value:
             raise WorkflowError(f"Logical input {value.name!r} must belong to the target's Task")
         return {"logical_input": value.name}
-    return _boundary_reference(value, store, workflow)
+    return scope.reference(value, store)
 
 
-def declarations(task, store, workflow):
+def declarations(task, store, workflow, *, scope=None):
     """Canonical logical structure and commands; generated paths never enter."""
+    scope = scope or _Scope(workflow)
     validate_executors(task, workflow)
     boundary = []
     for value in task.inputs:
-        reference = _boundary_reference(value, store, workflow)
+        reference = scope.reference(value, store)
         if reference not in boundary:
             boundary.append(reference)
     if not task.targets:
@@ -62,7 +122,7 @@ def declarations(task, store, workflow):
         validate_destinations(outputs)
         incoming = []
         for value in target.inputs:
-            reference = _local_input_reference(task, value, store, workflow)
+            reference = _local_input_reference(task, value, store, scope)
             if not isinstance(value, (TargetOutput, LogicalInput)) and reference not in boundary:
                 raise WorkflowError(f"Target {name!r} uses an undeclared Task boundary input")
             if reference not in incoming:
@@ -73,11 +133,10 @@ def declarations(task, store, workflow):
         if target.image is not None:
             alias = binding(target.image, store.working_dir)
             targets[name]["image"] = alias
-            overrides = {path: _local_input_reference(task, value, store, workflow)
+            overrides = {path: _local_input_reference(task, value, store, scope)
                          for path, value in target.stage_as.items()}
-            layout = staging_layout.input_layout(incoming, outputs, lambda reference:
-                                          workflow._task_declarations[reference["task"]].retained[reference["output"]][1],
-                                          overrides)
+            layout = staging_layout.input_layout(
+                incoming, outputs, lambda reference: _retained_path(workflow, reference), overrides)
             if layout:
                 targets[name]["staged"] = layout
         if isinstance(target.spec, str):
@@ -86,7 +145,7 @@ def declarations(task, store, workflow):
             bindings = {}
             for slot, reference in target.spec.bindings.items():
                 if isinstance(reference, (str, os.PathLike, RetainedOutput, LogicalInput)):
-                    alias = _local_input_reference(task, reference, store, workflow)
+                    alias = _local_input_reference(task, reference, store, scope)
                     if alias not in incoming:
                         raise WorkflowError(f"Command binding {slot!r} is not a declared target input")
                     bindings[slot] = {"external": alias} if isinstance(alias, str) else alias

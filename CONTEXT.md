@@ -5,7 +5,13 @@ gwflow extends gwf with tasks that can be reused after their internal intermedia
 ## Language
 
 **Task**:
-A higher-level unit containing multiple ordinary gwf targets, with a defined boundary of external inputs and retained outputs.
+A reusable unit of work with a defined boundary of External inputs and named Retained outputs. A Task can be ordinary or composite.
+
+**Ordinary Task**:
+A Task that defines computation targets and owns its installed Retained outputs.
+
+**Composite Task**:
+A Task that registers ordinary or composite children and connects them through their named Retained outputs. It can expose outputs of immediate children under public names. It has no computation targets or installed results of its own.
 
 **Task attempt**:
 A distinct instance of a Task's lifecycle, encompassing preparation, computation, and Completion. Retries and Repair can preserve the same attempt identity.
@@ -20,7 +26,10 @@ A Task name or Task-name pattern used to choose whole Tasks for a command.
 The Tasks directly chosen for a command, before any required upstream dependencies are included.
 
 **Task name**:
-A stable name identifying one Task instance, unique within its workflow, distinct from Public job names and Submission names, and independent of declaration order. It uses the Task alias when supplied, or otherwise the Task implementation's name, with an Instance key appended when supplied.
+The local name of a Task instance uses its Task alias or factory name, with an Instance key appended when supplied. Local names are unique among siblings.
+
+**Qualified Task name**:
+The enclosing Task names and the local name joined by slashes, for example `Pair/Inner/Left`. A top-level Task keeps its local name. This name identifies one instance in the Workflow independently of registration order, factory module and result paths. It is distinct from Public job names and Submission names.
 
 **Instance key**:
 An optional author-supplied value distinguishing Task instances under the same name prefix, stable across runs and independent of declaration order.
@@ -92,10 +101,13 @@ A declaration identifying an image dependency by a local SIF pathname, a Docker/
 A collection of acquired image dependencies shared across one user's workflows.
 
 **Retained output**:
-A file declared by the task author as an output to keep after successful task completion. Files passed from one task to another must be retained outputs of their producing task.
+A named file kept by its ordinary producer after successful computation. Other Tasks can depend on it. A Composite Task can expose a child's Retained output under a different name while the producer keeps ownership of the same installed file.
+
+**Internal Retained output**:
+A child's Retained output whose chain of exposures stops at an enclosing Composite Task. For example, Inner may expose Left's file to Pair for Join to read while Pair keeps it internal. The file crosses a Task boundary and remains subject to producer ownership and attempt checks.
 
 **Internal intermediate**:
-A file used within a task that need not be retained after successful completion and is not available as a dependency of another task. Its absence alone must not invalidate an otherwise reusable task.
+A file used only within an ordinary Task that need not be retained after successful completion. It cannot supply a dependency of another Task. Its absence alone must not invalidate an otherwise reusable Task.
 
 **Reuse**:
 Accepting a completed Task without repeating computation while its tracked definition, inputs, producer attempts, and retained outputs remain valid. Reuse survives removal of internal intermediates.

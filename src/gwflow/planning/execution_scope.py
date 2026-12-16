@@ -10,9 +10,10 @@ from gwf.log_storage import get_log_paths, get_logs_dir
 from gwflow.attempts import submission_records
 from gwflow.attempts.store import Store
 from gwflow.attempts.validation import execution_job_name
-from gwflow.authoring.declarations import declarations
+from gwflow.authoring.declarations import workflow_declarations
 from gwflow.authoring.dependency_graph import ordered_tasks, producer_names
-from gwflow.authoring.workflow import lifecycle_jobs
+from gwflow.authoring.workflow import CompositeTask, lifecycle_jobs
+from gwflow.inputs import external_files
 from gwflow.planning.selection import task_selection
 
 
@@ -60,22 +61,30 @@ def _validate_log_filenames(working_dir, workflow, scope):
 
 
 def execution_scope(workflow, ctx, selectors, command):
-    selected_names = task_selection(workflow._task_declarations, selectors)
     expected = {f"{name}__{local}" for name, task in workflow._task_declarations.items()
-                for local in lifecycle_jobs(task.targets)}
+                if not isinstance(task, CompositeTask) for local in lifecycle_jobs(task.targets)}
     if set(workflow.targets) != expected:
         raise WorkflowError("Every computation target in gwflow.Workflow must belong to a registered Task")
     store = Store.for_workflow(workflow)
     if command == "run":
         store.check_scheduler_directory(ctx.working_dir)
-    declared = {name: declarations(task, store, workflow) for name, task in workflow._task_declarations.items()}
+    declared = workflow_declarations(workflow, store)
     order = ordered_tasks(declared)
+    if workflow._has_composites:
+        # A missing file inside managed storage is still a private path.
+        # Check aliases before selection, without requiring files to exist.
+        paths = {Path(alias) for structure, _ in declared.values()
+                 for alias in external_files.external_paths(structure)}
+        for path in sorted(paths):
+            external_files.validate_location(path, path.resolve(), store.locations)
+        store.validate_result_ownership(workflow._result_dirs)
+    selected_names = task_selection(declared, selectors)
     scope = set(selected_names)
     # Validate the entire graph first, then include upstream dependencies by
     # walking backward through its dependency order.
     for name in reversed(order):
         if name in scope:
             scope.update(producer_names(declared[name][0]))
-    if command == "run":
+    if command == "run" and not workflow._has_composites:
         _validate_log_filenames(ctx.working_dir, workflow, scope)
     return store, selected_names, {name: declared[name] for name in order if name in scope}

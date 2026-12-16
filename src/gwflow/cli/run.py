@@ -2,10 +2,14 @@
 
 import click
 from gwf.core import pass_context
+from gwf.exceptions import WorkflowError
 
+from gwflow.authoring.dependency_graph import producer_names
 from gwflow.cli.options import command_hints, output_options
 from gwflow.cli.workflow_loading import load_workflow
 from gwflow.execution.dispatch import submit_plan
+from gwflow.inputs import external_files, image_cache
+from gwflow.planning.execution_scope import execution_scope
 from gwflow.planning.inspection import plan_workflow
 from gwflow.reports.operation_receipts import OperationReceipts
 from gwflow.reports.static_status import Report
@@ -28,8 +32,19 @@ def run(ctx, selectors, dry_run, force, details, plain):
     includes every per-job receipt; failures keep diagnostic identities visible
     in the default report.
     """
-    workflow = load_workflow(ctx)
+    workflow = load_workflow(ctx, allow_composites=True)
     with submission_guard(ctx.working_dir, workflow.working_dir):
+        if workflow._has_composites:
+            store, _, scope = execution_scope(workflow, ctx, selectors, "run")
+            if not dry_run:
+                raise WorkflowError("Composite Task execution is unsupported. Use gwflow run --dry-run")
+            for name, (structure, _) in scope.items():
+                if "children" not in structure:
+                    store.current(name, workflow._result_dirs[name])
+                    image_cache.resolve(workflow._task_at(name), structure, store.locations)
+                external_files.check_fresh_inputs(structure, store.locations)
+            _preview_composition(workflow, scope)
+            return
         plan = plan_workflow(workflow, ctx, selectors=selectors, force=force, command="run")
         hints = command_hints()
         report = Report(plan.store, plain=plain, hints=hints)
@@ -47,3 +62,17 @@ def run(ctx, selectors, dry_run, force, details, plain):
             raise
         if not dry_run:
             receipts.submissions(outcomes.values(), details=details)
+
+
+def _preview_composition(workflow, scope):
+    click.echo("Composite Task dependency preview")
+    for name, (structure, _) in scope.items():
+        producers = producer_names(structure)
+        dependencies = " depends on " + ", ".join(producers) if producers else ""
+        click.echo(f"Task {name}{dependencies}")
+        for output, source in sorted(structure["retained"].items()):
+            if "children" in structure:
+                location = f"{source['task']}.{source['output']}"
+            else:
+                location = f"{workflow._result_dirs[name]}/{source['path']}"
+            click.echo(f"  {name}.{output} <- {location}")

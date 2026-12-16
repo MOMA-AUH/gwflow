@@ -17,7 +17,8 @@ def target_dependencies(structure, local):
 
 
 def producer_names(structure):
-    return sorted({reference["task"] for reference in structure["inputs"] if isinstance(reference, dict)})
+    producers = {reference["task"] for reference in structure["inputs"] if isinstance(reference, dict)}
+    return sorted(producers.union(structure.get("children", ())))
 
 
 def ordered_targets(structure):

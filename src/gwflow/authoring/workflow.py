@@ -41,8 +41,10 @@ class RetainedOutput:
     name: str
 
     def __deepcopy__(self, memo):
-        # Registration snapshots declarations, but a reference retains the
-        # identity of the Workflow that issued it.
+        # Only a snapshot of the issuing composite rebinds its child handles.
+        # References crossing into that snapshot still belong to the caller.
+        if id(self.workflow) in memo:
+            return RetainedOutput(memo[id(self.workflow)], self.task_name, self.name)
         return self
 
 
@@ -136,7 +138,7 @@ def task_template(factory):
     @wraps(factory)
     def define(*args, **kwargs):
         task = factory(*args, **kwargs)
-        if not isinstance(task, Task):
+        if not isinstance(task, (Task, CompositeTask)):
             raise TypeError(f"Task factory {factory.__qualname__} must return a Task definition")
         task = deepcopy(task)
         task._factory = (factory.__module__ + "." + factory.__qualname__, factory.__name__)
@@ -156,11 +158,117 @@ def lifecycle_jobs(targets):
     return ["gwflow_prepare", *targets, "gwflow_complete"]
 
 
-def _task_job_names(name, targets):
+def _task_job_names(name, task):
+    if isinstance(task, CompositeTask):
+        return set()
+    targets = task.targets
     return {f"{name}__{local}" for local in lifecycle_jobs(targets)}
 
 
-class Workflow(GwfWorkflow):
+class _TaskContainer:
+    """One namespace for sibling Tasks and their independent snapshots."""
+
+    def _init_tasks(self):
+        self._task_declarations = {}
+        self._task_naming = {}
+        self._result_dirs = {}
+        self._claimed_result_dirs = set()
+        self._result_dir_parents = set()
+        self._public_job_names = set()
+
+    def task(self, definition, *, key=None, alias=None, result_dir=None):
+        task = definition
+        if not isinstance(task, (Task, CompositeTask)):
+            raise TypeError("workflow.task requires a Task definition from a decorated factory")
+        if task._factory is None:
+            raise WorkflowError("Task definition must come from a factory decorated with @task_template")
+        factory, default_prefix = task._factory
+        prefix = default_prefix if alias is None else alias
+        if not isinstance(prefix, str) or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", prefix) is None:
+            kind = "factory prefix" if alias is None else "alias"
+            raise WorkflowError(f"Invalid Task {kind}: {prefix!r}")
+        if key is not None and (not isinstance(key, str) or re.fullmatch(r"[A-Za-z0-9_.]+", key) is None):
+            raise WorkflowError(f"Invalid Task key: {key!r}")
+        name = prefix if key is None else f"{prefix}__{key}"
+        if name in self._task_declarations:
+            previous = self._task_naming[name]
+            raise WorkflowError(f"Task name {name!r} collides between {previous.factory} "
+                                f"(prefix={previous.prefix!r}, key={previous.key!r}) and "
+                                f"{factory} (prefix={prefix!r}, key={key!r})")
+        result_dir = relative_path(name if result_dir is None else result_dir)
+        # A composite contributes a prefix. Only its ordinary producers claim
+        # destinations. Check them all before committing this registration.
+        destinations = {name: result_dir}
+        if isinstance(task, CompositeTask):
+            if getattr(task, "targets", None):
+                raise WorkflowError("A composite Task cannot define computation targets")
+            for output, source in task.retained.items():
+                task._validate_exposure(output, source)
+            destinations = {f"{name}/{child}": f"{result_dir}/{path}"
+                            for child, path in task._result_dirs.items()}
+        paths = [PurePosixPath(path) for path in destinations.values()]
+        for path in paths:
+            if (path in self._claimed_result_dirs or path in self._result_dir_parents
+                    or not self._claimed_result_dirs.isdisjoint(path.parents)):
+                raise WorkflowError(f"Managed output destination collision: {path}")
+        snapshot = deepcopy(task)
+        names = _task_job_names(name, snapshot)
+        if (name in self._public_job_names or not names.isdisjoint(self._public_job_names)
+                or any(job in self._task_declarations for job in names)):
+            self._raise_job_name_collision(name, factory, names)
+        if isinstance(self, Workflow):
+            self._install_targets(name, snapshot)
+        self._task_declarations[name] = snapshot
+        self._task_naming[name] = TaskNaming(factory, prefix, key)
+        self._result_dirs.update(destinations)
+        self._claimed_result_dirs.update(paths)
+        for path in paths:
+            self._result_dir_parents.update(path.parents)
+        self._public_job_names.update(names)
+        return TaskHandle(MappingProxyType({key: RetainedOutput(self, name, key)
+                                            for key in snapshot.retained}))
+
+    def _raise_job_name_collision(self, name, factory, names):
+        # On failure, report the first conflicting declaration in authoring order.
+        for previous_name, previous in self._task_declarations.items():
+            previous_names = _task_job_names(previous_name, previous)
+            if name in previous_names or previous_name in names:
+                collision = name if name in previous_names else previous_name
+                raise WorkflowError(f"Task/public job name {collision!r} collides between "
+                                    f"Task {previous_name!r} ({self._task_naming[previous_name].factory}) "
+                                    f"and Task {name!r} ({factory})")
+            collisions = names & previous_names
+            if collisions:
+                raise WorkflowError(f"Public job name {sorted(collisions)[0]!r} collides between "
+                                    f"Task {previous_name!r} ({self._task_naming[previous_name].factory}) "
+                                    f"and Task {name!r} ({factory})")
+
+
+class CompositeTask(_TaskContainer):
+    """Connect child Tasks and expose a selection of their named outputs."""
+
+    def __init__(self, inputs):
+        self.inputs = list(inputs)
+        self.retained = {}
+        self._factory = None
+        self._init_tasks()
+
+    def retain(self, name, *, source):
+        self._validate_exposure(name, source)
+        if name in self.retained:
+            raise WorkflowError(f"Duplicate retained output name {name!r}")
+        self.retained[name] = source
+
+    def _validate_exposure(self, name, source):
+        if not isinstance(name, str) or not name:
+            raise WorkflowError("A retained output needs a nonempty public name")
+        if (not isinstance(source, RetainedOutput) or source.workflow is not self
+                or source.task_name not in self._task_declarations
+                or source.name not in self._task_declarations[source.task_name].retained):
+            raise WorkflowError("Composite retained source must be a named output of an immediate child")
+
+
+class Workflow(_TaskContainer, GwfWorkflow):
     """Register Task factories and select their managed storage locations."""
 
     def __init__(self, working_dir=None, defaults=None, executor=None, *,
@@ -184,47 +292,25 @@ class Workflow(GwfWorkflow):
         self.work_root = work_root
         self.results_root = results_root
         self.results_staging_root = results_staging_root
-        self._task_declarations = {}
-        self._task_naming = {}
-        self._result_dirs = {}
-        self._claimed_result_dirs = set()
-        self._result_dir_parents = set()
-        self._public_job_names = set()
+        self._init_tasks()
         self.targets = {}
 
     def _add_target(self, target):
         raise WorkflowError("Every computation target in gwflow.Workflow must belong to a Task")
 
-    def task(self, definition, *, key=None, alias=None, result_dir=None):
-        task = definition
-        if not isinstance(task, Task):
-            raise TypeError("workflow.task requires a Task definition from a decorated factory")
-        if task._factory is None:
-            raise WorkflowError("Task definition must come from a factory decorated with @task_template")
-        factory, default_prefix = task._factory
-        prefix = default_prefix if alias is None else alias
-        if not isinstance(prefix, str) or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", prefix) is None:
-            kind = "factory prefix" if alias is None else "alias"
-            raise WorkflowError(f"Invalid Task {kind}: {prefix!r}")
-        if key is not None and (not isinstance(key, str) or re.fullmatch(r"[A-Za-z0-9_.]+", key) is None):
-            raise WorkflowError(f"Invalid Task key: {key!r}")
-        name = prefix if key is None else f"{prefix}__{key}"
-        if name in self._task_declarations:
-            previous = self._task_naming[name]
-            raise WorkflowError(f"Task name {name!r} collides between {previous.factory} "
-                                f"(prefix={previous.prefix!r}, key={previous.key!r}) and "
-                                f"{factory} (prefix={prefix!r}, key={key!r})")
-        result_dir = relative_path(name if result_dir is None else result_dir)
-        result_path = PurePosixPath(result_dir)
-        parents = tuple(result_path.parents)
-        if (result_path in self._claimed_result_dirs or result_path in self._result_dir_parents
-                or not self._claimed_result_dirs.isdisjoint(parents)):
-            raise WorkflowError(f"Managed output destination collision: {result_dir}")
-        snapshot = deepcopy(task)
-        names = _task_job_names(name, snapshot.targets)
-        if (name in self._public_job_names or not names.isdisjoint(self._public_job_names)
-                or any(job in self._task_declarations for job in names)):
-            self._raise_job_name_collision(name, factory, names)
+    def _task_at(self, qualified_name):
+        task = self
+        for local in qualified_name.split("/"):
+            task = task._task_declarations[local]
+        return task
+
+    @property
+    def _has_composites(self):
+        return any(isinstance(task, CompositeTask) for task in self._task_declarations.values())
+
+    def _install_targets(self, name, snapshot):
+        if isinstance(snapshot, CompositeTask):
+            return
         targets = {}
         for local, target in snapshot.targets.items():
             target.options = {**self.defaults, **target.options}
@@ -238,26 +324,3 @@ class Workflow(GwfWorkflow):
                 working_dir=self.working_dir,
             )
         self.targets.update(targets)
-        self._task_declarations[name] = snapshot
-        self._task_naming[name] = TaskNaming(factory, prefix, key)
-        self._result_dirs[name] = result_dir
-        self._claimed_result_dirs.add(result_path)
-        self._result_dir_parents.update(parents)
-        self._public_job_names.update(names)
-        return TaskHandle(MappingProxyType({key: RetainedOutput(self, name, key)
-                                            for key in snapshot.retained}))
-
-    def _raise_job_name_collision(self, name, factory, names):
-        # On failure, report the first conflicting declaration in authoring order.
-        for previous_name, previous in self._task_declarations.items():
-            previous_names = _task_job_names(previous_name, previous.targets)
-            if name in previous_names or previous_name in names:
-                collision = name if name in previous_names else previous_name
-                raise WorkflowError(f"Task/public job name {collision!r} collides between "
-                                    f"Task {previous_name!r} ({self._task_naming[previous_name].factory}) "
-                                    f"and Task {name!r} ({factory})")
-            collisions = names & previous_names
-            if collisions:
-                raise WorkflowError(f"Public job name {sorted(collisions)[0]!r} collides between "
-                                    f"Task {previous_name!r} ({self._task_naming[previous_name].factory}) "
-                                    f"and Task {name!r} ({factory})")
