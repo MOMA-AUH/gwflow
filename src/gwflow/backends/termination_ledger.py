@@ -1,17 +1,16 @@
 """Durable local termination evidence keyed by immutable Submission name."""
 
-from contextlib import contextmanager, nullcontext
 import fcntl
 import os
-from pathlib import Path
 import re
 import stat
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
 
 from gwf.backends.local import LocalStatus
 from gwf.exceptions import WorkflowError
 
-from gwflow.storage import owned_files as _files
-
+from gwflow.storage import owned_files
 
 TERMINAL_STATES = frozenset((LocalStatus.COMPLETED, LocalStatus.FAILED,
                              LocalStatus.CANCELLED, LocalStatus.KILLED))
@@ -35,7 +34,7 @@ class TerminationRecords:
     def read(self, submission):
         # Atomic replacement gives readers a complete snapshot without taking
         # a workflow lock while they may already hold an attempt record lock.
-        state = _files.read_json(
+        state = owned_files.read_json(
             self.path, validate=self._valid,
             select=lambda record: record["submissions"].get(submission) if record is not None else None)
         if state in TERMINAL_NAMES:
@@ -56,7 +55,7 @@ class TerminationRecords:
 
     @contextmanager
     def _writer(self):
-        with _files.directory(self.root, create=True) as directory:
+        with owned_files.directory(self.root, create=True) as directory:
             lock = os.open("records.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
                            0o600, dir_fd=directory)
             try:
@@ -65,7 +64,7 @@ class TerminationRecords:
                     raise WorkflowError("Local termination lock must be a regular unlinked file")
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 current = os.stat("records.lock", dir_fd=directory, follow_symlinks=False)
-                if _files._signature(current) != _files._signature(info):
+                if owned_files._signature(current) != owned_files._signature(info):
                     raise WorkflowError("Local termination lock changed during acquisition")
                 self._discard_pending(directory)
                 yield directory
@@ -73,7 +72,7 @@ class TerminationRecords:
                 os.close(lock)
 
     def _publish(self, directory, submission, state):
-        record = _files.read_json(self.path, parent_directory=nullcontext(directory))
+        record = owned_files.read_json(self.path, parent_directory=nullcontext(directory))
         if record is None:
             try:
                 os.stat(self.path.name, dir_fd=directory, follow_symlinks=False)
@@ -82,7 +81,7 @@ class TerminationRecords:
         if not self._valid(record):
             raise WorkflowError("Malformed local termination evidence; refusing to discard submission history")
         record["submissions"][submission] = state.name
-        _files.publish(self.path, record, parent_directory=nullcontext(directory))
+        owned_files.publish(self.path, record, parent_directory=nullcontext(directory))
 
     def _discard_pending(self, directory):
         # A killed publisher can leave a private temporary file. Under the sole
@@ -93,4 +92,4 @@ class TerminationRecords:
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                     raise WorkflowError("Invalid interrupted local termination publication")
                 os.unlink(name, dir_fd=directory)
-        _files.sync_directory(directory)
+        owned_files.sync_directory(directory)

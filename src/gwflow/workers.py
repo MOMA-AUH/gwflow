@@ -6,7 +6,7 @@ import click
 from gwf.core import pass_context
 from gwf.plugins.workers import workers as gwf_workers
 
-from ._local_workers import serve
+from gwflow.backends.local_scheduler import serve
 
 
 @pass_context

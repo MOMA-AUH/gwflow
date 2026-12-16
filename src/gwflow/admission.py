@@ -26,13 +26,15 @@ from gwf.scheduling import submit_backend
 
 from gwflow.inspection import observation_cache as _observations
 from . import _records
-from .backends import (LocalSubmissionRejected, LocalTerminationUnresolved, LocalWorkerUnavailable, ManagedLocalOps,
-                       create_backend, local_termination_state)
+from gwflow.backends.factory import create_backend
+from gwflow.backends.local import (LocalSubmissionRejected, LocalTerminationUnresolved, LocalWorkerUnavailable, ManagedLocalOps,
+                       local_termination_state)
 from gwflow.display.activity import activity as report_activity
-from ._frontend import observation_deadline
+from gwflow.backends.observation_deadline import observation_deadline
 from .diagnostics import report_error
 from gwflow.inspection.errors import InspectionBlocker
-from ._slurm import ManagedSlurmOps, SlurmAccountingUnavailable, SlurmIdentityUnresolved, SlurmSubmissionAbsent
+from gwflow.backends.slurm import ManagedSlurmOps
+from gwflow.backends.slurm_observations import SlurmAccountingUnavailable, SlurmIdentityUnresolved, SlurmSubmissionAbsent
 from gwflow.authoring.dependency_graph import ordered_targets, target_dependencies
 from .lifecycle import _uuid
 from gwflow.authoring.workflow import lifecycle_jobs

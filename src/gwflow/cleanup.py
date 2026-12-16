@@ -10,7 +10,7 @@ from gwf.exceptions import WorkflowError
 
 from gwflow.storage import owned_files as _files
 from . import admission
-from .backends import create_backend
+from gwflow.backends.factory import create_backend
 
 
 @dataclass

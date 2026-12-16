@@ -55,7 +55,8 @@ def _inactive(owner, *, check_scheduler):
         return False
     if check_scheduler and slurm:
         from gwf.backends.exceptions import BackendError
-        from ._slurm import ManagedSlurmOps, SlurmIdentityUnresolved
+        from gwflow.backends.slurm import ManagedSlurmOps
+        from gwflow.backends.slurm_observations import SlurmIdentityUnresolved
 
         job, submission = slurm
         if not _SUBMISSION.fullmatch(submission):

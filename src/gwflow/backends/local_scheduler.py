@@ -5,20 +5,20 @@ dependency scheduling stay upstream; execution and terminal evidence stay here.
 """
 
 import asyncio
-from contextlib import ExitStack
 import logging
 import os
 import signal
 import socket
 import sys
 import tempfile
+from contextlib import ExitStack
 
 from gwf.backends.exceptions import BackendError
 from gwf.backends.local import LocalStatus, Scheduler, Server, get_socket_path
 from gwf.log_storage import get_log_paths, prepare_log_storage_for_target
 
+from gwflow.backends.termination_ledger import TerminationRecords
 from gwflow.supervision import local_job
-from ._local_termination import TerminationRecords
 
 logger = logging.getLogger(__name__)
 

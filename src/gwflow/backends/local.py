@@ -1,19 +1,16 @@
-"""Keep gwf backend discovery while requiring safe managed local admissions."""
+"""Check exact local submission and termination evidence."""
 
-from pathlib import Path
 import socket
 import time
+from pathlib import Path
 
-from gwf.backends import create_backend as gwf_create_backend
-from gwf.backends.base import TrackingBackend
 from gwf.backends.exceptions import BackendError
-from gwf.backends.local import Client, LocalOps, LocalStatus, STATUS_MAP, TARGET_DEFAULTS, get_socket_path
+from gwf.backends.local import STATUS_MAP, TARGET_DEFAULTS, Client, LocalOps, LocalStatus, get_socket_path
 from gwf.exceptions import WorkflowError
 
-from gwflow.storage import owned_files as _files
+from gwflow.backends.termination_ledger import TERMINAL_STATES, TerminationRecords
+from gwflow.backends.tracking import ManagedTrackingBackend
 from gwflow.inspection.errors import InspectionBlocker
-from ._local_termination import TERMINAL_STATES, TerminationRecords
-
 
 ACTIVE_LOCAL_STATES = (LocalStatus.SUBMITTED, LocalStatus.RUNNING)
 
@@ -154,17 +151,6 @@ class ManagedLocalOps(LocalOps):
         return super().submit_target(target, dependency_ids)
 
 
-class ManagedTrackingBackend(TrackingBackend):
-    def close(self):
-        # Keep gwf's changed-only writes and terminal-state cache. The frontend
-        # guard covers both publications, including IDs restored from receipts.
-        self.ops.close()
-        if self._changed:
-            _files.publish(self._get_state_path(), self._tracked_jobs)
-            _files.publish(self._get_status_cache_path(),
-                           {job: state.value for job, state in self._job_states.items() if state.is_final()})
-
-
 class ManagedLocalBackend(ManagedTrackingBackend):
     @property
     def target_defaults(self):
@@ -172,21 +158,3 @@ class ManagedLocalBackend(ManagedTrackingBackend):
         # call becomes uncertain and would need an operator recovery assertion.
         self.ops.require_managed()
         return super().target_defaults
-
-
-def create_backend(name, working_dir, config):
-    if name == "slurm":
-        from ._slurm import create_slurm_backend
-        return create_slurm_backend(working_dir, config)
-    if name != "local":
-        return gwf_create_backend(name, working_dir=working_dir, config=config)
-    settings = config.get_namespace("backend.local")
-    if settings:
-        raise BackendError("Local workers are selected by workflow directory; remove retired "
-                           "backend.local settings (including host/port). Use gwflow workers in that directory.")
-    ops = ManagedLocalOps(working_dir)
-    try:
-        return ManagedLocalBackend(working_dir, name="local", ops=ops)
-    except BaseException:
-        ops.close()
-        raise

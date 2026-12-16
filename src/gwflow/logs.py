@@ -12,13 +12,14 @@ from gwf.log_storage import get_log_paths
 from gwf.backends import BackendStatus
 from gwf.core import pass_context
 
-from .backends import create_backend
+from gwflow.backends.factory import create_backend
 from gwflow.display.activity import activity
 from .diagnostics import diagnostics_on_stderr, report_error
 
 from . import admission
 from gwflow.storage.submission_lock import submission_guard as _submission_guard
-from ._frontend import load_workflow, observation_deadline
+from ._frontend import load_workflow
+from gwflow.backends.observation_deadline import observation_deadline
 from gwflow.submissions.log_paths import submission_log_directory
 from .lifecycle import Store
 from .presentation import inspection_command

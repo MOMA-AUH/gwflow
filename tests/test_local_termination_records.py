@@ -12,9 +12,9 @@ from collections import Counter
 
 from gwf.backends.local import LocalStatus
 from gwf.exceptions import WorkflowError
-from gwflow.storage import owned_files as _files
-from gwflow.inspection import observation_cache as _observations
-from gwflow._local_termination import TerminationRecords
+from gwflow.inspection import observation_cache
+from gwflow.storage import owned_files
+from gwflow.backends.termination_ledger import TerminationRecords
 
 
 class LookupWork:
@@ -29,7 +29,7 @@ class LookupWork:
         name, filename = frame.f_code.co_name, frame.f_code.co_filename
         if name == "loads" and filename.endswith("json/__init__.py"):
             self.counts["decodes"] += 1
-        elif name == "<genexpr>" and filename.endswith("gwflow/_local_termination.py"):
+        elif name == "<genexpr>" and filename.endswith("gwflow/backends/termination_ledger.py"):
             self.counts["validation_visits"] += 1
         elif name == "deepcopy" and filename.endswith("copy.py"):
             self.counts["copies"] += 1
@@ -59,7 +59,7 @@ class TerminationRecordTests(unittest.TestCase):
                     f"submission-{number}": "COMPLETED" for number in range(history)}}))
                 for lookups in (1, 16, 64):
                     with self.subTest(history=history, lookups=lookups):
-                        with _observations.planning_pass(), LookupWork() as work:
+                        with observation_cache.planning_pass(), LookupWork() as work:
                             for number in range(lookups):
                                 # Frontend fallback creates a reader for each lookup.
                                 self.assertEqual(TerminationRecords(temporary).read(
@@ -78,7 +78,7 @@ class TerminationRecordTests(unittest.TestCase):
                         self.ledger(temporary, original="COMPLETED")
                         def change_evidence():
                             if change == "replace":
-                                _files.publish(records.path, {"version": 1, "submissions": {"new": "FAILED"}})
+                                owned_files.publish(records.path, {"version": 1, "submissions": {"new": "FAILED"}})
                             elif change == "modify":
                                 before = records.path.stat()
                                 records.path.write_text(json.dumps({"version": 1, "submissions": {"new": "FAILED"}}))
@@ -96,13 +96,13 @@ class TerminationRecordTests(unittest.TestCase):
                             records.path.write_text(json.dumps({"version": 1, "submissions": {"original": "KILLED"}}))
                             self.assertEqual(records.read("original"), LocalStatus.KILLED)
 
-                        with _observations.planning_pass():
+                        with observation_cache.planning_pass():
                             self.assertEqual(records.read("original"), LocalStatus.COMPLETED)
                             change_evidence()
                             if same_observation:
                                 assert_changed()
                         if not same_observation:
-                            with _observations.planning_pass():
+                            with observation_cache.planning_pass():
                                 assert_changed()
 
     def test_each_published_revision_is_processed_once(self):
@@ -111,7 +111,7 @@ class TerminationRecordTests(unittest.TestCase):
                 records = self.ledger(temporary, **{f"job-{i}": "COMPLETED" for i in range(history)})
                 for lookups in (4, 16):
                     with self.subTest(history=history, lookups=lookups):
-                        with _observations.planning_pass(), LookupWork() as work:
+                        with observation_cache.planning_pass(), LookupWork() as work:
                             for state in ("FAILED", "CANCELLED", "KILLED"):
                                 records.record("selected", LocalStatus[state])
                                 for _ in range(lookups):
@@ -126,7 +126,7 @@ class TerminationRecordTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             records = self.ledger(temporary, first="CANCELLED")
             for _ in range(3):
-                with _observations.planning_pass(), LookupWork() as work:
+                with observation_cache.planning_pass(), LookupWork() as work:
                     for _ in range(4):
                         self.assertEqual(records.read("first"), LocalStatus.CANCELLED)
                 self.assertEqual(work["decodes"], 1)
@@ -140,35 +140,35 @@ class TerminationRecordTests(unittest.TestCase):
                        {"version": 1, "submissions": []},
                        {"version": 1, "submissions": {"exact": "COMPLETED", "other": "INVALID"}},
                        {"version": 1, "submissions": {"exact": {"state": "COMPLETED"}}})
-            with _observations.planning_pass():
+            with observation_cache.planning_pass():
                 self.assertEqual(records.read("exact"), LocalStatus.COMPLETED)
                 self.assertEqual(records.read("other"), LocalStatus.UNKNOWN)
                 for record in invalid:
                     with self.subTest(record=record):
-                        _files.publish(records.path, record)
+                        owned_files.publish(records.path, record)
                         self.assertEqual(records.read("exact"), LocalStatus.UNKNOWN)
                 for state in LocalStatus:
-                    _files.publish(records.path, {"version": 1, "submissions": {"exact": state.name}})
+                    owned_files.publish(records.path, {"version": 1, "submissions": {"exact": state.name}})
                     expected = state if state.name in ("COMPLETED", "FAILED", "CANCELLED", "KILLED") else LocalStatus.UNKNOWN
                     self.assertEqual(records.read("exact"), expected)
 
     def test_selected_mutable_values_cannot_modify_cached_document(self):
         with tempfile.TemporaryDirectory() as temporary:
             records = self.ledger(temporary, exact="COMPLETED")
-            with _observations.planning_pass():
-                selected = _files.read_json(records.path, validate=TerminationRecords._valid,
+            with observation_cache.planning_pass():
+                selected = owned_files.read_json(records.path, validate=TerminationRecords._valid,
                                             select=lambda record: record["submissions"])
                 selected["exact"] = "FAILED"
                 self.assertEqual(records.read("exact"), LocalStatus.COMPLETED)
-                whole = _files.read_json(records.path)
+                whole = owned_files.read_json(records.path)
                 whole["submissions"]["exact"] = "KILLED"
                 self.assertEqual(records.read("exact"), LocalStatus.COMPLETED)
-                self.assertEqual(_files.read_json(records.path)["submissions"]["exact"], "COMPLETED")
+                self.assertEqual(owned_files.read_json(records.path)["submissions"]["exact"], "COMPLETED")
 
     def test_cached_evidence_keeps_directory_and_file_identity_guards(self):
         with tempfile.TemporaryDirectory() as temporary:
             records = self.ledger(temporary, exact="COMPLETED")
-            with _observations.planning_pass():
+            with observation_cache.planning_pass():
                 self.assertEqual(records.read("exact"), LocalStatus.COMPLETED)
                 displaced = records.root.with_name("displaced")
                 records.root.rename(displaced)
@@ -177,7 +177,7 @@ class TerminationRecordTests(unittest.TestCase):
                     records.read("exact")
             records.root.unlink()
             displaced.rename(records.root)
-            with _observations.planning_pass():
+            with observation_cache.planning_pass():
                 self.assertEqual(records.read("exact"), LocalStatus.COMPLETED)
                 moved = records.path.with_name("moved.json")
                 records.path.rename(moved)
@@ -189,7 +189,7 @@ class TerminationRecordTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             records = self.ledger(temporary, exact="COMPLETED")
             before = records.path.stat()
-            with _observations.planning_pass():
+            with observation_cache.planning_pass():
                 self.assertEqual(records.read("exact"), LocalStatus.COMPLETED)
                 # Filesystem timestamps can share a tick. Establish an observed
                 # ctime change while preserving inode, size, and original mtime.
@@ -214,7 +214,7 @@ from pathlib import Path
 import sys
 import time
 from gwf.backends.local import LocalStatus
-from gwflow._local_termination import TerminationRecords
+from gwflow.backends.termination_ledger import TerminationRecords
 root, publisher = sys.argv[1:]
 records = TerminationRecords(root)
 deadline = time.monotonic() + 10

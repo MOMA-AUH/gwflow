@@ -1,23 +1,13 @@
-"""Exact Submission observations and controller-filtered Slurm cancellation.
-
-Keep the pinned gwf submission/log contract; numeric-only state caches are never
-evidence. Scheduler snapshots are shared by every admission in an observation.
-"""
+"""Observe exact Slurm submissions using shared queue and accounting snapshots."""
 
 import os
 import re
-from copy import copy
 
 from gwf.backends import BackendStatus
 from gwf.backends.exceptions import BackendError
-from gwf.backends.slurm import (
-    OPTION_FLAGS, SLURM_JOB_STATES, SLURM_LONG_STATES, SUBMISSION_ARGS_OPTION, TARGET_DEFAULTS, SlurmOps,
-)
+from gwf.backends.slurm import SLURM_JOB_STATES, SLURM_LONG_STATES, TARGET_DEFAULTS, SlurmOps
 from gwf.backends.utils import call
-from gwf.executors import render_exec_script
-from gwf.log_storage import get_log_paths
 
-from .backends import ManagedTrackingBackend
 from gwflow.inspection.errors import InspectionBlocker
 
 
@@ -40,15 +30,9 @@ def is_slurm_job_id(value):
     return isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value) is not None
 
 
-def _slurm_log_pattern(path):
-    value = os.fspath(path)
-    if "\n" in value:
-        raise BackendError("Slurm log destinations must fit on one line")
-    # sbatch receives one argv element per option, then expands filename patterns.
-    return value.replace("%", "%%")
+class ObservedSlurmOps(SlurmOps):
+    """Share one queue snapshot and batch accounting requests across a pass."""
 
-
-class ManagedSlurmOps(SlurmOps):
     def __init__(self, working_dir, log_mode="full", accounting_enabled=True):
         super().__init__(working_dir, log_mode, accounting_enabled, TARGET_DEFAULTS)
         self.tracked_ids = set()
@@ -62,27 +46,6 @@ class ManagedSlurmOps(SlurmOps):
         self.query_error = None
         self.cancel_capable = False
         self.verified = {}
-
-    def submit_target(self, target, dependencies):
-        # Final command options take precedence over slurm_args and SBATCH_*.
-        submission = copy(target)
-        args = [*target.options.get(SUBMISSION_ARGS_OPTION, ()), f"--job-name={target.name}"]
-        if self.log_mode in ("full", "merged"):
-            stdout, stderr = get_log_paths(self.working_dir, target.name)
-            if self.log_mode == "merged":
-                stderr = stdout
-            args.extend((f"--output={_slurm_log_pattern(stdout)}", f"--error={_slurm_log_pattern(stderr)}"))
-        elif self.log_mode == "none":
-            args.extend(("--output=/dev/null", "--error=/dev/null"))
-        submission.options = {**target.options, SUBMISSION_ARGS_OPTION: args}
-        return super().submit_target(submission, dependencies)
-
-    def compile_script(self, target):
-        with render_exec_script(target) as script:
-            for name, value in target.options.items():
-                if name != SUBMISSION_ARGS_OPTION:
-                    print(f"#SBATCH {OPTION_FLAGS[name]}{value}", file=script)
-        return script.getvalue()
 
     def get_job_states(self, tracked_jobs):
         # TrackingBackend eagerly loads states without knowing Submission names.
@@ -232,37 +195,3 @@ class ManagedSlurmOps(SlurmOps):
             raise SlurmIdentityUnresolved(f"incomplete scheduler state for job {job_id}")
         self.verified[key] = state
         return state
-
-    def require_cancellation_identity(self, job_id, submission):
-        self.observe_submission(job_id, submission=submission)
-        if not self.cancel_capable:
-            version = call("scancel", "--version").strip()
-            match = re.fullmatch(r"slurm (\d+)\.(\d+)\.\d+(?:[-+].*)?", version)
-            if match is None or tuple(map(int, match.groups())) < (24, 11):
-                raise BackendError("Safe Slurm cancellation requires scancel 24.11 or newer and a controller "
-                                   "supporting filtered kill_jobs requests; update the deployment. No request sent.")
-            self.cancel_capable = True
-
-    def cancel_submission(self, job_id, submission):
-        self.require_cancellation_identity(job_id, submission)
-        # Prevent ambient SCANCEL_* options from switching to client filtering,
-        # selecting another cluster, or changing the signal/selection semantics.
-        environment = {key: value for key, value in os.environ.items()
-                       if not key.startswith("SCANCEL_") and key != "SLURM_CLUSTERS"}
-        call("scancel", "--verbose", "--ctld", f"--name={submission}", str(job_id), environ=environment)
-
-
-class ManagedSlurmBackend(ManagedTrackingBackend):
-    def _read_status_cache(self):
-        return {}  # Upstream's numeric-ID terminal cache cannot establish identity.
-
-    def status(self, target):
-        return self.ops.observe_submission(self.get_tracked_id(target), submission=target.name)
-
-    def cancel(self, target):
-        self.ops.cancel_submission(self.get_tracked_id(target), target.name)
-
-
-def create_slurm_backend(working_dir, config):
-    return ManagedSlurmBackend(working_dir, name="slurm",
-                               ops=ManagedSlurmOps(working_dir, **config.get_namespace("backend.slurm")))

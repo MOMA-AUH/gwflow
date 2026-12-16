@@ -12,7 +12,7 @@ from gwf.log_storage import get_log_paths
 from gwflow.storage import owned_files as _files
 from gwflow.inspection import observation_cache as _observations
 from . import admission, transfer
-from .backends import create_backend
+from gwflow.backends.factory import create_backend
 from gwflow.display.activity import activity as report_activity
 from gwflow.authoring.dependency_graph import producer_names
 

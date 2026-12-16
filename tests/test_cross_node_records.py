@@ -123,7 +123,7 @@ class CrossNodeRecordTests(unittest.TestCase):
         self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 71)
         with (patch.object(_record_guard, "_boot", return_value="0" * 32),
               patch.object(_record_guard, "_WAIT", 0),
-              patch("gwflow._slurm.call") as scheduler):
+              patch("gwflow.backends.slurm_observations.call") as scheduler):
             for response in ("", "123|COMPLETED|different", f"123|RUNNING|{submission}"):
                 scheduler.side_effect = ["", response]
                 with self.assertRaisesRegex(WorkflowError, "still held"):

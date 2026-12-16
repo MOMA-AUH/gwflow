@@ -10,10 +10,10 @@ import tempfile
 import time
 
 from gwf.backends.local import LocalStatus
-from gwflow.storage import owned_files as _files
-from gwflow.inspection import observation_cache as _observations
-from gwflow import _local_termination
-from gwflow._local_termination import TerminationRecords
+from gwflow.backends import termination_ledger
+from gwflow.inspection import observation_cache
+from gwflow.storage import owned_files
+from gwflow.backends.termination_ledger import TerminationRecords
 
 from test_local_termination_records import LookupWork
 
@@ -26,7 +26,7 @@ def measure(history, lookups):
             f"submission-{number}": "COMPLETED" for number in range(history)}}))
 
         def lookup():
-            with _observations.planning_pass():
+            with observation_cache.planning_pass():
                 for number in range(lookups):
                     state = TerminationRecords(root).read(f"submission-{number % history}")
                     if state != LocalStatus.COMPLETED:
@@ -50,7 +50,7 @@ def main():
         "versions": {name: version(name) for name in ("gwflow", "gwf")},
         "installed_source_sha256": {
             module.__name__: hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
-            for module in (_files, _local_termination, _observations)},
+            for module in (owned_files, termination_ledger, observation_cache)},
         "measurements": [measure(history, lookups) for history, lookups in (
             (1000, 1000), (10000, 1000), (1000, 10000), (10000, 10000))],
         "scope": "Exact-Submission lookup in one observation; not total CLI latency. "
