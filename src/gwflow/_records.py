@@ -20,8 +20,10 @@ import stat
 from gwf.exceptions import WorkflowError
 from gwf.utils import is_valid_name
 
-from . import _files, _observations, _record_guard
-from .workflow import relative_path
+from gwflow.storage import owned_files as _files
+from gwflow.inspection import observation_cache as _observations
+from . import _record_guard
+from gwflow.storage.relative_paths import relative_path
 
 
 _STATE = "record-state.json"

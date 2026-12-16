@@ -10,7 +10,9 @@ import tempfile
 import time
 
 from gwf.backends.local import LocalStatus
-from gwflow import _files, _local_termination, _observations
+from gwflow.storage import owned_files as _files
+from gwflow.inspection import observation_cache as _observations
+from gwflow import _local_termination
 from gwflow._local_termination import TerminationRecords
 
 from test_local_termination_records import LookupWork

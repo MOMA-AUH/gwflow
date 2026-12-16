@@ -1,14 +1,14 @@
 """Task-scoped logical input declarations and their persisted physical selections."""
 
-from collections.abc import Mapping
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
 from gwf.exceptions import WorkflowError
 from gwf.utils import is_valid_name
 
-from .inputs import declared_path
+from gwflow.inputs.declared_paths import declared_path
 
 
 def _json_value(value, field):

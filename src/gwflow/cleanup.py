@@ -8,7 +8,8 @@ from uuid import uuid4
 from gwf.backends.exceptions import BackendError
 from gwf.exceptions import WorkflowError
 
-from . import _files, admission
+from gwflow.storage import owned_files as _files
+from . import admission
 from .backends import create_backend
 
 

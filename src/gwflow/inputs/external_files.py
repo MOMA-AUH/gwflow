@@ -1,19 +1,12 @@
-"""External paths keep their declared aliases and compare resolved metadata."""
+"""Observe external files and check their locations and metadata."""
 
-import os
-from pathlib import Path
 import stat
+from pathlib import Path
 
 from gwf.exceptions import WorkflowError
 
-from . import _observations
-from .inspection_errors import InspectionBlocker
-
-
-def declared_path(value, working_dir):
-    if not isinstance(value, (str, os.PathLike)) or not os.fspath(value):
-        raise WorkflowError("External inputs must be declared file paths")
-    return str((Path(working_dir) / value).absolute())
+from gwflow.inspection import observation_cache
+from gwflow.inspection.errors import InspectionBlocker
 
 
 def representation_paths(structure):
@@ -57,7 +50,7 @@ def observe(paths, locations, *, refresh=False):
                 return {"resolved": str(resolved), "size": info.st_size, "mtime_ns": info.st_mtime_ns}
             # Failed observations are never retained, so acquisition/publication
             # after an absence can be observed immediately in this pass.
-            result[alias] = _observations.reuse("external-input", (alias, tuple(sorted(locations.items()))),
+            result[alias] = observation_cache.reuse("external-input", (alias, tuple(sorted(locations.items()))),
                                               read, refresh=refresh)
         except (OSError, RuntimeError) as error:
             raise InspectionBlocker("input_unavailable", f"Cannot observe external input {alias}: {error}") from error

@@ -1,22 +1,21 @@
 """Non-following, directory-relative operations for owned managed storage."""
 
-from collections import OrderedDict
-from contextlib import contextmanager
-from contextvars import ContextVar
 import ctypes
 import errno
 import json
 import os
-from pathlib import Path
 import re
 import stat
+from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
 from uuid import uuid4
 
 from gwf.exceptions import WorkflowError
 
-from . import _observations
-from .workflow import relative_path
-
+from gwflow.inspection import observation_cache
+from gwflow.storage.relative_paths import relative_path
 
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _RENAME_NOREPLACE = 1
@@ -139,7 +138,7 @@ def _read_directory(path):
     path = Path(path)
     if not path.is_absolute() or ".." in path.parts:
         raise WorkflowError(f"Invalid managed directory: {path}")
-    reader = _observations.resource("directories", _ReadDirectories)
+    reader = observation_cache.resource("directories", _ReadDirectories)
     if reader is None:
         with directory(path) as fd:
             yield fd
@@ -230,15 +229,15 @@ def _unchanged(path, expected, observed):
 
 def _observed_file(path, kind, read, *, parent_directory=None, select=None):
     with parent_directory if parent_directory is not None else _read_directory(path.parent) as parent:
-        if not _observations.active():
-            return _observations.reuse(kind, None, lambda: read(parent, None), select=select)
+        if not observation_cache.active():
+            return observation_cache.reuse(kind, None, lambda: read(parent, None), select=select)
         try:
             info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
         except OSError:
             # Preserve the reader's missing-file/error semantics and permit
             # publication after this absent observation to be seen immediately.
-            return _observations.reuse(kind, None, lambda: read(parent, None), refresh=True, select=select)
-        return _observations.reuse(kind, (str(path), _signature(info)), lambda: read(parent, info), select=select)
+            return observation_cache.reuse(kind, None, lambda: read(parent, None), refresh=True, select=select)
+        return observation_cache.reuse(kind, (str(path), _signature(info)), lambda: read(parent, info), select=select)
 
 
 def metadata(root, filenames, *, sync=False):

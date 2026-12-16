@@ -3,7 +3,8 @@
 import click
 from gwf.core import pass_context
 
-from ._frontend import _submission_guard, load_workflow
+from gwflow.storage.submission_lock import submission_guard as _submission_guard
+from ._frontend import load_workflow
 from .admission import SubmissionOutcome
 from .planning import plan_workflow
 from .presentation import Report, output_options, selected_rows

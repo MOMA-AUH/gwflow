@@ -28,14 +28,14 @@ def fault(frame, event, arg):
         boundary = "planned"
     elif module == "gwflow.lifecycle" and name == "require_producers":
         boundary = "producer_validation_return:" + frame.f_locals["attempt"]["task"]
-    elif module == "gwflow.images" and name == "_readable" and arg is None:
+    elif module == "gwflow.inputs.image_cache" and name == "_readable" and arg is None:
         boundary = "image:" + str(frame.f_locals["path"])
-    elif module == "gwflow._files" and name == "read_json" and arg is None:
+    elif module == "gwflow.storage.owned_files" and name == "read_json" and arg is None:
         boundary = "missing:" + str(frame.f_locals["path"])
     elif module == "gwflow._records" and frame.f_code.co_qualname == "AttemptRecords.read":
         records = frame.f_locals["self"]
         boundary = ("missing:" if arg is None else "") + str(records._root / frame.f_locals["name"])
-    elif module == "gwflow._files" and name == "metadata" and arg:
+    elif module == "gwflow.storage.owned_files" and name == "metadata" and arg:
         boundary = "metadata:" + str(Path(frame.f_locals["root"]) / next(iter(arg)))
     elif module == "json" and name == "load":
         try:

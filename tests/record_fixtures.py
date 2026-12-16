@@ -3,7 +3,7 @@
 import json
 import shutil
 
-from gwflow import _files
+from gwflow.storage import owned_files
 
 
 def consolidate(records, root, *, phase="compacted", remove=True):
@@ -13,7 +13,7 @@ def consolidate(records, root, *, phase="compacted", remove=True):
         collection = {str(path.relative_to(root)): json.loads(path.read_text())
                       for path in root.rglob("*.json") if path.name != "record-state.json"}
         state.update(phase=phase, revision=state["revision"] + 1, records=collection)
-        _files.publish(path, state)
+        owned_files.publish(path, state)
         if remove:
             for child in root.iterdir():
                 if child.name in {"record-state.json", "records.lock", session.marker.name}:
@@ -60,7 +60,7 @@ def write_record(path, value):
     else:
         state['records'][name] = value
         state['revision'] += 1
-        _files.publish(document, state)
+        owned_files.publish(document, state)
 
 
 def remove_record(path):
@@ -70,12 +70,12 @@ def remove_record(path):
     else:
         del state['records'][name]
         state['revision'] += 1
-        _files.publish(document, state)
+        owned_files.publish(document, state)
 
 
 def restore_individual(work, task):
     """Prepare physical-file substitution faults at the restoration seam."""
-    from gwflow.lifecycle import Store
+    from gwflow.attempts.store import Store
 
     store = Store(work)
     store.records(store.recorded_current(task)).restore()

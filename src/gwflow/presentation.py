@@ -16,10 +16,11 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from .inspection import blockage_line, condition, task_details
+from gwflow.reports.task_details import blockage_line, condition, task_details
 from gwflow.display.activity import activity, live_report
-from .lifecycle import TaskObservation, ordered_targets, producer_names
-from .workflow import lifecycle_jobs
+from gwflow.authoring.dependency_graph import ordered_targets, producer_names
+from .lifecycle import TaskObservation
+from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.display.progress import progress_bar, progress_display
 from gwflow.display.states import STATE_STYLES as _VISUALS
 from gwflow.display.terminal import supports_decoration, supports_unicode

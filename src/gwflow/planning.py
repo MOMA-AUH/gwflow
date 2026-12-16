@@ -11,13 +11,19 @@ from gwf.backends import BackendStatus
 from gwf.exceptions import WorkflowError
 from gwf.log_storage import get_log_paths, get_logs_dir
 
-from . import _files, _observations, _records, admission, images, inputs, logical_inputs, transfer
+from gwflow.storage import owned_files as _files
+from gwflow.inspection import observation_cache as _observations
+from gwflow.inputs import image_cache as images
+from gwflow.inputs import external_files as inputs
+from gwflow.inputs import logical as logical_inputs
+from . import _records, admission, transfer
 from gwflow.display.activity import activity as report_activity
-from .inspection_errors import InspectionBlocker, ResultOwnershipConflict
-from .lifecycle import (Store, TaskObservation, declarations, execution_job_name, ordered_tasks,
-                        ordered_targets, producer_names, target_dependencies)
+from gwflow.inspection.errors import InspectionBlocker, ResultOwnershipConflict
+from gwflow.authoring.declarations import declarations
+from gwflow.authoring.dependency_graph import ordered_tasks, ordered_targets, producer_names, target_dependencies
+from .lifecycle import Store, TaskObservation, execution_job_name
 from .selection import task_selection
-from .workflow import lifecycle_jobs
+from gwflow.authoring.workflow import lifecycle_jobs
 
 
 @dataclass

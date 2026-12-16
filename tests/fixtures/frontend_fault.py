@@ -8,7 +8,7 @@ import sys
 import time
 
 from gwflow.cli import main
-from gwflow import _files
+from gwflow.storage import owned_files
 from gwflow.lifecycle import Store
 
 
@@ -268,7 +268,7 @@ os.mkdir = mkdir
 os.open, os.fsync = open_file, fsync
 os.link = link
 if phase in ("after_work_install", "occupied_at_root_install"):
-    rename_new = _files._rename_new_directory
+    rename_new = owned_files._rename_new_directory
 
     def install_root(source, destination, src, dst):
         if phase == "occupied_at_root_install":
@@ -277,7 +277,7 @@ if phase in ("after_work_install", "occupied_at_root_install"):
         if destination == "work":
             os._exit(97)
 
-    _files._rename_new_directory = install_root
+    owned_files._rename_new_directory = install_root
 if phase == "gate_resumed_root":
     recreate = Store.recreate_root
 

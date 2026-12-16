@@ -8,7 +8,8 @@ import sys
 import click
 from gwf.core import pass_context
 
-from ._frontend import _submission_guard, load_workflow
+from gwflow.storage.submission_lock import submission_guard as _submission_guard
+from ._frontend import load_workflow
 from .planning import plan_workflow
 from .presentation import STATES, Report, inspection_command, output_options, selected_rows, task_groups, task_order
 from .selection import task_selection

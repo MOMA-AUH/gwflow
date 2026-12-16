@@ -11,7 +11,9 @@ from unittest.mock import patch
 
 from gwf.exceptions import WorkflowError
 
-from gwflow import _files, _observations, _record_guard
+from gwflow.storage import owned_files as _files
+from gwflow.inspection import observation_cache as _observations
+from gwflow import _record_guard
 from gwflow._records import AttemptRecords
 
 

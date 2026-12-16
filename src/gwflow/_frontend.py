@@ -1,8 +1,6 @@
 """Coordinate frontend operations until their bookkeeping is saved."""
 
-from contextlib import ExitStack, contextmanager
-import fcntl
-import os
+from contextlib import contextmanager
 import signal
 from pathlib import Path
 import sys
@@ -10,7 +8,6 @@ import tempfile
 
 import click
 from gwf import Workflow as GwfWorkflow
-from gwf.core import Context
 from gwf.exceptions import WorkflowError
 
 from gwflow.display.activity import activity
@@ -36,13 +33,6 @@ def observation_deadline():
         signal.signal(signal.SIGALRM, previous)
 
 
-class ManagedContext(Context):
-    """Identify the managed executable without changing gwf command objects."""
-
-    def inspection_options(self):
-        return ["--resolved-workflow", str(self.workflow_file), self.workflow_obj, "--backend", self.backend]
-
-
 @contextmanager
 def _fresh_source(cache_parent):
     # Disabling writes alone still permits timestamp/size-valid stale bytecode.
@@ -59,7 +49,7 @@ def _fresh_source(cache_parent):
 
 
 def load_workflow(ctx, *, cache_parent=None):
-    from .workflow import Workflow
+    from gwflow.authoring.workflow import Workflow
 
     if not ctx.workflow_file.is_file():
         raise WorkflowError(f"Could not find workflow file {ctx.workflow_file}; use --file PATH[:OBJECT] to select one.")
@@ -71,30 +61,3 @@ def load_workflow(ctx, *, cache_parent=None):
         raise WorkflowError("Managed command tracking is mandatory; remove use_spec_hashes=false with "
                             "'gwflow config unset use_spec_hashes'.")
     return workflow
-
-
-@contextmanager
-def _submission_guard(scheduler_dir, working_dir, *, waiting_message="Waiting for frontend submission bookkeeping..."):
-    # Distinct paths can lead to the same lock, including via bind mounts.
-    # Order the open files on this frontend so reversed pairs cannot deadlock.
-    directories = {(Path(path) / ".gwf").resolve() for path in (scheduler_dir, working_dir)}
-    with ExitStack() as resources:
-        files = {}
-        for directory in directories:
-            directory.mkdir(parents=True, exist_ok=True)
-            lock = resources.enter_context((directory / "gwflow-submission.lock").open("a"))
-            info = os.fstat(lock.fileno())
-            files[info.st_dev, info.st_ino] = lock
-        for identity in sorted(files):
-            lock = files[identity]
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                if waiting_message is None:
-                    fcntl.flock(lock, fcntl.LOCK_EX)
-                else:
-                    with activity(waiting_message):
-                        fcntl.flock(lock, fcntl.LOCK_EX)
-            resources.callback(fcntl.flock, lock, fcntl.LOCK_UN)
-        # Hold through gwf's context-exit writes of backend tracking and hashes.
-        yield

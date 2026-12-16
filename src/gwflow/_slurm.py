@@ -18,7 +18,7 @@ from gwf.executors import render_exec_script
 from gwf.log_storage import get_log_paths
 
 from .backends import ManagedTrackingBackend
-from .inspection_errors import InspectionBlocker
+from gwflow.inspection.errors import InspectionBlocker
 
 
 class SlurmIdentityUnresolved(InspectionBlocker):

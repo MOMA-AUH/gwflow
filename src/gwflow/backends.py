@@ -10,8 +10,8 @@ from gwf.backends.exceptions import BackendError
 from gwf.backends.local import Client, LocalOps, LocalStatus, STATUS_MAP, TARGET_DEFAULTS, get_socket_path
 from gwf.exceptions import WorkflowError
 
-from . import _files
-from .inspection_errors import InspectionBlocker
+from gwflow.storage import owned_files as _files
+from gwflow.inspection.errors import InspectionBlocker
 from ._local_termination import TERMINAL_STATES, TerminationRecords
 
 

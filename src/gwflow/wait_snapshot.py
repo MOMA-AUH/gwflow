@@ -9,7 +9,8 @@ from gwf.exceptions import WorkflowError
 
 from gwflow.display.activity import observe_activity
 from .admission import waiting_observations
-from ._frontend import _submission_guard, load_workflow
+from gwflow.storage.submission_lock import submission_guard as _submission_guard
+from ._frontend import load_workflow
 from .planning import definition_change, input_metadata_changes, plan_workflow
 from .presentation import task_row
 

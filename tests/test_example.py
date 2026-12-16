@@ -68,7 +68,7 @@ class BioinformaticsExampleTests(LocalBackendTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def samtools(self, *arguments):
-        from gwflow.images import binding
+        from gwflow.inputs.image_references import binding
 
         reference = runpy.run_path(str(EXAMPLE / "task_library.py"))["SAMTOOLS"]
         image = binding(reference, self.work)
@@ -160,7 +160,7 @@ class BioinformaticsExampleTests(LocalBackendTestCase):
         self.cli("clean", sample, "--delete")
 
         data = self.work / "data"
-        from gwflow.images import binding
+        from gwflow.inputs.image_references import binding
 
         image = binding(runpy.run_path(str(EXAMPLE / "task_library.py"))["SPRING"], self.work)
         mates = ["sample_a_R1.fastq", "sample_a_R2.fastq"]

@@ -24,16 +24,18 @@ from gwf.core import Context
 from gwf.exceptions import WorkflowError
 from gwf.scheduling import submit_backend
 
-from . import _observations, _records
+from gwflow.inspection import observation_cache as _observations
+from . import _records
 from .backends import (LocalSubmissionRejected, LocalTerminationUnresolved, LocalWorkerUnavailable, ManagedLocalOps,
                        create_backend, local_termination_state)
 from gwflow.display.activity import activity as report_activity
 from ._frontend import observation_deadline
 from .diagnostics import report_error
-from .inspection_errors import InspectionBlocker
+from gwflow.inspection.errors import InspectionBlocker
 from ._slurm import ManagedSlurmOps, SlurmAccountingUnavailable, SlurmIdentityUnresolved, SlurmSubmissionAbsent
-from .lifecycle import _uuid, ordered_targets, target_dependencies
-from .workflow import lifecycle_jobs
+from gwflow.authoring.dependency_graph import ordered_targets, target_dependencies
+from .lifecycle import _uuid
+from gwflow.authoring.workflow import lifecycle_jobs
 
 
 _wait_scheduler_errors = ContextVar("gwflow_wait_scheduler_errors", default=None)

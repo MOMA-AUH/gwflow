@@ -176,7 +176,7 @@ class StatusAttentionTests(LocalBackendTestCase):
         self.run_faults(faults)
         workflow = self.work / "workflow.py"
         workflow.write_text(workflow.read_text() +
-            "from gwflow.workflow import RetainedOutput\n"
+            "from gwflow.authoring.workflow import RetainedOutput\n"
             "gwf.task(work(inputs=[RetainedOutput(gwf, 'failed__0', 'value')]), alias='consumer')\n"
             "pipeline = gwf\n")
         workflow.rename(self.work / "selected workflow.py")

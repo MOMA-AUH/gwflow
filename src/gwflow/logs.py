@@ -17,12 +17,13 @@ from gwflow.display.activity import activity
 from .diagnostics import diagnostics_on_stderr, report_error
 
 from . import admission
-from ._frontend import _submission_guard, load_workflow, observation_deadline
-from .inspection import submission_log_directory
+from gwflow.storage.submission_lock import submission_guard as _submission_guard
+from ._frontend import load_workflow, observation_deadline
+from gwflow.submissions.log_paths import submission_log_directory
 from .lifecycle import Store
 from .presentation import inspection_command
 from .selection import task_selection
-from .workflow import lifecycle_jobs
+from gwflow.authoring.workflow import lifecycle_jobs
 
 
 @dataclass(frozen=True)

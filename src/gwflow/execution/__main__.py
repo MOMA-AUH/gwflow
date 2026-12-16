@@ -1,17 +1,20 @@
 """Scheduled checked execution and complete-result transfer for managed Tasks."""
 
 import os
-from pathlib import Path
 import subprocess
 import sys
 
 from gwf.exceptions import WorkflowError
 
-from . import _files, admission, images
-from .commands import Command
-from .lifecycle import Store, target_dependencies
-from .staging import prepare_descriptors, reference_key, stage
-from .transfer import finish
+from gwflow import admission as submission_records
+from gwflow.lifecycle import Store
+from gwflow.authoring.dependency_graph import target_dependencies
+from gwflow.authoring.shell_templates import Command
+from gwflow.execution import apptainer
+from gwflow.transfer import finish
+from gwflow.execution.staging import prepare_descriptors, stage
+from gwflow.inputs.staging_layout import reference_key
+from gwflow.storage import owned_files
 
 
 def execute(store, attempt, local):
@@ -22,10 +25,10 @@ def execute(store, attempt, local):
         store.checked_target(attempt, dependency)
     home = store.execution_dir(attempt, local)
     staging, temporary = home / "staging", home / "tmp"
-    if _files.exists(home):
+    if owned_files.exists(home):
         raise WorkflowError("Target execution storage already exists; unchecked work cannot be adopted")
-    _files.mkdir(staging)
-    _files.mkdir(temporary)
+    owned_files.mkdir(staging)
+    owned_files.mkdir(temporary)
     baseline = store.input_baseline(attempt)["inputs"]
     target = attempt["structure"]["targets"][local]
     descriptors, member_directories = prepare_descriptors(
@@ -69,7 +72,7 @@ def execute(store, attempt, local):
         image = baseline[image]["resolved"]
         context += f" image {image}"
         print(context, file=sys.stderr, flush=True)
-        arguments = images.invocation(image, staging, temporary if attempt["managed_tmpdir"] else None,
+        arguments = apptainer.invocation(image, staging, temporary if attempt["managed_tmpdir"] else None,
                                       environment, command, source_directories | member_directories)
     try:
         result = subprocess.run(arguments, cwd=staging, env=environment)
@@ -79,11 +82,11 @@ def execute(store, attempt, local):
         raise WorkflowError(f"{context} command failed with exit {result.returncode}")
     store.validate_roots()
     paths = target["outputs"]
-    observed = _files.metadata(staging, paths, sync=True)
+    observed = owned_files.metadata(staging, paths, sync=True)
     if descriptors:
         store.check_inputs(attempt)
     store.require_current_execution(attempt, local)
-    _files.commit_directory(staging, home / "committed")
+    owned_files.commit_directory(staging, home / "committed")
     store.publish(attempt, f"executions/{attempt['executions'][local]}/success.json", "target-success", target=local,
                   execution=attempt["executions"][local], outputs=observed, dependencies=execution["dependencies"])
 
@@ -97,7 +100,7 @@ def main():
 
 def _run_job(store, task, attempt_id, operation, token, args):
     # Locate the selected record using the already recorded results location.
-    current = _files.read_json(store._task_dir(task) / "current.json")
+    current = owned_files.read_json(store._task_dir(task) / "current.json")
     if current is None or current.get("attempt") != attempt_id:
         raise WorkflowError("Scheduled job does not own the current Task attempt")
     attempt = store.read(current, "attempt.json", "attempt")
@@ -105,11 +108,11 @@ def _run_job(store, task, attempt_id, operation, token, args):
         raise WorkflowError("Task initialization is incomplete")
     attempt = store.current(task, attempt["result_dir"])
     local = args[0] if operation == "execute" else "gwflow_prepare" if operation == "prepare" else "gwflow_complete"
-    intent = admission.read_intent(store, attempt, local)
+    intent = submission_records.read_intent(store, attempt, local)
     if intent is None or intent["admission"] != token:
         raise WorkflowError("Scheduled job does not own the selected submission generation")
     store.runtime_admission = token
-    admission.require_dependencies(store, attempt, intent)
+    submission_records.require_dependencies(store, attempt, intent)
     try:
         if operation == "execute":
             execute(store, attempt, local)
@@ -121,14 +124,14 @@ def _run_job(store, task, attempt_id, operation, token, args):
         else:
             raise WorkflowError("Unknown managed job operation")
     except BaseException:
-        store.publish(attempt, f"admissions/{token}/outcome.json", "job-outcome", **admission.identity(intent), state="failed")
+        store.publish(attempt, f"admissions/{token}/outcome.json", "job-outcome", **submission_records.identity(intent), state="failed")
         raise
     if operation == "finish":
         # Compaction publishes success atomically with the final storage state,
         # and preserves its own failure diagnostic if publication fails.
         store.compact(attempt, intent)
     else:
-        store.publish(attempt, f"admissions/{token}/outcome.json", "job-outcome", **admission.identity(intent), state="complete")
+        store.publish(attempt, f"admissions/{token}/outcome.json", "job-outcome", **submission_records.identity(intent), state="complete")
 
 
 if __name__ == "__main__":

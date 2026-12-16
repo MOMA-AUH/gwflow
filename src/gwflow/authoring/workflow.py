@@ -1,52 +1,31 @@
 """Logical Task declarations, independent of execution and storage paths."""
 
+import re
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import wraps
 from inspect import getfile
-import os
-import re
 from pathlib import Path, PurePosixPath
 from sys import _getframe
 from types import MappingProxyType
 
 import click
-from gwf import Target as GwfTarget, Workflow as GwfWorkflow
+from gwf import Target as GwfTarget
+from gwf import Workflow as GwfWorkflow
 from gwf.core import Context
 from gwf.exceptions import WorkflowError
 from gwf.utils import is_valid_name
 
-from ._frontend import ManagedContext
-
-from . import images
-from .logical_inputs import LogicalInput
+from gwflow.authoring.managed_context import ManagedContext
+from gwflow.inputs.image_references import reference
+from gwflow.inputs.logical import LogicalInput
+from gwflow.storage.relative_paths import relative_path, validate_destinations
 
 
 def _require_name(name, kind):
     if not isinstance(name, str) or not is_valid_name(name):
         raise WorkflowError(f"Invalid {kind} name: {name!r}")
-
-
-def relative_path(value):
-    try:
-        value = os.fspath(value)
-    except TypeError as exc:
-        raise WorkflowError("Managed output paths must be relative filenames") from exc
-    if (not isinstance(value, str) or not value or value.startswith("/")
-            or ".." in value.split("/") or not PurePosixPath(value).parts
-            or any(ord(char) < 32 for char in value) or any(char in value for char in "*?[]")):
-        raise WorkflowError(f"Invalid managed relative path: {value!r}")
-    return str(PurePosixPath(value))
-
-
-def validate_destinations(paths):
-    seen = set()
-    for path in paths:
-        if path in seen or any(path.startswith(other + "/") or other.startswith(path + "/")
-                               for other in seen):
-            raise WorkflowError(f"Managed output destination collision: {path}")
-        seen.add(path)
 
 
 @dataclass(frozen=True)
@@ -128,7 +107,7 @@ class Task:
             raise WorkflowError(f"Task has outputless inner target {name!r}")
         validate_destinations(outputs)
         if image is not None:
-            image = images.reference(image)
+            image = reference(image)
         if stage_as is not None and not isinstance(stage_as, Mapping):
             raise WorkflowError("stage_as must be a mapping of staged paths to declared inputs")
         stage_as = dict(stage_as or {})

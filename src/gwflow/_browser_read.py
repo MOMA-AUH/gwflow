@@ -6,9 +6,9 @@ import sys
 from gwflow.lifecycle import Store
 from gwflow.browser.log_window import read_log
 from gwflow.diagnostics import error_message
-from gwflow._frontend import _submission_guard as submission_guard
+from gwflow.storage.submission_lock import submission_guard
 from gwflow import admission as job_observations
-from gwflow.inspection import submission_log_paths
+from gwflow.submissions.log_paths import submission_log_paths
 
 
 def read_history(task, *, scheduler_dir, **storage):

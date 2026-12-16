@@ -9,12 +9,13 @@ from gwf.core import get_spec_hashes
 from gwf.exceptions import WorkflowError
 from gwf.log_storage import get_log_paths
 
-from . import _files, _observations, admission, transfer
+from gwflow.storage import owned_files as _files
+from gwflow.inspection import observation_cache as _observations
+from . import admission, transfer
 from .backends import create_backend
 from gwflow.display.activity import activity as report_activity
-from .lifecycle import producer_names
+from gwflow.authoring.dependency_graph import producer_names
 
-from .workflow import lifecycle_jobs
 
 
 def _job(store, attempt, local, workflow, intent):

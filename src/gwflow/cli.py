@@ -15,7 +15,7 @@ from gwf.conf import FileConfig
 from gwf.plugins.config import config
 from gwf.utils import find_workflow
 
-from ._frontend import ManagedContext
+from gwflow.authoring.managed_context import ManagedContext
 from gwflow.display.activity import DiagnosticHandler
 from .cancel import cancel
 from .clean_work import clean_work

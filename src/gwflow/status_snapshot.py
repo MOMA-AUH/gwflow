@@ -9,9 +9,10 @@ import time
 import click
 from gwf.core import pass_context
 
-from ._frontend import _submission_guard, load_workflow
+from gwflow.storage.submission_lock import submission_guard as _submission_guard
+from ._frontend import load_workflow
 from gwflow.display.activity import observe_activity
-from .inspection import submission_log_paths
+from gwflow.submissions.log_paths import submission_log_paths
 from .planning import plan_workflow
 from .presentation import NEXT_ACTIONS, Report, observed_job_state, plan_reason, selected_rows, task_groups, task_order
 from .status import status_selection

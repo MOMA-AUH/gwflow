@@ -9,8 +9,9 @@ from uuid import uuid4
 
 from gwf.exceptions import WorkflowError
 
-from . import _files, admission
-from ._frontend import _submission_guard
+from gwflow.storage import owned_files as _files
+from . import admission
+from gwflow.storage.submission_lock import submission_guard as _submission_guard
 from .lifecycle import _valid_metadata
 
 

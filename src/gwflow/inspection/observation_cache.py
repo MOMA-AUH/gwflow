@@ -4,7 +4,6 @@ from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 
-
 _current = ContextVar("gwflow_planning_observations", default=None)
 
 

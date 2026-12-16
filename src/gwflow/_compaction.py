@@ -15,7 +15,8 @@ import stat
 
 from gwf.exceptions import WorkflowError
 
-from . import _files, _record_guard
+from gwflow.storage import owned_files as _files
+from . import _record_guard
 
 
 _UUID = r"[0-9a-f]{32}"

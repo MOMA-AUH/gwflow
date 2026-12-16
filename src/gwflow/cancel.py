@@ -7,11 +7,13 @@ import click
 from gwf.backends import BackendStatus
 from gwf.core import pass_context
 
-from . import _observations, admission
+from gwflow.inspection import observation_cache as _observations
+from . import admission
 from .backends import create_backend
 from gwflow.display.activity import activity
 from .diagnostics import report_error
-from ._frontend import _submission_guard, load_workflow
+from gwflow.storage.submission_lock import submission_guard as _submission_guard
+from ._frontend import load_workflow
 from ._slurm import is_slurm_job_id
 from .lifecycle import Store
 from .presentation import Report, output_options

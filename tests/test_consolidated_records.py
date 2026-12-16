@@ -6,7 +6,8 @@ import shlex
 import shutil
 
 from gwf.exceptions import WorkflowError
-from gwflow import _observations, admission
+from gwflow.inspection import observation_cache as _observations
+from gwflow import admission
 from gwflow.lifecycle import Store
 
 from support import LocalBackendTestCase

@@ -1,7 +1,7 @@
 """Deferred shell commands with explicit, individually quoted file bindings."""
 
-from dataclasses import dataclass
 import shlex
+from dataclasses import dataclass
 
 from gwf.exceptions import WorkflowError
 

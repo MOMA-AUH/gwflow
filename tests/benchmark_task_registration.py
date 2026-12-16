@@ -11,7 +11,7 @@ import tempfile
 from time import perf_counter
 
 from gwflow import Task, Workflow, task_template
-from gwflow import workflow
+from gwflow.authoring import workflow
 
 
 @task_template

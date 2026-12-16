@@ -10,7 +10,7 @@ import stat
 from gwf.backends.local import LocalStatus
 from gwf.exceptions import WorkflowError
 
-from . import _files
+from gwflow.storage import owned_files as _files
 
 
 TERMINAL_STATES = frozenset((LocalStatus.COMPLETED, LocalStatus.FAILED,

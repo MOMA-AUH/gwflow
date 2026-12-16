@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from gwf.exceptions import WorkflowError
 
-from . import _files
+from gwflow.storage import owned_files as _files
 from ._compaction import _durable, _inventory, _owned_record, _PENDING, _publish, _remove
 from ._records import _Access
 
