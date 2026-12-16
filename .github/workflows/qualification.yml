@@ -66,7 +66,7 @@ jobs:
         shell: bash -l {0}
         run: |
           conda run -n gwflow-tests python -m pip check
-          conda run -n gwflow-tests python -I -c 'import gwflow, gwflow.browser, gwflow.cli'
+          conda run -n gwflow-tests python -I -c 'import gwflow, gwflow.browser.app, gwflow.cli'
           conda run -n gwflow-tests python -m unittest discover -s tests -p test_cli.py -v
           conda run -n gwflow-tests python -m unittest discover -s tests -p test_browser_interaction.py -k test_normal_compact_and_large_views_survive_resize_without_reinspection -v
           conda run -n gwflow-tests python tests/release_smoke.py

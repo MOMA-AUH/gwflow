@@ -816,7 +816,7 @@ class FreshAttemptTests(LocalBackendTestCase):
             package.mkdir()
             (package / "entry_points.txt").write_text("[gwf.backends]\nslurm_alias = alias_backend:setup\n")
             (self.work / "alias_backend.py").write_text(
-                "from gwflow._slurm import ManagedSlurmBackend, ManagedSlurmOps\n"
+                "from gwflow.backends.slurm import ManagedSlurmBackend, ManagedSlurmOps\n"
                 "def create(working_dir):\n"
                 "    return ManagedSlurmBackend(working_dir, name='slurm', ops=ManagedSlurmOps(working_dir))\n"
                 "setup = (create, -1)\n")

@@ -1,0 +1,369 @@
+"""Render Task status and execution plans for plain and decorated terminals."""
+
+import shlex
+from collections import Counter
+from contextlib import contextmanager
+
+import click
+from rich import box
+from rich.console import Group
+from rich.table import Table
+from rich.text import Text
+
+from gwflow.authoring.dependency_graph import ordered_targets
+from gwflow.authoring.workflow import lifecycle_jobs
+from gwflow.display.activity import activity, live_report
+from gwflow.display.progress import progress_bar, progress_display
+from gwflow.display.states import STATE_STYLES
+from gwflow.reports.output import ReportOutput
+from gwflow.reports.task_details import blockage_line, condition, task_details
+from gwflow.reports.task_status import (
+    ATTENTION,
+    DIAGNOSTIC_JOBS,
+    NEXT_ACTIONS,
+    blocking_detail,
+    format_reason,
+    job_diagnostics,
+    observed_jobs,
+    overview_counts,
+    plan_reason,
+    required_followup,
+    summary,
+)
+
+_LIFECYCLE_NAMES = {"gwflow_prepare": "[preparation]", "gwflow_complete": "[completion]"}
+
+
+class Report(ReportOutput):
+    def state(self, name):
+        symbol, style = STATE_STYLES[name]
+        return Text(f"{symbol} {name}", style=style, no_wrap=True)
+
+    def progress(self, completed, total):
+        fraction = f"{'?' if completed is None else completed}/{total}"
+        if self.plain:
+            return Text(fraction)
+        width = max(3, min(18, self.console.width - len(fraction) - 22))
+        return progress_display(completed, total, width)
+
+    def _state_counts(self, counts):
+        labels = []
+        for state, count in counts.items():
+            label = f"{count} {state}"
+            if self.plain:
+                labels.append(Text(label))
+            else:
+                symbol, style = STATE_STYLES[state]
+                labels.append(Text(f"{symbol} {label}", style=style))
+        return Text(", ").join(labels)
+
+    def overview(self, groups, rows, total, *, matching=None):
+        def render(text):
+            if self.plain:
+                self.status_line(text.plain)
+            else:
+                self.console.print(text)
+
+        self.status_line(f"{len(rows)} of {total} Tasks selected", style="bold cyan")
+        if matching is not None:
+            self.status_line(f"Showing {len(matching)} of {len(rows)} selected Tasks")
+        counts = overview_counts(rows)
+        render(self._state_counts(counts))
+        selected = {row.task.name: row for row in rows}
+        visible = [(group, [selected[name] for name in group.members if name in selected]) for group in groups]
+        visible = [(group, members) for group, members in visible if members and (
+            matching is None or any(row.task.name in matching for row in members))]
+        if not visible:
+            self.status_line("No Tasks match the filter." if rows else "No Tasks selected.")
+            return
+        width = max(5, *(Text(group.label).cell_len for group, _ in visible))
+        self.status_line("")
+        entries = []
+        for group, members in visible:
+            counts = overview_counts(members)
+            fraction = self.progress(counts['reusable'], len(members))
+            if not self.plain:
+                symbol, style = STATE_STYLES["reusable"]
+                fraction = Text(f"{symbol} ", style=style) + fraction
+            other = self._state_counts({state: count for state, count in counts.items() if state != "reusable"})
+            if matching is not None:
+                count = sum(row.task.name in matching for row in members)
+                if other.plain:
+                    other += Text("; ")
+                other += Text(f"{count} Task{'s match' if count != 1 else ' matches'} the filter")
+            entries.append((group.label, fraction, other))
+        fraction_width = max(8, *(fraction.cell_len for _, fraction, _ in entries))
+        heading = f"{'Group':<{width}}  {'Reusable':>{fraction_width}}  Other states"
+        lines = []
+        for label, fraction, other in entries:
+            line = Text(label + " " * (width - Text(label).cell_len + 2 + fraction_width - fraction.cell_len))
+            line += fraction
+            if other.plain:
+                line += Text("  ") + other
+            lines.append(line)
+        if not self.terminal or max(Text(heading).cell_len, *(line.cell_len for line in lines)) <= self.console.width:
+            self.status_line(heading, style="bold")
+            for line in lines:
+                render(line)
+        else:
+            for index, (label, fraction, other) in enumerate(entries):
+                if index:
+                    self.status_line("")
+                self.status_line(label, style="bold")
+                render(Text("  Reusable: ") + fraction)
+                if other.plain:
+                    render(Text("  Other states: ") + other)
+
+    def attention(self, rows, command):
+        categories = [(state, [row for row in rows if row.state == state])
+                      for state in ATTENTION]
+        if not any(members for _, members in categories):
+            return
+        self.status_line("\nNeeds attention", style="bold yellow")
+        for state, members in categories:
+            if not members:
+                continue
+            observations = [(row, *observed_jobs(row.task)) for row in members]
+            counts = Counter()
+            for _, jobs, _ in observations:
+                counts.update(jobs)
+            incomplete = sum(unavailable for _, _, unavailable in observations)
+            count = len(members)
+            heading = f"{state.title()}: {count} Task{'s' if count != 1 else ''}"
+            if count > 5:
+                heading += f" (5 shown, {count - 5} omitted)"
+            self.status_line(heading)
+            if counts:
+                self.status_line("  Jobs: " + ", ".join(f"{counts[label]} {label}" for label in DIAGNOSTIC_JOBS if counts[label]))
+            if incomplete:
+                self.status_line(f"  Observations incomplete for {incomplete} Task{'s' if incomplete != 1 else ''}; "
+                          "job totals include only available observations.")
+            for row, jobs, unavailable in observations[:5]:
+                detail = []
+                if state == "blocked":
+                    detail.append(blocking_detail(row.task.reason, self.hints))
+                if row.task.action == "compact":
+                    detail.append(row.task.reason)
+                detail.extend(job_diagnostics(jobs, state))
+                if unavailable:
+                    detail.append("observations incomplete")
+                if row.completed is None:
+                    detail.append("progress unavailable")
+                description = "; ".join(detail)
+                line = f"  {row.task.name}  {description}"
+                if self.terminal and Text(line).cell_len > self.console.width:
+                    self.status_line("  " + row.task.name)
+                    self.status_line("    " + description)
+                else:
+                    self.status_line(line)
+            self.status_line(f"\nAll {state} Tasks:")
+            # Let the terminal wrap visually without inserting breaks into a
+            # command that users can copy and execute.
+            click.echo("  " + shlex.join([*command, "--status", state]), color=False)
+            self.status_line("")
+
+    def workflow_notices(self, tasks, rows, *, include_reasons=False):
+        tasks = list(tasks)
+        blocked = [task for task in tasks if task.action == "blocked"]
+        followups = [(task, reminder) for task in tasks if (reminder := required_followup(task))]
+        if not blocked and not followups:
+            return
+        selected = {row.task.name for row in rows}
+
+        def label(task):
+            return task.name + (" (outside selection)" if task.name not in selected else "")
+
+        self.status_line("")
+        self.status_line("Workflow notices", style="bold yellow")
+        if blocked:
+            self.status_line("  Workflow blocked — no new jobs will be submitted. Blocked Tasks:")
+            for task in blocked:
+                line = "    " + label(task)
+                if self.terminal and task.name not in selected and Text(line).cell_len > self.console.width:
+                    self.status_line("    " + task.name)
+                    self.status_line("      (outside selection)")
+                else:
+                    self.status_line(line)
+                if include_reasons or task.name not in selected:
+                    self.status_line("      " + blocking_detail(task.reason, self.hints))
+            self.status_line("  Already active jobs may still be running.")
+        for task, reminder in followups:
+            line = f"  Task {label(task)}: {reminder}"
+            if self.terminal and Text(line).cell_len > self.console.width:
+                self.status_line("  Task " + task.name + (":" if task.name in selected else ""))
+                if task.name not in selected:
+                    self.status_line("    (outside selection):")
+                self.status_line("    " + reminder)
+            else:
+                self.status_line(line)
+
+        self.recovery_notices(tasks)
+
+    def recovery_notices(self, tasks):
+        affected = {}
+        for task in tasks:
+            own = [*task.submissions.values(), *task.replacement_submissions]
+            for name, jobs in [(task.name, own), *task.consumers.items()]:
+                unresolved = [item.submission for item in jobs if item.state == "uncertain"]
+                if unresolved:
+                    affected.setdefault(name, []).extend(unresolved)
+        for name, submissions in affected.items():
+            self.status_line(f"Task {name}: unresolved submissions:", style="bold yellow")
+            for submission in dict.fromkeys(submissions):
+                self.status_line("  " + submission)
+        if not affected:
+            return
+        self.status_line("Investigate the scheduler and job logs. Establish whole-Task inactivity, including "
+                         "computation, preparation, and completion jobs; cancellation requests alone are insufficient.")
+        self.status_line("Only then assert inactivity for each Task with:")
+        for name in affected:
+            click.echo("  " + shlex.join(self.hints("recover", name)), color=False, file=self.stream)
+        self.status_line("Recovery records your assertion; it submits no jobs and does not establish success.")
+
+    def status(self, rows, total, *, expand=False):
+        self.status_line(summary(rows, total), style="bold cyan")
+        if not rows:
+            self.status_line("No Tasks selected.")
+            return
+        headers = ["Task", *(["Target"] if expand else []), "State", "Jobs completed", "Detail"]
+        entries = []
+        for row in rows:
+            cells = [row.task.name, *([""] if expand else []), row.state,
+                     self.progress(row.completed, row.total), row.detail]
+            entries.append((cells, row.state))
+            if expand:
+                for name, state in self._status_jobs(row):
+                    entries.append((["", name, state, "", ""], state))
+        headers = [Text(value) for value in headers]
+        entries = [([value if isinstance(value, Text) else Text(value) for value in cells], state)
+                   for cells, state in entries]
+        widths = [max(cells[index].cell_len for cells in [headers, *(cells for cells, _ in entries)])
+                  for index in range(len(headers))]
+        if not self.terminal or sum(widths) + 2 * (len(widths) - 1) <= self.console.width:
+            def line(cells):
+                text = Text("  ").join(value + " " * (width - value.cell_len)
+                                      for value, width in zip(cells, widths))
+                text.rstrip()
+                return text
+            self.status_line(line(headers), style="bold")
+            for cells, state in entries:
+                self.status_line(line(cells), style=STATE_STYLES[state][1])
+            return
+        for index, row in enumerate(rows):
+            if index:
+                self.status_line("")
+            self.status_line(row.task.name, style="bold")
+            self.status_line("  State: " + row.state, style=STATE_STYLES[row.state][1])
+            self.status_line(Text("  Jobs completed: ") + self.progress(row.completed, row.total))
+            if row.detail:
+                self.status_line("  " + row.detail)
+            if expand:
+                for name, state in self._status_jobs(row):
+                    self.status_line("  " + name)
+                    self.status_line("    State: " + state, style=STATE_STYLES[state][1])
+
+    def _status_jobs(self, row):
+        names = lifecycle_jobs(ordered_targets(row.task.structure))
+        for index, local in enumerate(names):
+            last = index == len(names) - 1
+            branch = ("`- " if last else "|- ") if self.plain else ("└─ " if last else "├─ ")
+            label = f" {_LIFECYCLE_NAMES[local]}" if local in _LIFECYCLE_NAMES else ""
+            yield branch + f"{row.task.name}__{local}" + label, row.jobs[local]
+
+    def plan(self, plan, rows, *, scheduler_dir, expand=False, preview=True):
+        self.line("Run preview — no jobs will be submitted" if preview else "Execution plan", style="bold cyan")
+        count = len(plan.tasks)
+        self.line(f"Execution scope: {count} Task{'s' if count != 1 else ''} "
+                  "(selected Tasks and required upstream Tasks).")
+        if plan.blocked:
+            self.notice(blockage_line(plan))
+        removal = [task.name for task in plan.tasks if task.removal is not None]
+        if removal:
+            message = ("Would remove" if preview or plan.blocked else "Will remove")
+            message += " previous retained results for Tasks: " + ", ".join(removal)
+            message += (" if the blocked plan can proceed." if plan.blocked else
+                        " when this plan is run." if preview else " during execution of this plan.")
+            self.notice(message)
+        table = Table(box=box.SIMPLE_HEAD, expand=True, padding=(0, 1))
+        table.add_column("Task", ratio=2, min_width=12)
+        table.add_column("Next action", width=11, no_wrap=True)
+        table.add_column("Why", ratio=3)
+        if self.plain or self.console.width < 64:
+            self.line("Task / Next action / Why" if self.terminal else
+                      f"{'Task':<33} {'Next action':<14} Why")
+        for row in rows:
+            task = row.task
+            action = NEXT_ACTIONS[task.action]
+            reason = plan_reason(task)
+            if self.terminal and (self.plain or self.console.width < 64):
+                self.line("Task " + task.name)
+                self.line("  " + action, style="bold cyan")
+                self.line("  " + reason)
+            elif self.plain:
+                self.line(f"{'Task ' + task.name:<33} {action:<14} {reason}")
+            else:
+                table.add_row(self.text(task.name), Text(action, style="bold cyan"),
+                              self.text(reason))
+        if not self.plain and self.console.width >= 64:
+            self.console.print(table)
+        if expand:
+            for row in rows:
+                self.details(row, scheduler_dir)
+                if not plan.blocked:
+                    for local in row.task.pending:
+                        self.line(f"  Would submit {row.task.name}__{local}")
+        self.recovery_notices(plan.tasks)
+        if not plan.blocked:
+            jobs = sum(len(task.pending) for task in plan.tasks)
+            tasks = sum(bool(task.pending) for task in plan.tasks)
+            label = "Would submit" if preview else "Planned submissions:"
+            self.line(f"{label} {jobs} job{'s' if jobs != 1 else ''} across {tasks} Task{'s' if tasks != 1 else ''}.")
+
+    @contextmanager
+    def submission_progress(self, outcomes):
+        outcomes = list(outcomes)
+        if self.plain or not self.terminal:
+            with activity("Waiting for scheduler..."):
+                yield
+            return
+
+        def render():
+            confirmed = sum(outcome.confirmed for outcome in outcomes)
+            count = f"{confirmed}/{len(outcomes)} confirmed"
+            row = Table.grid(padding=(0, 1))
+            width = max(3, min(30, self.console.width - len(count) - 4))
+            row.add_row(progress_bar(confirmed, len(outcomes), width), Text(count))
+            return Group(Text("Submitting jobs"), row)
+
+        with live_report(get_renderable=render, console=self.console, refresh_per_second=4,
+                         redirect_stdout=False, redirect_stderr=False, vertical_overflow="visible"):
+            yield
+
+    def details(self, row, scheduler_dir):
+        task = row.task
+        self.line(f"Details for Task {task.name}:")
+        self.line(f"  State: {row.state}; Jobs completed: {row.progress}")
+        names = lifecycle_jobs(ordered_targets(task.structure))
+        table = Table(box=None, show_header=False, padding=(0, 1))
+        table.add_column(ratio=2, min_width=12)
+        table.add_column(width=12, no_wrap=True)
+        for local in names:
+            name = _LIFECYCLE_NAMES.get(local, local)
+            state = row.jobs[local]
+            style = "dim" if local in _LIFECYCLE_NAMES else ""
+            if self.terminal and self.console.width < 48:
+                self.line("  " + name, style=style)
+                if self.plain:
+                    self.line("    " + state)
+                else:
+                    self.console.print(Text("    ") + self.state(state), no_wrap=False, overflow="fold")
+            elif self.plain:
+                width = max(1, self.console.width - 16) if self.terminal else 28
+                self.line(f"  {name:<{width}}  {state}")
+            else:
+                table.add_row(self.text(name, style=style), self.state(state))
+        if not self.plain and self.console.width >= 48:
+            self.console.print(table)
+        for line in (f"Condition: {condition(task)}", f"Next action: {NEXT_ACTIONS[task.action]}", f"Reason: {format_reason(task.reason)}",
+                     *task_details(self.store, task, scheduler_dir)):
+            self.line("  " + line)

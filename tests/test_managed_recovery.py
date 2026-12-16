@@ -9,7 +9,7 @@ import sys
 import shlex
 
 from gwf.log_storage import get_log_paths
-from gwflow.lifecycle import Store
+from gwflow.attempts.store import Store
 
 from record_fixtures import record_path, read_record, write_record, remove_record
 

@@ -5,8 +5,7 @@ import shlex
 import subprocess
 import sys
 
-from gwflow import admission
-from gwflow.lifecycle import Store
+from gwflow.attempts import submission_records
 
 from support import LocalBackendTestCase
 import test_graphs
@@ -131,7 +130,7 @@ class CompactionRetryTests(LocalBackendTestCase):
         store, attempt, intent, root = self.failed_compaction()
         self.assertNotIn('consumer', (self.work / 'trace').read_text().splitlines())
         consumer = store.recorded_current('consumer')
-        old = admission.read_intent(store, consumer, 'gwflow_prepare')
+        old = submission_records.read_intent(store, consumer, 'gwflow_prepare')
         preview = self.cli('run', '--dry-run')
         self.assertNotIn('Reuse', preview)
         self.cli('-b', 'recovery_fixture', 'run', env=self.inject(record_acceptances=True))
@@ -140,7 +139,7 @@ class CompactionRetryTests(LocalBackendTestCase):
         self.assertEqual(len((self.work / 'trace').read_text().splitlines()), 4)
         self.assertEqual(store.recorded_current('sample'), attempt)
         self.assertEqual(store.recorded_current('consumer')['attempt'], consumer['attempt'])
-        new = admission.read_intent(store, store.recorded_current('consumer'), 'gwflow_prepare')
+        new = submission_records.read_intent(store, store.recorded_current('consumer'), 'gwflow_prepare')
         self.assertNotEqual(old['submission'], new['submission'])
         accepted = [json.loads(line)['name'] for line in (self.work / 'backend-acceptances.jsonl').read_text().splitlines()]
         self.assertEqual(len(accepted), 4)
@@ -159,7 +158,7 @@ class CompactionRetryTests(LocalBackendTestCase):
                           submission_states={successful['submission']: 'FAILED'})
         self.cli('-b', 'recovery_fixture', 'run', env=env)
         self.settle()
-        failed = admission.read_intent(store, attempt, 'gwflow_complete')
+        failed = submission_records.read_intent(store, attempt, 'gwflow_complete')
         self.assertNotEqual(failed['submission'], successful['submission'])
         self.assertFalse(store.compaction_succeeded(attempt))
         self.assertIn('compaction', self.cli('run', '--dry-run'))
@@ -180,7 +179,7 @@ class CompactionRetryTests(LocalBackendTestCase):
         self.add_consumer()
         store, attempt, intent, root = self.failed_compaction()
         consumer = store.recorded_current('consumer')
-        prepare = admission.read_intent(store, consumer, 'gwflow_prepare')
+        prepare = submission_records.read_intent(store, consumer, 'gwflow_prepare')
         # Execute the admitted worker itself to model a backend that releases a
         # dependent job despite the producer's nonzero exit status.
         result = subprocess.run([sys.executable, '-m', 'gwflow.execution', str(store.owner_path),

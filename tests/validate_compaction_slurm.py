@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from gwflow.lifecycle import Store
+from gwflow.attempts.store import Store
 from support import FIXTURES, TASK_FACTORY
 from validate_compaction_scale import footprint
 

@@ -2,7 +2,7 @@
 
 import time
 
-from gwflow.browser import StatusBrowser
+from gwflow.browser.app import StatusBrowser
 
 
 class Snapshot(dict):

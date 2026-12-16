@@ -12,8 +12,8 @@ import platform
 import tempfile
 import time
 
-import gwflow.lifecycle
-from gwflow.lifecycle import Store
+import gwflow.attempts.store
+from gwflow.attempts.store import Store
 from test_result_ownership import OwnershipComparisons
 
 
@@ -45,7 +45,7 @@ if __name__ == "__main__":
         store = Store(root)
         evidence = {
             "python": platform.python_version(),
-            "lifecycle_sha256": hashlib.sha256(Path(gwflow.lifecycle.__file__).read_bytes()).hexdigest(),
+            "lifecycle_sha256": hashlib.sha256(Path(gwflow.attempts.store.__file__).read_bytes()).hexdigest(),
             "scope": "Real ownership validator with synthetic recorded inventory; excludes record I/O, authoring and scheduling",
             "counts": "Calls to the overlap predicate; excludes builtin component sorting",
             "complete_counts": [measure(store, n, growing=False, profile=True) for n in (64, 128, 256)],

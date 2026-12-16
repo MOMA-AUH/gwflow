@@ -10,7 +10,7 @@ from unittest.mock import patch
 from gwf.backends.exceptions import BackendError
 from gwf.conf import FileConfig
 
-from gwflow.backends import create_backend
+from gwflow.backends.factory import create_backend
 
 from support import LocalBackendTestCase
 import test_graphs

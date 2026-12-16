@@ -17,7 +17,7 @@ if os.environ.get("GWFLOW_TEST_HOLD_SUPERVISOR"):
 
 async def controlled_spawn(*args, **kwargs):
     request = Path(os.environ["GWFLOW_SPAWN_FAILURE"])
-    if ("gwflow._worker_process" not in args or not request.exists()
+    if ("gwflow.supervision.local_job" not in args or not request.exists()
             or "bad__compute__" not in Path(args[-1]).read_text()):
         return await spawn(*args, **kwargs)
 

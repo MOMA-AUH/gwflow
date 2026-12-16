@@ -8,7 +8,7 @@ import unittest
 from itertools import permutations
 
 from gwf.exceptions import WorkflowError
-from gwflow.lifecycle import Store
+from gwflow.attempts.store import Store
 
 from record_fixtures import read_record, record_path, write_record
 from support import FIXTURES, TASK_FACTORY, LocalBackendTestCase

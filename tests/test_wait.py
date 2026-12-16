@@ -11,6 +11,7 @@ import shlex
 import signal
 import subprocess
 
+from record_fixtures import restore_individual
 from support import FIXTURES, LocalBackendTestCase
 from terminal_session import rendered_lines
 import test_fresh
@@ -45,6 +46,21 @@ class WaitTests(LocalBackendTestCase):
         self.assertIn('3/3', display)
         self.assertNotIn('checked completion and retained metadata match', display)
         self.assertNotIn('Preparing Task inspection', display)
+
+    def test_terminal_wait_keeps_workflow_and_selection_in_blocked_preview(self):
+        self.run_complete('a')
+        restore_individual(self.work, 'a')
+        completion = next((self.work / '.gwf/gwflow').rglob('completion.json'))
+        completion.unlink()
+        completion.mkdir()
+        workflow = self.work / 'workflow.py'
+        workflow.write_text(workflow.read_text() + '\npipeline = gwf\n')
+        workflow.rename(self.work / 'chosen flow.py')
+        options = ('--file', 'chosen flow.py:pipeline', '--backend', 'local', '--verbose', 'warning')
+        result = self.terminal_cli(*options, 'wait', '[a]', success=False, merge_stderr=True, width=320)
+        self.assertEqual(result.returncode, 1)
+        hint = shlex.join(['gwflow', *options, 'run', '--dry-run', '--details', '[a]'])
+        self.assertIn(hint, rendered_lines(result.stdout))
 
     def start_wait(self, *args, env=None, cwd=None):
         output = (self.work / 'wait.stdout').open('w')

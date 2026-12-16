@@ -5,13 +5,14 @@ import os
 import time
 
 from gwf.exceptions import WorkflowError
-from gwflow import admission, planning
+from gwflow.inputs import image_cache
+from gwflow.submissions import observations
 
 
 def install(root):
     root = Path(root)
-    create_backend = admission.create_backend
-    resolve = planning.images.resolve
+    create_backend = observations.create_backend
+    resolve = image_cache.resolve
     inspected = 0
 
     def wait(phase):
@@ -37,5 +38,5 @@ def install(root):
             wait('task')
         return resolve(*args, **kwargs)
 
-    admission.create_backend = backend
-    planning.images.resolve = images
+    observations.create_backend = backend
+    image_cache.resolve = images

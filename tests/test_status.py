@@ -317,7 +317,7 @@ class ManagedStatusTests(LocalBackendTestCase):
     def test_dependency_order_uses_declaration_order_for_eligible_ties(self):
         (self.work / "workflow.py").write_text(
             TASK_FACTORY + "from gwflow import Task, Workflow\n"
-            "from gwflow.workflow import RetainedOutput\n"
+            "from gwflow.authoring.workflow import RetainedOutput\n"
             "gwf = Workflow()\n"
             "for name in ('z_independent', 'consumer', 'source', 'a_independent'):\n"
             "    inputs = [RetainedOutput(gwf, 'source', 'value')] if name == 'consumer' else []\n"

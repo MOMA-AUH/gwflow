@@ -24,9 +24,11 @@ def main():
     if not result.wasSuccessful():
         raise SystemExit(1)
     root = Path(__file__).resolve().parents[1]
-    sources = ('src/gwflow/browser.py', 'src/gwflow/browser_evidence.py', 'src/gwflow/_browser_read.py',
-               'tests/fixtures/browser_workload.py', 'tests/fixtures/log_read_probe.c',
-               'tests/test_status_logs.py', 'tests/test_status_follow.py', 'tests/benchmark_status_follow.py')
+    sources = sorted(root.glob('src/gwflow/browser/*.py'))
+    sources.extend(root / path for path in (
+        'src/gwflow/_browser_read.py', 'tests/fixtures/browser_workload.py', 'tests/fixtures/log_read_probe.c',
+        'tests/test_status_logs.py', 'tests/test_status_follow.py', 'tests/benchmark_status_follow.py',
+    ))
     cpu = next(line.split(':', 1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines()
                if line.startswith('model name'))
     record = dict(
@@ -36,7 +38,7 @@ def main():
         command='<PYTHON> tests/benchmark_status_follow.py --output build/validation/status-follow/measurements.json',
         placeholders={'<PYTHON>': 'Python executable of the installed candidate environment'},
         commit=subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip(),
-        source={path: hashlib.sha256((root / path).read_bytes()).hexdigest() for path in sources},
+        source={str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sources},
         versions=dict(python=platform.python_version(),
                       **{name: version(name) for name in ('gwflow', 'gwf', 'textual', 'rich')}),
         machine=dict(system=platform.system(), release=platform.release(), machine=platform.machine(), cpu=cpu,

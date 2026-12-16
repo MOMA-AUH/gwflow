@@ -5,7 +5,7 @@ import time
 import unittest
 import xml.etree.ElementTree as ET
 
-from gwflow.browser import StatusBrowser
+from gwflow.browser.app import StatusBrowser
 from rich.cells import cell_len
 from support import LocalBackendTestCase, TASK_FACTORY
 import test_graphs

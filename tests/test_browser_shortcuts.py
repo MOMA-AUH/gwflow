@@ -6,7 +6,7 @@ from rich.console import Console
 from textual.widgets import Static
 
 from fixtures.browser_workload import CapturedBrowser
-from gwflow.browser import ErrorView, Shortcuts
+from gwflow.browser.widgets import ErrorView, Shortcuts
 
 
 def render(shortcuts, width):

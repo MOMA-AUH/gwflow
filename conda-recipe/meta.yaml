@@ -24,6 +24,7 @@ requirements:
     - gwf ==3.0.0
     - rich >=15.0.0,<16
     - textual >=8.2.8,<9
+    - click >=8
 
 test:
   imports:

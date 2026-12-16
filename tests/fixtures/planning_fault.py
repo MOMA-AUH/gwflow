@@ -24,18 +24,18 @@ def fault(frame, event, arg):
         return
     module, name = frame.f_globals.get("__name__"), frame.f_code.co_name
     boundary = None
-    if module == "gwflow.planning" and name == "plan_workflow":
+    if module == "gwflow.planning.inspection" and name == "plan_workflow":
         boundary = "planned"
-    elif module == "gwflow.lifecycle" and name == "require_producers":
+    elif module == "gwflow.attempts.store" and name == "require_producers":
         boundary = "producer_validation_return:" + frame.f_locals["attempt"]["task"]
-    elif module == "gwflow.images" and name == "_readable" and arg is None:
+    elif module == "gwflow.inputs.image_cache" and name == "_readable" and arg is None:
         boundary = "image:" + str(frame.f_locals["path"])
-    elif module == "gwflow._files" and name == "read_json" and arg is None:
+    elif module == "gwflow.storage.owned_files" and name == "read_json" and arg is None:
         boundary = "missing:" + str(frame.f_locals["path"])
-    elif module == "gwflow._records" and frame.f_code.co_qualname == "AttemptRecords.read":
+    elif module == "gwflow.attempts.records" and frame.f_code.co_qualname == "AttemptRecords.read":
         records = frame.f_locals["self"]
         boundary = ("missing:" if arg is None else "") + str(records._root / frame.f_locals["name"])
-    elif module == "gwflow._files" and name == "metadata" and arg:
+    elif module == "gwflow.storage.owned_files" and name == "metadata" and arg:
         boundary = "metadata:" + str(Path(frame.f_locals["root"]) / next(iter(arg)))
     elif module == "json" and name == "load":
         try:
@@ -48,7 +48,7 @@ def fault(frame, event, arg):
         if "while_validating" in action:
             caller = frame
             while caller is not None:
-                if (caller.f_globals.get("__name__") == "gwflow.lifecycle"
+                if (caller.f_globals.get("__name__") == "gwflow.attempts.store"
                         and caller.f_code.co_name == "require_producers"
                         and caller.f_locals["attempt"]["task"] == action["while_validating"]):
                     break

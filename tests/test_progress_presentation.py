@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 from rich.text import Text
 
-from gwflow.browser import GroupPrompt, ProgressColumns, TaskPrompt
-from gwflow.presentation import Report
+from gwflow.browser.widgets import GroupPrompt, ProgressColumns, TaskPrompt
+from gwflow.reports.static_status import Report
 
 
 class TerminalBuffer(StringIO):
@@ -48,7 +48,7 @@ class ProgressPresentationTests(unittest.TestCase):
                     yield
 
                 outcomes = [SimpleNamespace(confirmed=index < 2) for index in range(4)]
-                with patch("gwflow.presentation.live_report", live):
+                with patch("gwflow.reports.static_status.live_report", live):
                     with report.submission_progress(outcomes):
                         pass
         return report.console, stream.getvalue()

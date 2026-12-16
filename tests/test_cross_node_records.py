@@ -11,8 +11,10 @@ from unittest.mock import patch
 
 from gwf.exceptions import WorkflowError
 
-from gwflow import _files, _observations, _record_guard
-from gwflow._records import AttemptRecords
+from gwflow.attempts import record_guard
+from gwflow.inspection import observation_cache
+from gwflow.storage import owned_files
+from gwflow.attempts.records import AttemptRecords
 
 
 def publish_on_peer(task, attempt, name, channel):
@@ -57,7 +59,7 @@ class CrossNodeRecordTests(unittest.TestCase):
         child = context.Process(target=publish_on_peer, args=(task, attempt, name, peer))
         child.start()
         peer.close()
-        original = getattr(_files, hook)
+        original = getattr(owned_files, hook)
         started = False
 
         def interleave(*args, **kwargs):
@@ -74,8 +76,8 @@ class CrossNodeRecordTests(unittest.TestCase):
             return original(*args, **kwargs)
 
         try:
-            with _observations.planning_pass():
-                with patch.object(_files, hook, interleave):
+            with observation_cache.planning_pass():
+                with patch.object(owned_files, hook, interleave):
                     records.publish("a.json", {"writer": "A"}, replace=False)
                 self.assertTrue(started)
                 self.assertTrue(channel.poll(10))
@@ -119,9 +121,9 @@ class CrossNodeRecordTests(unittest.TestCase):
             finally:
                 os._exit(72)
         self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 71)
-        with (patch.object(_record_guard, "_boot", return_value="0" * 32),
-              patch.object(_record_guard, "_WAIT", 0),
-              patch("gwflow._slurm.call") as scheduler):
+        with (patch.object(record_guard, "_boot", return_value="0" * 32),
+              patch.object(record_guard, "_WAIT", 0),
+              patch("gwflow.backends.slurm_observations.call") as scheduler):
             for response in ("", "123|COMPLETED|different", f"123|RUNNING|{submission}"):
                 scheduler.side_effect = ["", response]
                 with self.assertRaisesRegex(WorkflowError, "still held"):

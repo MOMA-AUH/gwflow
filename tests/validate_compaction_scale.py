@@ -19,7 +19,7 @@ import sys
 import time
 import unittest
 
-from gwflow.lifecycle import Store
+from gwflow.attempts.store import Store
 from support import FIXTURES, GWFLOW, LocalBackendTestCase, TASK_FACTORY
 from test_graphs import TaskGraphTests
 

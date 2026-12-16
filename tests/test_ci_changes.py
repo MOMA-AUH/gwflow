@@ -54,7 +54,7 @@ class CiChangesTests(unittest.TestCase):
         self.assertEqual(plan["paths"], ["README.md", "docs/operating.md"])
 
     def test_known_application_changes_omit_only_release_simulations(self):
-        self.write("src/gwflow/presentation.py", "# Application presentation\n")
+        self.write("src/gwflow/reports/static_status.py", "# Application presentation\n")
         self.write("tests/test_presentation.py", "# Application regression\n")
         self.commit()
         plan = self.plan()
@@ -86,7 +86,7 @@ class CiChangesTests(unittest.TestCase):
 
     def test_release_notes_with_application_changes_omit_only_release_simulations(self):
         self.write("docs/releases/v0.11.3.md", "# Release notes\n")
-        self.write("src/gwflow/presentation.py", "# Presentation\n")
+        self.write("src/gwflow/reports/static_status.py", "# Presentation\n")
         self.commit()
         self.assertEqual(self.plan()["mode"], "full")
         self.assertEqual(self.plan()["release_simulations"], "skip")
@@ -107,7 +107,7 @@ class CiChangesTests(unittest.TestCase):
 
     def test_release_notes_with_sensitive_changes_run_full_validation(self):
         self.write("docs/releases/v0.11.3.md", "# Release notes\n")
-        self.write("src/gwflow/lifecycle.py", "# Lifecycle\n")
+        self.write("src/gwflow/attempts/store.py", "# Lifecycle\n")
         self.commit()
         self.assertEqual(self.plan()["mode"], "full")
         self.assertEqual(self.plan()["release_simulations"], "run")
@@ -166,12 +166,12 @@ class CiChangesTests(unittest.TestCase):
             self.command("gate", "--mode", mode, "--needs", "{}", success=False)
 
     def test_unknown_sensitive_and_mixed_changes_always_run_full_validation(self):
-        for name in ("src/gwflow/cli.py", "tests/test_readme.py", "pyproject.toml", "environment.yml",
+        for name in ("src/gwflow/cli/__init__.py", "tests/test_readme.py", "pyproject.toml", "environment.yml",
                      "conda-recipe/meta.yaml", ".github/workflows/ci.yml", ".github/actions/example/action.yml",
                      "tests/fixtures/container.def", "docs/validation/compatibility/baseline.json",
                      "docs/new.md", "docs/releasing.md", "docs/adr/0024-example.md", "AGENTS.md",
                      "docs/operating.md\nextra", "docs/é.md", "tests/conda_runtime.py",
-                     "tests/compare_runtime.py", "tests/qualification_event.py", "src/gwflow/lifecycle.py",
+                     "tests/compare_runtime.py", "tests/qualification_event.py", "src/gwflow/attempts/store.py",
                      "tests/test_new_release_feature.py", "docs/releases/helper.py", "docs/releases/notes.json",
                      "docs/releases/nested/notes.md", "docs/releases-extra/notes.md",
                      "docs/releases/notes.md\nextra"):

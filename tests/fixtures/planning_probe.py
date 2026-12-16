@@ -44,12 +44,12 @@ class Probe:
         if event == "call":
             module = frame.f_globals.get("__name__", "")
             name = frame.f_code.co_name
-            if (module == "gwflow.lifecycle" and name == "_overlap"
+            if (module == "gwflow.attempts.store" and name == "_overlap"
                     and frame.f_back.f_code.co_name == "validate_result_ownership"):
                 self.counts[self.phase]["ownership_comparisons"] += 1
-            if module == "gwflow.lifecycle" and name == "input_baseline":
+            if module == "gwflow.attempts.store" and name == "input_baseline":
                 self.counts[self.phase]["input_validations"] += 1
-            if module == "gwflow.lifecycle" and name == "require_producers":
+            if module == "gwflow.attempts.store" and name == "require_producers":
                 self.producer_depth += 1
                 self.peak_producer_depth = max(self.peak_producer_depth, self.producer_depth)
             if module == "json" and name == "loads":
@@ -66,7 +66,7 @@ class Probe:
                     if path.endswith("/record-state.json"):
                         self.document_decodes[path] += 1
             phase = None
-            if module == "gwflow.planning" and name == "plan_workflow":
+            if module == "gwflow.planning.inspection" and name == "plan_workflow":
                 phase = "planning"
             elif module.startswith("gwf.backends.") or module in ("state_backend", "recovery_backend"):
                 phase = "backend"
@@ -75,19 +75,19 @@ class Probe:
                         or module == "gwf.backends.slurm" and name == "get_job_states"
                         or module == "state_backend" and name == "status"):
                     self.counts[phase]["scheduler_requests"] += 1
-            elif module == "gwflow.presentation":
+            elif module.startswith("gwflow.reports."):
                 phase = "rendering"
-            elif module == "gwflow.images" and name == "_pull":
+            elif module == "gwflow.inputs.image_cache" and name == "_pull":
                 phase = "image_acquisition"
             elif name == "<module>":
                 phase = "construction" if Path(frame.f_code.co_filename).name == "workflow.py" else "imports"
             if phase is not None:
                 self.frames[id(frame)] = self.phase
                 self.switch(phase)
-        elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.lifecycle"
+        elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.attempts.store"
               and frame.f_code.co_name == "require_producers"):
             self.producer_depth -= 1
-        elif (event == "return" and frame.f_globals.get("__name__") == "gwflow._records"
+        elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.attempts.records"
               and frame.f_code.co_name == "read" and type(frame.f_locals.get("self")).__name__ == "_Documents"):
             self.peak_cached_documents = max(self.peak_cached_documents, len(frame.f_locals["self"].values))
         elif event == "return" and id(frame) in self.frames:

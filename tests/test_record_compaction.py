@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from gwflow._records import AttemptRecords
+from gwflow.attempts.records import AttemptRecords
 
 
 class RecordCompactionTests(unittest.TestCase):
