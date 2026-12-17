@@ -6,9 +6,11 @@ from functools import cache
 from gwf.backends.exceptions import BackendError
 from gwf.exceptions import WorkflowError
 
+from gwflow.attempts import output_cleanup
 from gwflow.authoring.dependency_graph import is_composite
 from gwflow.execution.cleanup_eligibility import OutputObservation
 from gwflow.planning.next_action import definition_change
+from gwflow.storage import owned_files
 from gwflow.submissions import activity_checks
 from gwflow.submissions.observations import observe_for_plan
 
@@ -74,6 +76,11 @@ def preview(store, inventory, observations, backend, ctx):
     readers = _readers(store, inventory.history, set(owners))
 
     @cache
+    def installation(key):
+        attempt = inventory.history[key]
+        return output_cleanup.InstallationCleanup(store, attempt, store.completion_manifest(attempt))
+
+    @cache
     def conflict(role, key):
         try:
             jobs = activity_checks.activity(store, inventory.history[key], backend, ctx)
@@ -98,15 +105,41 @@ def preview(store, inventory, observations, backend, ctx):
             return OutputObservation(path, "keep", "owner no longer declared")
         if task.attempt != inventory.history[key]:
             return OutputObservation(path, "keep", "superseded attempt")
+        relative = str(path.relative_to(store.result_dir(task.attempt)))
+        try:
+            cleanup = installation(key)
+            entry = cleanup.files.get(relative)
+            detached = entry and output_cleanup.detached(path, entry)
+        except (WorkflowError, OSError) as error:
+            return OutputObservation(path, "uncertain", f"unresolved output cleanup: {error}")
+        if detached and entry["state"] == "removed":
+            return OutputObservation(path, "already_removed", "confirmed removal from this installation")
+        if detached and not owned_files.exists(output_cleanup.temporary(path, entry)):
+            # The unlink already happened. Reconcile the outcome even if new
+            # declarations would prohibit a deletion today.
+            return OutputObservation(path, "uncertain", "repeat --delete to confirm the prior removal", resume="confirm")
+
+        def keep(reason):
+            if detached:
+                return OutputObservation(path, "uncertain", f"removal unfinished: {reason}")
+            return OutputObservation(path, "keep", reason)
+
         boundary = _boundary(inventory.tasks, owner, output)
         if boundary is None:
-            return OutputObservation(path, "keep", "exposed to the Workflow")
+            return keep("exposed to the Workflow")
         if reason := incomplete(boundary) or conflict("producer", key):
-            return OutputObservation(path, "keep", reason)
-        for reader in sorted(readers[owner, identifier, output]):
+            return keep(reason)
+        consumers = sorted(readers[owner, identifier, output])
+        for reader in consumers:
             if reason := conflict("reader", reader):
-                return OutputObservation(path, "keep", reason)
-        return OutputObservation(path, "eligible", f"internal to {boundary}, Completion checked, producer and readers inactive")
+                return keep(reason)
+        if consumers:
+            return keep("consumed by " + ", ".join(sorted({name for name, _ in consumers})))
+        if detached:
+            return OutputObservation(path, "uncertain", "repeat --delete to finish removal", resume="remove")
+        if not cleanup.manifest or output_cleanup.identity(path) != cleanup.manifest.get("files", {}).get(relative):
+            return OutputObservation(path, "keep", "installed file identity unavailable or changed")
+        return OutputObservation(path, "eligible", f"internal to {boundary}, Completion checked, no consumers")
 
     for key, item in owners.items():
         for output, retained in item.attempt["structure"]["retained"].items():

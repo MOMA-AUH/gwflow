@@ -352,15 +352,15 @@ def initialization_entries(path):
     return entries
 
 
-def _rename_new_directory(source, destination, src, dst):
+def rename_exclusive(source, destination, src, dst):
     # Linux RENAME_NOREPLACE makes the absence check part of the rename.
     rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
     if rename is None:
-        raise WorkflowError("Storage root recreation requires atomic no-replace directory rename")
+        raise WorkflowError("Managed storage requires atomic no-replace rename")
     if rename(src, os.fsencode(source), dst, os.fsencode(destination), _RENAME_NOREPLACE):
         error = ctypes.get_errno()
         if error in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP):
-            raise WorkflowError("Storage root recreation requires atomic no-replace directory rename")
+            raise WorkflowError("Managed storage requires atomic no-replace rename")
         raise OSError(error, os.strerror(error), destination)
 
 
@@ -384,7 +384,7 @@ def commit_directory(source, destination, *, expected=None, exclusive=False):
             raise WorkflowError(f"Managed staging changed before commit: {source}")
         if exclusive:
             try:
-                _rename_new_directory(source.name, destination.name, src, dst)
+                rename_exclusive(source.name, destination.name, src, dst)
             except FileExistsError as exc:
                 raise WorkflowError(f"Managed destination already exists: {destination}") from exc
         else:

@@ -11,7 +11,7 @@ from gwflow.reports.output import ReportOutput
 
 CLEANUP_LABELS = {"eligible": "Eligible", "removed": "Removed", "already_removed": "Already removed",
                   "keep": "Kept", "blocked": "Blocked", "failed": "Failed", "partial": "Partly removed",
-                  "not_processed": "Not processed", "unassessed": "Not assessed"}
+                  "uncertain": "Uncertain", "not_processed": "Not processed", "unassessed": "Not assessed"}
 
 
 CANCELLATION_DESCRIPTIONS = {
@@ -54,13 +54,15 @@ class OperationReceipts(ReportOutput):
             self.status_line("Restore this Task's declaration before using the run preview or ordinary run.")
 
     def cleanup(self, observations, names, *, delete=False, interrupted=False):
-        removed = any(item.removed_paths for item in observations)
+        removed = any(item.removed_paths or any(output.action == "removed" for output in item.outputs)
+                      for item in observations)
         self._cleanup_summary(observations, removed, delete, interrupted)
         if not delete:
             self.status_line("No files removed. Use --delete to remove eligible work.")
             if any(item.outputs for item in observations):
-                self.status_line("Output eligibility is preview only. --delete preserves all retained results.")
-        elif not removed and not any(item.removing_path for item in observations):
+                self.status_line("--delete also removes eligible unused Internal Retained outputs.")
+        elif not removed and not any(item.removing_path or any(output.action == "uncertain" for output in item.outputs)
+                                     for item in observations):
             self.status_line("No files removed.")
         if any(item.explicit for item in observations):
             self.status_line("Explicit-attempt cleanup discards successful intermediate progress, diagnostics within work, "

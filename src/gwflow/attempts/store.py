@@ -10,7 +10,7 @@ from uuid import uuid4
 from gwf.exceptions import WorkflowError
 
 from gwflow.attempts import records as attempt_records
-from gwflow.attempts import submission_records
+from gwflow.attempts import output_cleanup, submission_records
 from gwflow.attempts.identifiers import valid_identifier
 from gwflow.attempts.validation import (
     definition_fingerprint,
@@ -668,9 +668,17 @@ class Store:
             return self.read(attempt, "completion.json", "completion", operation=attempt["operation"],
                              fingerprint=attempt["fingerprint"], producers=attempt["producers"]) is not None
         manifest = self.completion_manifest(attempt)
-        return (manifest is not None
-                and owned_files.same_directory(manifest["staged_identity"], owned_files.identity(self.result_dir(attempt)))
-                and owned_files.metadata(self.result_dir(attempt), manifest["outputs"]) == manifest["outputs"])
+        if manifest is None or not owned_files.same_directory(
+                manifest["staged_identity"], owned_files.identity(self.result_dir(attempt))):
+            return False
+        expected = manifest["outputs"]
+        if "/" in attempt["task"]:
+            removed = output_cleanup.InstallationCleanup(self, attempt, manifest).removed()
+            expected = {name: metadata for name, metadata in expected.items() if name not in removed}
+            if "files" in manifest and any(output_cleanup.identity(self.result_dir(attempt) / path) != manifest["files"][path]
+                                           for path in expected):
+                return False
+        return owned_files.metadata(self.result_dir(attempt), expected) == expected
 
     @attempt_records.observing
     def completion_manifest(self, attempt):
@@ -691,6 +699,8 @@ class Store:
                 or manifest.get("retained") != attempt["structure"]["retained"]
                 or manifest.get("destination") != str(self.result_dir(attempt))
                 or not owned_files.valid_identity(manifest.get("staged_identity"))):
+            return None
+        if "files" in manifest and not output_cleanup.valid_files(manifest):
             return None
         return manifest
 
@@ -745,6 +755,7 @@ class Store:
             raise
 
     def result_removal(self, attempt):
+        output_cleanup.check_replacement(self, attempt)
         destination = self.result_dir(attempt)
         if destination is None or not owned_files.exists(destination):
             return None

@@ -293,17 +293,18 @@ work; interrupted deletion retains known removals and unconfirmed paths. Repeat
 the same deletion command only after investigating the error.
 
 For a Composite Task, `gwflow clean Pair` includes the whole subtree.
-Review each file under its ordinary owner and attempt. An eligible internal
-output can still be useful for a retry or a changed reader. The
-[output preview](reference.md#composite-cleanup-preview) shows which files
-qualify, while `--delete` preserves all installed results.
+Review each file under its ordinary owner and attempt. Adding `--delete`
+also removes eligible unused Internal Retained outputs. For example,
+`gwflow clean Pair/Join --delete` can remove Join's diagnostics while
+keeping the public summary. See the [output preview](reference.md#composite-cleanup-preview)
+for how to resume an interrupted cleanup.
 
 When Slurm admitted a Task's jobs, cleanup and forced replacement check those
 Submissions with Slurm even if you select the local backend. A completion job
 can still be active after it installs the retained results. Wait for the job to
 stop, or restore access to Slurm if the activity check fails, then retry.
 
-Cleanup preserves retained results, logs, and the bookkeeping needed for Reuse.
+Cleanup preserves public results, logs, and the bookkeeping needed for Reuse.
 An unchanged Task can remain reusable and provide inputs to a newly added
 consumer after cleanup. Cleanup gives up intermediate files that could otherwise
 Repair missing or damaged retained results; without valid repair sources,

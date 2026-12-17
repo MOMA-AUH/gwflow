@@ -1957,7 +1957,7 @@ automatically plain. Positional exact Task names or
 quoted globs select current and recorded-only Tasks, without adding upstream
 dependencies. A declared Task without attempts reports no recorded work. Every
 selector must match; unmatched selectors fail the whole request before deletion.
-Add `--delete` for noninteractive removal of eligible work.
+Add `--delete` for noninteractive removal of eligible work and unused internal outputs.
 
 ```console
 gwflow clean
@@ -1978,8 +1978,9 @@ outputs have separate eligibility counts.
 
 Suppose Inner exposes Left's text for Join to read in Pair. Pair exposes
 Join's summary as `report` and keeps the remaining files internal. After
-Pair succeeds and activity settles, `gwflow clean Pair` marks Left's text,
-Right's text and Join's diagnostics eligible. The summary stays protected.
+Pair succeeds and activity settles, `gwflow clean Pair` marks Join's unused
+diagnostics eligible. Join consumed Left's and Right's text, so both files
+stay. The summary stays protected.
 If any alias exposes Left's text through Pair to the Workflow, it stays
 protected too. A file kept private within Inner needs only Inner's Completion.
 
@@ -1992,9 +1993,42 @@ and omitted readers. Uncertain activity protects the affected file.
 A cancellation request alone cannot establish inactivity.
 
 Preview neither submits jobs nor acquires images. A missing required image
-can prevent validation. **Output eligibility is for inspection only.**
-`--delete` still removes only eligible work and transfer staging, and
-`--attempt` always selects work and staging alone.
+can prevent validation. Completion never removes outputs automatically.
+Use `gwflow clean Pair/Join --delete` to remove Join's unused diagnostics,
+eligible work and staging. Use `gwflow clean Pair --delete` to include the
+whole subtree. Explicit `--attempt` always selects work and staging alone.
+Earlier installations without recorded file identities keep their outputs.
+
+For child installations, gwflow checks the file and parent directory inodes
+and the file's change time as well as size and modification time. Replacing
+a file with a copy that has the same size and timestamp still requires
+recovery. Device numbers are checked locally during removal.
+
+gwflow records intent for each file before removing it. It rechecks ownership,
+the installation, Completion, exposure and scheduler activity, then moves
+the file to a private name in the same directory without overwriting anything.
+It reloads the workflow in a separate process to catch declaration changes
+during scheduler checks. Keep workflow loading free of side effects.
+It verifies that move before deleting the bytes. A filesystem without atomic
+no-replace rename cannot perform this cleanup. Each confirmed removal stays
+with its installation in the compacted records. Work cleanup starts separately
+after output cleanup.
+
+Check the per-file outcomes after an interruption. Repeat the same
+`clean --delete` command to finish a verified removal or continue with eligible
+files. `Removed` and `Already removed` distinguish new removals from earlier
+ones. A `Kept` file has a reason. Investigate `Uncertain` files before retrying,
+especially changed paths or a missing file with no verified move. Never
+recreate a removed file by hand.
+If cleanup stopped between the move and durable verification, gwflow cannot
+prove which file occupies the private name. It leaves the bytes untouched
+and blocks replacement. Keep the results and bookkeeping for investigation.
+
+An unchanged run can reuse the Task after confirmed removal, even during
+partial cleanup. Outside can still read Pair's original report. A new reader
+or public mapping that needs a cleaned file blocks execution. Preview
+`gwflow run Pair/Join --force --dry-run` before forcing a fresh producer.
+Unrecorded loss or damage still requires ordinary recovery.
 
 ### Work cleanup
 

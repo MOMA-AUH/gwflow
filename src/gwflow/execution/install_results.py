@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from gwf.exceptions import WorkflowError
 
+from gwflow.attempts import output_cleanup
 from gwflow.attempts.result_recovery import (
     check_source,
     check_transfer_inputs,
@@ -53,10 +54,12 @@ def _prepare(store, attempt, previous, removal):
                 os.fsync(destination_fd)
         check_source(store, attempt, sources, local, source)
     copied = owned_files.metadata(staging, [item["path"] for item in retained.values()], sync=True)
+    identities = ({"files": {path: output_cleanup.identity(staging / path) for path in copied}}
+                  if "/" in attempt["task"] else {})
     store.publish(attempt, "manifest.json", "manifest", operation=attempt["operation"],
                   sources=sources, retained=retained, outputs=copied, destination=str(store.result_dir(attempt)),
-                  copy=copy, staging=str(staging),
-                  staged_identity=owned_files.identity(staging), replaces=removal)
+                  copy=copy, staging=str(staging), staged_identity=owned_files.identity(staging),
+                  replaces=removal, **identities)
     return read_manifest(store, attempt, sources, store.transfer_ownership(attempt))
 
 

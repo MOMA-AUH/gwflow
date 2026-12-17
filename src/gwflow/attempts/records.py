@@ -33,7 +33,7 @@ from gwflow.storage.relative_paths import relative_path
 _STATE = "record-state.json"
 _LOCK = "records.lock"
 _PHASES = {"individual", "consolidating", "compacted", "restoring"}
-_OPERATION_RECORDS = {"staging.json", "transfer.json", "manifest.json", "installed.json",
+_OPERATION_RECORDS = {"staging.json", "transfer.json", "manifest.json", "installed.json", "output-cleanup.json",
                       "completion.json", "repair.json", "installation.json", "compaction.json"}
 _current = ContextVar("gwflow_attempt_records", default=None)
 

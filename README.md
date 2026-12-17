@@ -150,8 +150,10 @@ gwflow wait align__sample_a --interval 1
 Forcing a composite includes its entire subtree. Other prerequisites can
 still be reused. After a producer changes, run
 `gwflow run report` to update its downstream report.
-Keep `results/` and `.gwf/` together. Cleanup preserves retained results, logs,
-and the records needed for Reuse. Damaged results require fresh computation
+Keep `results/` and `.gwf/` together. Cleanup preserves public results, logs,
+and the records needed for Reuse. For a Composite Task, review the
+[unused internal files](docs/reference.md#composite-cleanup-preview) that
+`--delete` can also remove. Damaged results require fresh computation
 when their Task's work is already cleaned.
 
 Stop the local workers with Ctrl-C when finished. Use `gwflow --help` and

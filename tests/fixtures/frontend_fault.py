@@ -62,6 +62,8 @@ def open_file(path, flags, *args, **kwargs):
 
 def fsync(fd):
     path = Path(os.readlink(f"/proc/self/fd/{fd}"))
+    if phase == "output_after_rename" and path == work / "results" / task:
+        os._exit(132)
     if path.parent.name.startswith(".gwflow-bootstrap-") and path.name.startswith(".pending-"):
         bootstrap_fault("temporary_sync")
     if path == work / ".gwf/gwflow" and (path / "owner.json").exists():
@@ -74,7 +76,7 @@ def replace(source, destination, **kwargs):
     parent = directory(kwargs, "dst_dir_fd")
     if destination == "owner.json":
         bootstrap_fault("owner")
-    selected = parent is not None and f"/tasks/{task}/" in str(parent) + "/"
+    selected = parent is not None and f"/tasks/{task.replace('/', '+')}/" in str(parent) + "/"
     if selected and destination == "gwflow_prepare-intent.json" and phase == "before_submission_selection":
         raise OSError("injected submission selection failure")
     if selected and destination == "attempt.json" and phase == "before_attempt_record":
@@ -122,6 +124,14 @@ def replace(source, destination, **kwargs):
         if phase == "restoration_before_" + restoration_phase:
             os._exit(116)
     result = original_replace(source, destination, **kwargs)
+    if destination == "record-state.json" and selected:
+        if phase == "output_intent":
+            os._exit(130)
+        if phase == "gate_output_intent" or (phase == "gate_detached" and
+                                             not (work / "results" / task / "diagnostics.txt").exists()):
+            gate("output")
+        if phase == "between_outputs" and set(os.listdir(work / "results" / task)) == {"summary.txt", "unused.txt"}:
+            os._exit(131)
     if selected and destination == "gwflow_prepare-intent.json" and phase == "gate_submission_selection":
         gate("submission")
     if selected and phase.startswith("gate_admission_") and destination == phase.removeprefix("gate_admission_") + "-intent.json":
@@ -203,6 +213,8 @@ def unlink(path, **kwargs):
     result = original_unlink(path, **kwargs)
     if phase == "during_removal" and parent == work / "results" / task:
         os._exit(94)
+    if phase == "output_error_after_unlink" and parent == work / "results" / task:
+        raise OSError("injected removal synchronization failure")
     if phase == "cleanup_during_remove" and parent is not None and work / "work" / task in parent.parents:
         os._exit(103)
     if phase == "cleanup_remove_error" and parent is not None and work / "work" / task in parent.parents:
@@ -268,7 +280,7 @@ os.mkdir = mkdir
 os.open, os.fsync = open_file, fsync
 os.link = link
 if phase in ("after_work_install", "occupied_at_root_install"):
-    rename_new = owned_files._rename_new_directory
+    rename_new = owned_files.rename_exclusive
 
     def install_root(source, destination, src, dst):
         if phase == "occupied_at_root_install":
@@ -277,7 +289,7 @@ if phase in ("after_work_install", "occupied_at_root_install"):
         if destination == "work":
             os._exit(97)
 
-    owned_files._rename_new_directory = install_root
+    owned_files.rename_exclusive = install_root
 if phase == "gate_resumed_root":
     recreate = Store.recreate_root
 
