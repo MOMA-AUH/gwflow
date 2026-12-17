@@ -20,7 +20,7 @@ from gwflow.attempts.validation import (
     valid_metadata,
 )
 from gwflow.authoring.dependency_graph import ordered_targets, target_dependencies
-from gwflow.authoring.names import task_directory, valid_task_name
+from gwflow.authoring.names import task_directory, task_from_directory, valid_task_name
 from gwflow.inputs import external_files
 from gwflow.inspection import observation_cache
 from gwflow.inspection.errors import InspectionBlocker, ResultOwnershipConflict
@@ -391,7 +391,7 @@ class Store:
         if not owned_files.exists(root):
             return []
         with owned_files.directory(root) as directory:
-            recorded_names = sorted(entry.replace("+", "/") for entry in os.listdir(directory))
+            recorded_names = sorted(map(task_from_directory, os.listdir(directory)))
         if any(not valid_task_name(name) for name in recorded_names):
             raise WorkflowError("Malformed recorded Task name")
         return [self.recorded_current(name) for name in recorded_names

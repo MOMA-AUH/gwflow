@@ -5,13 +5,21 @@ from gwf.exceptions import WorkflowError
 from gwflow.attempts import records as attempt_records
 from gwflow.attempts.identifiers import valid_identifier
 from gwflow.authoring.dependency_graph import predecessors
-from gwflow.authoring.names import public_job_name
+from gwflow.authoring.names import local_job_name, public_job_name
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.inspection.errors import InspectionBlocker
 
 
 def submission_name(job, admission):
     return f"{job}__{admission}"
+
+
+def intent_public_name(intent):
+    return intent["job"].rsplit("__", 1)[0]
+
+
+def intent_local_name(attempt, intent):
+    return local_job_name(attempt["task"], intent_public_name(intent))
 
 
 def _valid_dependencies(attempt, local, dependencies):

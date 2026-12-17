@@ -135,7 +135,8 @@ class TasksView(BrowserView):
     def on_option_list_option_selected(self, event):
         task, job = self.items[event.option_index]
         breadcrumb = [*self.breadcrumb, task["name"]]
-        self.app.push_screen(TaskView(task, breadcrumb) if job is None else JobView(job, [*breadcrumb, job["local"]]))
+        self.app.push_screen(TaskView(task, breadcrumb) if job is None
+                             else JobView(task, job, [*breadcrumb, job["local"]]))
 
 
 class TaskView(BrowserView):
@@ -204,7 +205,7 @@ class TaskView(BrowserView):
     def on_option_list_option_selected(self, event):
         if event.option_list.id == 'task-jobs':
             job = self.observation["jobs"][event.option_index]
-            self.app.push_screen(JobView(job, [*self.breadcrumb, job["local"]]))
+            self.app.push_screen(JobView(self.observation, job, [*self.breadcrumb, job["local"]]))
 
     def action_reload_history(self):
         self.history.reload()

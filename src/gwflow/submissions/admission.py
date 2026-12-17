@@ -175,6 +175,8 @@ def _log_aliases(working_dir, public_name, job_name):
                                     get_log_paths(working_dir, job_name)):
         with owned_files.directory(alias_path.parent, create=True) as logs:
             if os.path.lexists(alias_path):
+                if not alias_path.is_symlink():
+                    raise WorkflowError(f"Public job name {public_name!r} collides with an existing log: {alias_path}")
                 os.unlink(alias_path.name, dir_fd=logs)
             os.symlink(os.path.relpath(job_path, alias_path.parent), alias_path.name, dir_fd=logs)
             owned_files.sync_directory(logs)

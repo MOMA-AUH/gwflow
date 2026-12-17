@@ -8,6 +8,7 @@ from gwf.exceptions import WorkflowError
 from gwf.log_storage import get_log_paths, get_logs_dir
 
 from gwflow.attempts import submission_records
+from gwflow.attempts.identifiers import valid_identifier
 from gwflow.attempts.store import Store
 from gwflow.attempts.validation import execution_job_name
 from gwflow.authoring.declarations import workflow_declarations
@@ -28,6 +29,22 @@ def _possible_log_directories(directory, levels):
         if len(children) == 16:
             return
     yield directory
+
+
+def _check_submission_collisions(store, workflow):
+    # Only names ending in two generation IDs can shadow an exact Submission.
+    # Avoid reading all historical attempts for ordinary names.
+    candidates = set()
+    for name in (*workflow._tasks, *workflow._job_owners):
+        parts = name.rsplit("__", 2)
+        if len(parts) == 3 and valid_identifier(parts[1]) and valid_identifier(parts[2]):
+            candidates.add(name)
+    if candidates:
+        for attempt in store.recorded_attempts():
+            for intent in submission_records.recorded_intents(store, attempt):
+                if intent["submission"] in candidates:
+                    raise WorkflowError(f"Name {intent['submission']!r} collides with a recorded Submission "
+                                        f"of Task {attempt['task']!r}")
 
 
 def _validate_log_filenames(working_dir, workflow, scope):
@@ -91,4 +108,5 @@ def execution_scope(workflow, ctx, selectors, command):
         raise WorkflowError(f"Composite Tasks do not yet support {command}. Use gwflow run --dry-run")
     if command == "run":
         _validate_log_filenames(ctx.working_dir, workflow, scope)
+        _check_submission_collisions(store, workflow)
     return store, selected_names, {name: declared[name] for name in order if name in scope}

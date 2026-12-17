@@ -5,6 +5,7 @@ import os
 import shutil
 
 from support import FIXTURES, LocalBackendTestCase
+from terminal_session import TerminalSession
 
 
 class CompositeExecutionTests(LocalBackendTestCase):
@@ -61,6 +62,28 @@ gwf = Workflow()
     def status(self, *selectors):
         result = self.cli_result("status", "--json", "--details", *selectors)
         return {row["name"]: row for row in json.loads(result.stdout)["tasks"]}
+
+    def test_interactive_job_keeps_qualified_owner_and_opens_logs_after_refresh(self):
+        join = "Pair__A/Join"
+        self.run_complete(join)
+        attempt = self.status(join)[join]["attempt_id"]
+        session = TerminalSession([self.executable, "status", join, "--details"], cwd=self.work, size=(160, 40))
+        self.addCleanup(session.close)
+        session.wait_for("3/3")
+        checkpoint = session.send("jj\r")
+        session.wait_for("Observed state:", after=checkpoint)
+        session.wait_for(attempt, after=checkpoint, timeout=5)
+
+        (self.work / "input.txt").write_text("new input\n")
+        self.run_complete(join)
+        replacement = self.status(join)[join]["attempt_id"]
+        self.assertNotEqual(attempt, replacement)
+        checkpoint = session.send("r")
+        session.wait_for(replacement, after=checkpoint)
+        checkpoint = session.send("\r")
+        session.wait_for("joined", after=checkpoint)
+        session.send("q")
+        self.assertEqual(session.finish(), 0, session.text)
 
     def test_selected_child_uses_top_level_input_and_only_its_required_images(self):
         workflow = self.work / "workflow.py"
@@ -186,6 +209,23 @@ gwf.task(pair, key="C")
                     self.assertIn(child, error)
                     self.assertIn(alias, error)
                     self.assertNoSubmissions(error)
+
+    def test_new_public_name_cannot_overwrite_a_recorded_submission_log(self):
+        join = "Pair__A/Join"
+        self.run_complete(join)
+        row = self.status(join)[join]
+        job, = [job for job in row["jobs"] if job["name"].endswith("__combine")]
+        submission = job["submission_name"]
+        local = "combine" + submission.removeprefix(job["name"])
+        library = self.work / "library.py"
+        library.write_text(library.read_text().replace('target("combine",', f'target("{local}",'))
+        for options in (("--dry-run",), ()):
+            error = self.cli("run", join, *options, success=False)
+            self.assertIn("collides", error)
+            self.assertIn(submission, error)
+            self.assertNoSubmissions(error)
+        self.assertIn("joined", self.cli("logs", submission, "--no-pager"))
+        self.assertEqual(self.status(join)[join]["attempt_id"], row["attempt_id"])
 
     def test_selected_job_length_checks_include_every_qualified_component(self):
         long_key = "x" * (os.pathconf(self.work, "PC_NAME_MAX") - 100)

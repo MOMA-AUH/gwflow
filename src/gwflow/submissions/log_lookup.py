@@ -40,7 +40,7 @@ class LogIndex:
             for local in lifecycle_jobs(attempt["structure"]["targets"]):
                 self.recorded.setdefault(public_job_name(owner, local), set()).add(owner)
             for intent in submission_records.recorded_intents(store, attempt):
-                public = intent["job"].rsplit("__", 1)[0]
+                public = submission_records.intent_public_name(intent)
                 directory = submission_log_directory(intent, scheduler_dir)
                 item = _RecordedSubmission(owner, public, intent["submission"], directory)
                 self.submissions[item.name] = item

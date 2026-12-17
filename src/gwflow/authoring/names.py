@@ -12,6 +12,10 @@ def task_directory(name):
     return name.replace("/", "+")
 
 
+def task_from_directory(entry):
+    return entry.replace("+", "/")
+
+
 def _job_prefix(task):
     if "/" in task:
         # Length prefixes distinguish dots, double underscores and arbitrary

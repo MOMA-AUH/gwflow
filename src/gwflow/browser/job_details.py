@@ -133,21 +133,20 @@ class JobDetailsView(BrowserView):
 
 
 class JobView(JobDetailsView):
-    def __init__(self, job, breadcrumb):
+    def __init__(self, task, job, breadcrumb):
         super().__init__(breadcrumb)
+        self.owner = task["name"]
         self.job = job
 
     def selection(self):
-        name = self.job['name'].removesuffix('__' + self.job['local'])
-        task = next((task for task in self.snapshot['tasks'] if task['name'] == name), None)
+        task = next((task for task in self.snapshot['tasks'] if task['name'] == self.owner), None)
         return task, self.job
 
     def observe_snapshot(self):
-        owner = self.job['name'].removesuffix('__' + self.job['local'])
-        job = next((job for task in self.snapshot["tasks"]
-                    if task['name'] == owner and self.app.matches(task)
-                    for job in task["jobs"]
-                    if job["name"] == self.job["name"]), None)
+        task, _ = self.selection()
+        if task is None or not self.app.matches(task):
+            return False
+        job = next((job for job in task["jobs"] if job["name"] == self.job["name"]), None)
         if job is None:
             return False
         self.job = job
