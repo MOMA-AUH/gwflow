@@ -244,6 +244,19 @@ gwf.task(Left(pair.outputs["report"]), alias="Outside")
         self.assertIn("Conflicting saved and tracked job IDs for Pair/Right", messages)
         self.assertIn(previous, messages)
 
+    def test_damaged_child_needs_repair_once_earlier_submission_stops_running(self):
+        previous = self.retry_right_in_pair()
+        before = self.submissions()
+        result = self.work / "results/Pair/Right/value.txt"
+        result.unlink()
+        env = self.inject(submission_states={previous: "RUNNING"})
+        process = self.start_pair_wait("Pair/Right", until=previous, backend="recovery_fixture", env=env)
+        self.inject()
+        self.assert_wait_exit(process, 1)
+        self.assertIn("Pair/Right: repairable", self.wait_messages())
+        self.assertFalse(result.exists())
+        self.assertEqual(self.submissions(), before)
+
     def test_unknown_earlier_submission_cannot_hide_a_damaged_child_result(self):
         previous = self.retry_right_in_pair()
         result = self.work / "results/Pair/Right/value.txt"
