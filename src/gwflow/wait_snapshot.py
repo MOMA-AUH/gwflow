@@ -42,22 +42,23 @@ def capture_snapshot(ctx, destination, selectors):
     awaited = json.loads(request_path.read_text()) if request_path.exists() else None
     workflow = load_workflow(ctx, cache_parent=destination.parent)
     if awaited is not None:
-        missing = set(awaited) - workflow._task_declarations.keys()
+        missing = set(awaited) - workflow._tasks.keys()
         if missing:
             raise WorkflowError("Awaited Tasks removed: " + ", ".join(sorted(missing)))
         selectors = tuple(awaited)
     with submission_guard(ctx.working_dir, workflow.working_dir), waiting_observations() as scheduler_errors:
         plan = plan_workflow(workflow, ctx, selectors=selectors, command="wait")
         observations = {task.name: task for task in plan.tasks}
-        for task in plan.tasks:
-            if awaited is None or task.name in awaited:
-                validate_attempt(plan.store, task, observations)
         hints = command_hints()
-        tasks = [observe_task(task, hints) for task in plan.tasks if awaited is None or task.name in awaited]
-        if awaited is not None:
-            for task in tasks:
-                if task['attempt'] != awaited[task['name']]:
-                    raise WorkflowError(f"Awaited Task attempt replaced: {task['name']}")
+        tasks = []
+        for task in plan.tasks:
+            if awaited is not None:
+                if task.name not in awaited:
+                    continue
+                if task.attempt is None or task.attempt["attempt"] != awaited[task.name]:
+                    raise WorkflowError(f"Awaited Task attempt replaced: {task.name}")
+            validate_attempt(plan.store, task, observations)
+            tasks.append(observe_task(task, hints))
     destination.write_text(json.dumps({'tasks': tasks, 'scheduler_errors': sorted(set(scheduler_errors)),
                                       'inspection_options': ctx.inspection_options()}))
 
@@ -68,6 +69,7 @@ def validate_attempt(store, task, observations):
         # Report the planner's inspection error when it could not observe the attempt.
         return
     conflicts = [local for local, item in task.submissions.items() if item.identity_conflict]
+    conflicts.extend(item.submission for item in task.superseded_submissions if item.identity_conflict)
     if conflicts:
         raise WorkflowError(f"Conflicting saved and tracked job IDs for {task.name}: " + ', '.join(conflicts))
     initializing = store.read(task.attempt, 'ready.json', 'ready') is None

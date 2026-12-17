@@ -117,8 +117,6 @@ def execution_scope(workflow, ctx, selectors, command, *, force=False):
             # propagates force, even when the subtree has other producers.
             if force and name in selected_names:
                 selected_names.update(structure.get("children", ()))
-    if workflow._has_composites and command == "wait":
-        raise WorkflowError(f"Composite Tasks do not yet support {command}. Use gwflow run --dry-run")
     declarations = {name: declared[name] for name in order if name in scope}
     if command == "run":
         _validate_log_filenames(ctx.working_dir, workflow, declarations)

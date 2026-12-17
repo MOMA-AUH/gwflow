@@ -24,7 +24,8 @@ class _WaitTimeout(Exception):
 def wait(ctx, selectors, interval, timeout):
     """Observe existing Tasks selected by exact names or quoted patterns.
 
-    Include required upstream Tasks. Submit, retry, and cancel no work.
+    Include descendants of selected composites and required upstream Tasks.
+    Keep the initial Task attempts fixed. Submit, retry, and cancel no work.
     Inspect immediately, then pause between checks. Messages use stderr;
     stdout stays empty. Exit 0 on completion, 1 on failure or required action,
     2 on invalid usage, 124 on timeout, or 130 on Ctrl+C. A timeout does not
