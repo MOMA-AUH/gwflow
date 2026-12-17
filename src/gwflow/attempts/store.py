@@ -19,7 +19,7 @@ from gwflow.attempts.validation import (
     valid_command,
     valid_metadata,
 )
-from gwflow.authoring.dependency_graph import ordered_targets, target_dependencies
+from gwflow.authoring.dependency_graph import is_composite, ordered_targets, target_dependencies
 from gwflow.authoring.names import task_directory, task_from_directory, valid_task_name
 from gwflow.inputs import external_files
 from gwflow.inspection import observation_cache
@@ -203,7 +203,14 @@ class Store:
         return self.workspace(attempt) / local / attempt["executions"][local]
 
     def result_dir(self, attempt):
+        """Only ordinary Tasks own an installed results directory."""
+        if attempt["result_dir"] is None:
+            return None
         return self.locations["results"] / attempt["result_dir"]
+
+    def _recorded_destination(self, attempt):
+        destination = self.result_dir(attempt)
+        return str(destination) if destination is not None else None
 
     def transfer_dir(self, attempt):
         return self.locations["staging"] / attempt["attempt"] / attempt["operation"]
@@ -316,17 +323,24 @@ class Store:
             fields.setdefault("admission", self.runtime_admission)
         self.records(attempt).publish(filename, _record(kind, **self.identity(attempt), **fields), replace=replace)
 
+    def _existing_destination(self, name, result_dir):
+        if result_dir is not None:
+            destination = self.locations["results"] / result_dir
+            if owned_files.exists(destination):
+                return destination
+        work = self.locations["work"] / task_directory(name)
+        return work if owned_files.exists(work) else None
+
     @observation_cache.observation()
     def current(self, name, result_dir):
-        destination = self.locations["results"] / result_dir
         if self.owner is None:
-            if owned_files.exists(destination) or owned_files.exists(self.locations["work"] / task_directory(name)):
+            if destination := self._existing_destination(name, result_dir):
                 raise WorkflowError(f"Unowned existing Task destination: {destination}")
             return None
         task_dir = self._task_dir(name)
         current = owned_files.read_json(task_dir / "current.json")
         if current is None:
-            if (owned_files.exists(destination) or owned_files.exists(self.locations["work"] / task_directory(name))
+            if (self._existing_destination(name, result_dir) is not None
                     or owned_files.exists(task_dir) and not self.unselected_initialization(name)):
                 raise WorkflowError(f"Missing ownership/attempt evidence for Task {name!r}; existing files are not adopted")
             return None
@@ -355,7 +369,8 @@ class Store:
             return False
         for attempt_id in attempts:
             attempt = self.read({"task": name, "attempt": attempt_id}, "attempt.json", "attempt")
-            if attempt is None or not valid_attempt(attempt) or owned_files.exists(self.result_dir(attempt)):
+            if (attempt is None or not valid_attempt(attempt)
+                    or attempt["result_dir"] is not None and owned_files.exists(self.result_dir(attempt))):
                 return False
             for filename in self.records(attempt).names(initializing=True):
                 if filename == "initialization.json":
@@ -421,7 +436,7 @@ class Store:
         # descendant. String order would allow a sibling such as "a-" to
         # separate "a" from "a/child" and hide the conflict.
         ordered = sorted(((self.locations["results"] / destination, name)
-                          for name, destination in owners.items()), key=lambda item: item[0].parts)
+                          for name, destination in owners.items() if destination is not None), key=lambda item: item[0].parts)
         for (previous_path, previous), (path, name) in zip(ordered, ordered[1:]):
             if _overlap(path, previous_path):
                 raise ResultOwnershipConflict(f"Results directory ownership conflict: Task {name!r} at {path} "
@@ -630,6 +645,9 @@ class Store:
             return observation_cache.reuse("completion", key, lambda: self._completion_records(attempt))
 
     def _completion_records(self, attempt):
+        if is_composite(attempt["structure"]):
+            return self.read(attempt, "completion.json", "completion", operation=attempt["operation"],
+                             fingerprint=attempt["fingerprint"], producers=attempt["producers"]) is not None
         manifest = self.completion_manifest(attempt)
         return (manifest is not None
                 and owned_files.same_directory(manifest["staged_identity"], owned_files.identity(self.result_dir(attempt)))
@@ -709,7 +727,7 @@ class Store:
 
     def result_removal(self, attempt):
         destination = self.result_dir(attempt)
-        if not owned_files.exists(destination):
+        if destination is None or not owned_files.exists(destination):
             return None
         if self.read(attempt, "ready.json", "ready") is None:
             expected = self.initialization(attempt)["result_identity"]
@@ -738,8 +756,9 @@ class Store:
 
     def initialization(self, attempt):
         record = self.read(attempt, "initialization.json", "initialization")
-        if (record is None or not {"previous", "result_identity"} <= record.keys()
-                or record.get("destination") != str(self.result_dir(attempt))
+        if (record is None or not {"previous", "result_identity", "destination"} <= record.keys()
+                or record["destination"] != self._recorded_destination(attempt)
+                or attempt["result_dir"] is None and record["result_identity"] is not None
                 or record.get("previous") is not None and not valid_identifier(record["previous"])
                 or record.get("result_identity") is not None and
                 not owned_files.valid_identity(record["result_identity"])):
@@ -774,7 +793,7 @@ class Store:
         external_files.check_fresh_inputs(attempt["structure"], self.locations, refresh=True)
         self.validate_roots(required=("work", "results", "staging"))
         destination = self.result_dir(attempt)
-        if owned_files.exists(destination):
+        if destination is not None and owned_files.exists(destination):
             if record["result_identity"] is None:
                 raise WorkflowError("Unexpected unowned results appeared during initialization")
             owned_files.remove_directory(destination, record["result_identity"])
@@ -802,7 +821,7 @@ class Store:
                           structure=observation.structure, commands=observation.commands, producers=producers,
                           command_tracking=bool(tracking), fingerprint=fingerprint, managed_tmpdir=managed_tmpdir)
         self.allocate_attempt(attempt)
-        self.publish(attempt, "initialization.json", "initialization", destination=str(self.result_dir(attempt)),
+        self.publish(attempt, "initialization.json", "initialization", destination=self._recorded_destination(attempt),
                      previous=observation.attempt["attempt"] if observation.attempt else None,
                      result_identity=observation.removal)
         external_files.check_representation_files(observation.structure, self.locations, refresh=True)

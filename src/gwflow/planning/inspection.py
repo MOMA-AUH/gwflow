@@ -44,7 +44,7 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal[
 def _inspect_task(workflow, name, declaration, store, backend, ctx, observations, *, force, check_retry_eligibility):
     structure, commands = declaration
     try:
-        attempt = store.current(name, workflow._result_dirs[name])
+        attempt = store.current(name, workflow._result_dirs.get(name))
     except WorkflowError:
         # An omitted owner can explain an otherwise unowned destination.
         try:

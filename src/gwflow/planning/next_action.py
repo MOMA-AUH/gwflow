@@ -5,7 +5,13 @@ from gwf.exceptions import WorkflowError
 
 from gwflow.attempts import records as attempt_records
 from gwflow.attempts import result_recovery, submission_records
-from gwflow.authoring.dependency_graph import ordered_targets, producer_names, target_dependencies
+from gwflow.authoring.dependency_graph import (
+    is_composite,
+    ordered_targets,
+    predecessors,
+    producer_names,
+    target_dependencies,
+)
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.inputs import external_files, logical
 from gwflow.inspection.errors import InspectionBlocker
@@ -42,8 +48,9 @@ def definition_change(store, observation, observations_by_name, *, force_option,
             return "definition_requires_refresh", reason
         recorded = {**recorded, "logical_inputs": selected}
     if observation.structure != recorded:
-        labels = {"inputs": "external inputs", "targets": "target membership or file declarations", "retained": "retained mappings"}
-        changed = [label for key, label in labels.items() if observation.structure[key] != recorded[key]]
+        labels = {"inputs": "external inputs", "targets": "target membership or file declarations",
+                  "retained": "retained mappings", "children": "child membership"}
+        changed = [label for key, label in labels.items() if observation.structure.get(key) != recorded.get(key)]
         return "definition_requires_refresh", "changed declared structure: " + ", ".join(changed)
     for producer in producer_names(observation.structure):
         upstream = observations_by_name[producer]
@@ -110,8 +117,11 @@ def retry_observation(store, observation, jobs):
 def pending_submissions(attempt, jobs):
     pending = [local for local, item in jobs.items() if item.state == "pending"]
     finishing = jobs["gwflow_complete"]
+    # A rejected retry of composite preparation leaves the previous cancelled
+    # finisher selected. Both jobs must be admitted against the new submission.
     if (finishing.state in ("failed", "cancelled") and finishing.intent is not None
-            and not submission_records.dependencies_current(attempt, finishing.intent)):
+            and (not submission_records.dependencies_current(attempt, finishing.intent)
+                 or is_composite(attempt["structure"]) and "gwflow_prepare" in pending)):
         pending.append("gwflow_complete")
     return pending
 
@@ -195,6 +205,9 @@ def completed_observation(store, observation):
             return
         observation.action, observation.reason = "reuse", "checked completion and retained metadata match"
         observation.reason_code = "results_valid"
+        return
+    if is_composite(observation.structure):
+        fresh_observation(store, observation, "invalid composite Completion evidence")
         return
     retained_changes = store.retained_changes(observation.attempt)
     if store.cleanup_record(observation.attempt) is not None:
@@ -347,13 +360,13 @@ def _interrupted_preparation(store, observation, active):
             and not any(owned_files.exists(store.execution_dir(attempt, local)) for local in attempt["executions"]))
 
 
-def _unfinished_transfer(store, observation, active):
+def _unfinished_completion(store, observation, active):
     attempt = observation.attempt
     jobs = observation.submissions
     finishing = jobs["gwflow_complete"]
     return (not active and (finishing.state in ("failed", "cancelled")
                             or finishing.state == "pending" and finishing.intent is not None)
-            and all(jobs[local].state == "complete" for local in attempt["executions"])
+            and all(jobs[local].state == "complete" for local in predecessors(attempt, "gwflow_complete"))
             and not store.exists(attempt, "completion.json"))
 
 
@@ -364,8 +377,14 @@ def _resume_jobs(store, observation, active):
     failed = any(item.state in ("failed", "cancelled") and local not in pending for local, item in jobs.items())
     if _interrupted_preparation(store, observation, active):
         _restart_preparation(store, observation)
-    elif _unfinished_transfer(store, observation, active):
-        recover_transfer(store, observation, jobs)
+    elif _unfinished_completion(store, observation, active):
+        if is_composite(observation.structure):
+            store.check_inputs(attempt)
+            observation.action, observation.reason = "continue", "retry interrupted composite Completion"
+            observation.reason_code = "submissions_pending"
+            observation.pending = ["gwflow_complete"]
+        else:
+            recover_transfer(store, observation, jobs)
     elif retry_observation(store, observation, jobs):
         return
     elif not failed and pending:

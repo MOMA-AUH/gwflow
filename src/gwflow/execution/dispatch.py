@@ -92,7 +92,7 @@ def _select_attempts(plan, workflow, ctx):
             attempt = task.attempt
             if task.action == "fresh":
                 attempt = plan.store.select_fresh_attempt(
-                    task, workflow._result_dirs[task.name], tracking=True, managed_tmpdir=workflow.managed_tmpdir,
+                    task, workflow._result_dirs.get(task.name), tracking=True, managed_tmpdir=workflow.managed_tmpdir,
                     producers={name: plan.store.recorded_current(name)["attempt"] for name in producer_names(task.structure)})
             if task.action in ("fresh", "initialize"):
                 attempt = plan.store.finish_initialization(attempt, check_result_removal)

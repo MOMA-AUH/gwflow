@@ -137,7 +137,7 @@ consumers, including queued preparation and finishing jobs. Persisted consumer
 bindings still protect result replacement if that consumer is omitted from the
 loaded workflow; removing a Python declaration does not end its admitted jobs.
 
-### Running ordinary children of a composite Task
+### Running composite Tasks and their children
 
 Use `CompositeTask(inputs=...)` to connect child Tasks in a decorated factory.
 For example, the following factory can use the ordinary `copy_task` above
@@ -164,9 +164,35 @@ def Pair():
 pair = gwf.task(Pair(), result_dir="reports")
 ```
 
-With `input.txt` present, `gwflow run --dry-run` shows the dependencies and
-output mappings for `Pair`, `Pair/Inner` and `Pair/Inner/Left`. To run just
-Left, use its full name. With local workers running, try
+With `input.txt` present and local workers running, preview the dependencies,
+output mappings and planned jobs, then run the full subtree.
+
+```sh
+gwflow run Pair --dry-run --details
+gwflow run Pair
+```
+
+Selecting `Pair` includes all its children and their required upstream Tasks.
+Independent children can run concurrently. Selecting `Pair/Inner` runs only
+that subtree and its prerequisites. A bare `gwflow run` assesses the entire
+Workflow.
+
+A composite has two Lifecycle jobs. Preparation checks its declared inputs
+and the exact attempts of all immediate children, including children with
+no exposed outputs. Completion checks them again and records the composition
+and output mappings. Each level requires successful record compaction.
+Seeing the summary on disk while another child runs does not establish
+Completion. Rerun the same command after a failure to resume valid work.
+
+An unchanged completed subtree submits no jobs. A change to a declared
+input, child membership, output mapping or child attempt requires a fresh
+composite attempt. Valid siblings remain reusable. This applies even when
+you ran a child separately and it produced identical text. A retry or Repair
+that preserves the child's attempt can restore validity without replacing
+the composite attempt. Use `gwflow run Pair --dry-run --details` to compare
+the recorded and expected attempts.
+
+To run just Left, use its full name.
 
 ```sh
 gwflow run Pair/Inner/Left --dry-run --details
@@ -189,9 +215,9 @@ length of each local Task name to keep dots and underscores unambiguous. For
 example, a target named `copy` in `Pair/Inner/Left` would have the Public job
 name `child_4_Pair_5_Inner_4_Left__copy`. Top-level job names stay unchanged.
 
-At this stage, scopes that include a composite Task, including readers of its
-exposed outputs, support only a dependency preview. Composite Completion,
-force, waiting and cleanup in these workflows are unavailable. Use `status`
+At this stage, reading an exposed output in another Task supports only a
+dependency preview. Force, waiting and cleanup in workflows with composites
+are unavailable. Use `status`
 with selectors whose scope contains only ordinary Tasks. The `logs`, `cancel`
 and `recover` commands also recognize qualified children.
 

@@ -321,15 +321,14 @@ class Workflow(_TaskContainer, GwfWorkflow):
         if name in self._job_owners:
             collision("Task/public job name", name, self._job_owners[name], name)
         for owner, task in tasks.items():
-            if isinstance(task, CompositeTask):
-                continue
-            for local in lifecycle_jobs(task.targets):
+            computations = {} if isinstance(task, CompositeTask) else task.targets
+            for local in lifecycle_jobs(computations):
                 public = public_job_name(owner, local)
                 if public in self._tasks:
                     collision("Task/public job name", public, public, owner)
                 if public in self._job_owners:
                     collision("Public job name", public, self._job_owners[public], owner)
-                target = task.targets.get(local)
+                target = computations.get(local)
                 targets[public] = GwfTarget(
                     name=public, inputs=[], outputs=[], working_dir=self.working_dir,
                     options=target.options if target else {}, group=target.group if target else None,

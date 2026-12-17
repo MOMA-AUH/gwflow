@@ -64,6 +64,7 @@ def workflow_declarations(workflow, store):
             structure = {
                 "inputs": sorted(incoming.values(), key=lambda item: json.dumps(item, sort_keys=True)),
                 "children": sorted(nested.prefix + child for child in task._task_declarations),
+                "targets": {},
                 "retained": {key: nested.reference(value, store) for key, value in task.retained.items()},
             }
             declared[name] = structure, {}
