@@ -215,11 +215,9 @@ length of each local Task name to keep dots and underscores unambiguous. For
 example, a target named `copy` in `Pair/Inner/Left` would have the Public job
 name `child_4_Pair_5_Inner_4_Left__copy`. Top-level job names stay unchanged.
 
-At this stage, reading an exposed output in another Task supports only a
-dependency preview. Force, waiting and cleanup in workflows with composites
-are unavailable. Use `status`
-with selectors whose scope contains only ordinary Tasks. The `logs`, `cancel`
-and `recover` commands also recognize qualified children.
+Force, waiting and cleanup in workflows with composites are unavailable.
+Use `status` with selectors whose scope contains only ordinary Tasks.
+The `logs`, `cancel` and `recover` commands also recognize qualified children.
 
 Each registration takes the same optional `alias`, `key` and relative
 `result_dir`. Names must be unique among siblings. Each `result_dir` adds a
@@ -233,6 +231,43 @@ belong to their declaring ordinary Task. A composite can expose only a named
 output of an immediate child. Use the enclosing Task's public handle when
 passing an output to a sibling. Saved child handles and paths into managed
 storage cannot cross that boundary.
+
+### Reading an exposed output
+
+Pass the public name to an ordinary Task as you would any Retained output.
+For example, add this reader to the Workflow above.
+
+```python
+@task_template
+def Outside(report):
+    task = Task(inputs=[report])
+    count = task.target("count", inputs=task.inputs, outputs=["lines.txt"])
+    count << shell("wc -l < {report} > lines.txt", report=report)
+    task.retain("lines", source=count.output("lines.txt"), path="lines.txt")
+    return task
+
+gwf.task(Outside(pair.outputs["report"]))
+```
+
+`gwflow run Outside` includes Pair and its prerequisites. Outside can queue
+while Pair runs. Preparation waits for both Pair and Inner to finish
+successfully, including required record compaction. If another required
+child fails after Left installs the file, fix the failure and rerun the
+same command. An existing file alone cannot release Outside.
+
+Outside reads Left's single installed file. Exposing it creates no copy or
+link. Left owns any Repair. Container input staging and result transfers
+follow the usual rules. If Inner exposes a file only to a sibling inside
+Pair, that sibling waits for Inner and can run before Pair finishes.
+
+Adding Outside to a reusable Pair runs only Outside. Changing the public
+binding or replacing any bound attempt requires a fresh Outside attempt
+on its next selection, even if the file is unchanged. Recorded readers
+protect the producer's full output set across public names, including
+when the reader is omitted from the Workflow. Active or unresolved readers
+block conflicting retries and replacement. During installation a queued
+reader is safe only when its dependencies guarantee that it cannot start
+until that exact installation succeeds.
 
 ### Logical inputs
 

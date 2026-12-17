@@ -38,12 +38,9 @@ def run(ctx, selectors, dry_run, force, details, plain):
         if workflow._has_composites:
             prepared = execution_scope(workflow, ctx, selectors, "run")
             store, _, scope = prepared
-            reads_exposure = any(isinstance(ref, dict) and is_composite(scope[ref["task"]][0])
-                                 for structure, _ in scope.values() for ref in structure["inputs"])
-            if force or reads_exposure:
+            if force:
                 if not dry_run:
-                    operation = "Force in composite workflows" if force else "Reading exposed outputs"
-                    raise WorkflowError(f"{operation} is unsupported. Use gwflow run --dry-run")
+                    raise WorkflowError("Force in composite workflows is unsupported. Use gwflow run --dry-run")
                 for name, (structure, _) in scope.items():
                     if not is_composite(structure):
                         store.current(name, workflow._result_dirs[name])
@@ -81,7 +78,7 @@ def _preview_composition(workflow, scope):
         else:
             destination = workflow._result_dirs[name]
             outputs = {key: f"{destination}/{source['path']}" for key, source in structure["retained"].items()}
-        producers = producer_names(structure)
+        producers = producer_names(structure, include_exposed=False)
         dependencies = " depends on " + ", ".join(producers) if producers else ""
         lines.append(f"Task {name}{dependencies}")
         for output, location in sorted(outputs.items()):

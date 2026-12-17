@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from gwf.exceptions import WorkflowError
 
-from gwflow.authoring.dependency_graph import ordered_targets
+from gwflow.authoring.dependency_graph import is_composite, ordered_targets
 from gwflow.authoring.shell_templates import Command
 from gwflow.authoring.workflow import CompositeTask, RetainedOutput, TargetOutput
 from gwflow.inputs import staging_layout
@@ -71,6 +71,17 @@ def workflow_declarations(workflow, store):
             visit(nested)
 
     visit(_Scope(workflow))
+    for structure, _ in declared.values():
+        # Bind the reader directly to every crossed attempt. In particular,
+        # an omitted reader must still protect the ordinary installation.
+        exposed = set()
+        for reference in structure["inputs"]:
+            if isinstance(reference, dict):
+                while is_composite(producer := declared[reference["task"]][0]):
+                    reference = producer["retained"][reference["output"]]
+                    exposed.add(reference["task"])
+        if exposed:
+            structure["exposed_producers"] = sorted(exposed)
     return declared
 
 
