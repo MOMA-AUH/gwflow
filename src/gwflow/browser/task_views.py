@@ -10,6 +10,7 @@ from textual.containers import Vertical, VerticalScroll
 from textual.widgets import DataTable, OptionList, Static
 from textual.widgets.option_list import Option
 
+from gwflow.authoring.names import is_child_name
 from gwflow.browser.history import HistoryPanel
 from gwflow.browser.job_details import JobView
 from gwflow.browser.task_reason import TaskReason
@@ -84,7 +85,9 @@ class TasksView(BrowserView):
                  and (self.members is None or task['name'] in self.members)]
         # Instance keys are captured from naming metadata: neither a qualified
         # group label nor splitting a name on '__' reliably identifies the key.
-        names = [(task.get('instance_key', task['name']) or '(no key)') if self.group is not None
+        # Children of different parents can have the same local name and key.
+        show_keys = self.group is not None and not any(map(is_child_name, self.members))
+        names = [(task.get('instance_key', task['name']) or '(no key)') if show_keys
                  else task['name'] for task in tasks]
         states = [state_text(task['state']).cell_len for task in tasks]
         if self.expanded:
@@ -95,7 +98,7 @@ class TasksView(BrowserView):
         columns = ProgressColumns(max(name_widths, default=8),
                                   max((len(f"{task['completed']}/{task['total']}") for task in tasks), default=3),
                                   progress_label="Progress", state_width=max(states, default=5),
-                                  name_label="Instance" if self.group is not None else "Name",
+                                  name_label="Instance" if show_keys else "Name",
                                   detail_width=max((cell_len(task_summary(task['detail'])) for task in tasks), default=0))
         options = []
         for task, name in zip(tasks, names):
@@ -153,7 +156,10 @@ class TaskView(BrowserView):
 
     def summary(self):
         task = self.observation
+        # A long qualified name can be abbreviated in both list and breadcrumb.
+        name = task["name"] + "\n" if task.get("in_composition") else ""
         return Text.assemble(
+            (name, "bold"),
             ("State:", "bold"), " ", state_text(task["state"]),
             ("\nJobs completed:", "bold"), " ", progress_display(task['completed'], task['total']),
             ("\nNext action:", "bold"), f" {task['next_action']}",

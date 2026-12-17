@@ -209,6 +209,22 @@ that dependency chain stay untouched and enclosing Tasks remain unfinished.
 Rerun the same command after a failed computation to retry with valid work.
 Selecting an ordinary Task at the top level works the same way.
 
+Use `gwflow status Pair` to see Pair's own row. If a child blocks or fails,
+the row names the responsible Task. Copy its qualified name to inspect its
+jobs or preview a retry. For example, if Left fails, inspect Left on its
+own, preview its retry, then check all of Pair's children.
+
+```sh
+gwflow status Pair/Inner/Left --details
+gwflow run Pair/Inner/Left --dry-run
+gwflow status 'Pair/*' --json
+```
+
+Status shows only the selected rows. It checks upstream Tasks to explain
+blockers and recovery, so inspecting `Pair/Inner` can identify Left if it
+needs Repair. The quoted pattern matches all descendants, including nested
+children. Selecting a child grants no access to its private outputs.
+
 Use the Public job names and exact Submission names from the log index for
 individual streams. A child's job name starts with `child_` and includes the
 length of each local Task name to keep dots and underscores unambiguous. For
@@ -216,7 +232,6 @@ example, a target named `copy` in `Pair/Inner/Left` would have the Public job
 name `child_4_Pair_5_Inner_4_Left__copy`. Top-level job names stay unchanged.
 
 Force, waiting and cleanup in workflows with composites are unavailable.
-Use `status` with selectors whose scope contains only ordinary Tasks.
 The `logs`, `cancel` and `recover` commands also recognize qualified children.
 
 Each registration takes the same optional `alias`, `key` and relative
@@ -892,8 +907,10 @@ For example, a 24-Task group with 14 reusable, four active, and six failed Tasks
 still shows 14/24 and those counts when the failed filter exposes six matches.
 Required workflow notices remain visible when their affected Tasks are hidden.
 
-Inside a Task group, the panel title identifies the group and the `Instance`
-column shows each Task's Instance key, or `(no key)` when none was supplied.
+Inside a Task group, the panel title identifies the group. For groups of
+top-level Tasks the `Instance` column shows each Task's Instance key, or
+`(no key)` when none was supplied. Groups containing children show qualified
+names so the same local name under two parents stays distinguishable.
 Lists spanning groups retain full Task names. Search still matches full Task
 names, and details retain them. Job summaries and workspace notes share the
 Task's row in a `Details` column when space permits; longer summaries and narrow
@@ -983,6 +1000,15 @@ jobs running inside a failed, canceled, or blocked Task. Historical backend
 failures of superseded submissions do not override current successful completion.
 A known failure or cancellation of the selected completion submission requires
 a completion retry, even when retained outputs are valid.
+
+A Composite Task counts only its own preparation and Completion jobs.
+Each child reports its own jobs in a separate row. A blocked, failed or
+canceled child can determine the composite's state in that priority order.
+The Next action and its reason code still describe the plan for the
+composite itself. For example, before the first run a missing child image
+can leave Pair `blocked` with `0/2` jobs complete. In JSON, `next_action`
+remains `run` and `attempt_id` remains null. The reason names the child and
+the workflow notice identifies which Task prevents submission.
 
 `--details` places each Task's preparation, computation, and completion jobs below
 its row. Child rows show job names and states. In a static report, this does not

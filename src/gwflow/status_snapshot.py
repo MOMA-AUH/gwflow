@@ -18,7 +18,6 @@ from gwflow.reports.static_status import Report
 from gwflow.reports.task_status import (
     NEXT_ACTIONS,
     observed_job_state,
-    plan_reason,
     selected_rows,
     task_groups,
     task_order,
@@ -63,12 +62,13 @@ def capture_snapshot(ctx, destination, selectors):
                              "submission": submission, "backend_id": item.job_id if item else None,
                              "logs": submission_log_paths(scheduler_dir, item.intent) if submission else {}})
             tasks.append({"name": task.name, "instance_key": workflow._naming_at(task.name).key,
+                          "in_composition": row.in_composition,
                           "attempt": task.attempt['attempt'] if task.attempt else None,
                           "state": row.state, "completed": row.completed,
                           "total": row.total, "detail": row.detail, "jobs": jobs,
-                          "next_action": NEXT_ACTIONS[task.action], "reason": task.reason,
-                          "reason_summary": plan_reason(task), "input_changes": task.input_changes,
-                          "reason_details": task.reason_details if task.action == 'fresh' else [task.reason],
+                          "next_action": NEXT_ACTIONS[task.action], "reason": row.reason,
+                          "reason_summary": row.reason_summary, "input_changes": task.input_changes,
+                          "reason_details": row.reason_details,
                           "fresh_attempt_required": task.action == 'fresh',
                           "previous_results": str(plan.store.result_dir(task.attempt))
                           if task.restart_required and task.removal is not None else None})
