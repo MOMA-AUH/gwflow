@@ -18,12 +18,11 @@ from gwflow.submissions import observations as job_observations
 
 @observation_cache.planning_pass()
 @report_activity("Preparing Task inspection...")
-def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal["status", "run", "wait"] = "status",
-                  prepared=None):
+def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal["status", "run", "wait"] = "status"):
     # Wait reports worker failure immediately. Status and run both need the
     # admitting scheduler's evidence before offering retry.
     check_retry_eligibility = command != "wait"
-    store, selected, scope = prepared or execution_scope(workflow, ctx, selectors, command)
+    store, selected, scope = execution_scope(workflow, ctx, selectors, command, force=force)
     observations = {}
     with ExitStack() as resources:
         with report_activity("Waiting for scheduler..."):

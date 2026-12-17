@@ -147,7 +147,8 @@ gwflow run align__sample_a --force
 gwflow wait align__sample_a --interval 1
 ```
 
-Force applies only to directly selected Tasks. After a producer changes, run
+Forcing a composite includes its entire subtree. Other prerequisites can
+still be reused. After a producer changes, run
 `gwflow run report` to update its downstream report.
 Keep `results/` and `.gwf/` together. Cleanup preserves retained results, logs,
 and the records needed for Reuse. Damaged results require fresh computation
