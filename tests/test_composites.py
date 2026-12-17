@@ -148,7 +148,7 @@ gwf.task(Consumer(handle.outputs["report"]))
                 workflow.write_text(valid.replace("for key in", statement + "\nfor key in"))
                 self.assertIn(reason, self.cli("run", "Common", "--dry-run", success=False))
 
-    def test_selected_force_preserves_a_recorded_owner_and_rejects_unsupported_execution(self):
+    def test_selected_force_respects_an_omitted_owners_results(self):
         workflow = self.work / "workflow.py"
         composite = workflow.read_text()
         ordinary = composite.split("pair =")[0] + """
@@ -167,12 +167,13 @@ gwf.task(Left("extra.txt"), alias="Omitted", result_dir="shared/A/Join")
             self.assertIn("Pair__A/Join", output)
             self.assertNoSubmissions(output)
         workflow.write_text(composite.replace('result_dir=\'shared\'', 'result_dir="shared/other"'))
-        self.cli("run", "--dry-run")
-        error = self.cli("run", "Common", "--force", success=False)
-        self.assertIn("gwflow run --dry-run", error)
-        self.assertNoSubmissions(error)
+        preview = self.cli("run", "Common", "--force", "--dry-run")
+        self.assertIn("Would submit 3 jobs across 1 Task", preview)
+        self.assertIn("Submitted 3 jobs across 1 Task", self.run_complete("Common", "--force"))
         workflow.write_text(ordinary)
-        self.assertEqual(self.task_attempts(), before)
+        after = self.task_attempts()
+        self.assertNotEqual(after["Common"], before["Common"])
+        self.assertEqual(after["Omitted"], before["Omitted"])
         self.assertEqual(owned.read_text(), "extra\n")
         self.assertEqual((owned.stat().st_ino, owned.stat().st_mtime_ns), identity)
 

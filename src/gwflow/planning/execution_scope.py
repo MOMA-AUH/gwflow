@@ -83,7 +83,7 @@ def _validate_log_filenames(working_dir, workflow, scope):
                                     f"(filesystem limit {limit} bytes). Use a shorter " + " or ".join(names) + ".")
 
 
-def execution_scope(workflow, ctx, selectors, command):
+def execution_scope(workflow, ctx, selectors, command, *, force=False):
     if workflow.targets.keys() != workflow._job_owners.keys():
         raise WorkflowError("Every computation target in gwflow.Workflow must belong to a registered Task")
     store = Store.for_workflow(workflow)
@@ -106,7 +106,12 @@ def execution_scope(workflow, ctx, selectors, command):
     # walking backward through its dependency order.
     for name in reversed(order):
         if name in scope:
-            scope.update(producer_names(declared[name][0]))
+            structure = declared[name][0]
+            scope.update(producer_names(structure))
+            # Parents precede children in this walk. Only child membership
+            # propagates force, even when the subtree has other producers.
+            if force and name in selected_names:
+                selected_names.update(structure.get("children", ()))
     if workflow._has_composites and command == "wait":
         raise WorkflowError(f"Composite Tasks do not yet support {command}. Use gwflow run --dry-run")
     declarations = {name: declared[name] for name in order if name in scope}

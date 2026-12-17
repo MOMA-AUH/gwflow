@@ -23,7 +23,7 @@ The set of whole Tasks considered for execution by a run, including selected Tas
 A Task name or Task-name pattern used to choose whole Tasks for a command.
 
 **Selected Tasks**:
-The Tasks directly chosen for a command, before any required upstream dependencies are included.
+The Tasks directly chosen for a command, before any required upstream dependencies are included. For `run --force`, selecting a Composite Task also selects all its descendants.
 
 **Task name**:
 The local name of a Task instance uses its Task alias or factory name, with an Instance key appended when supplied. Local names are unique among siblings.

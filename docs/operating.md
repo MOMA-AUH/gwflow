@@ -216,8 +216,25 @@ gwflow run align__sample_a --force --dry-run
 gwflow run align__sample_a --force
 ```
 
-Force applies to the directly Selected Tasks. Their upstream dependencies undergo
-normal validity checks; downstream consumers are not selected automatically.
+For a composite, choose the smallest subtree affected by the change. To
+recompute every child of Pair, including children inside Pair/Inner, run
+
+```sh
+gwflow run Pair --force --dry-run
+gwflow run Pair --force
+```
+
+If only Join needs to repeat its computation, use its qualified name instead.
+
+```sh
+gwflow run Pair/Join --force --dry-run
+gwflow run Pair/Join --force
+```
+
+Join can reuse valid inputs. Selecting Join alone leaves Pair's Completion
+and downstream readers for a later run. Forcing a reader such as Outside can
+reuse a valid Pair. Preview lists previous results that would be removed.
+Only ordinary Tasks own those results. Shared directory prefixes stay in place.
 `gwflow run --force` selects every declared Task. Force still respects unresolved
 submissions, activity, ownership, and consumer protections.
 
