@@ -6,7 +6,8 @@ from dataclasses import dataclass
 
 from gwf.backends import BackendStatus
 
-from gwflow.authoring.dependency_graph import ordered_targets, producer_names
+from gwflow.authoring.dependency_graph import is_composite, ordered_targets, producer_names
+from gwflow.authoring.names import is_child_name
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.planning.plan import TaskObservation
 from gwflow.reports.command_hints import CommandHints
@@ -31,10 +32,33 @@ class TaskRow:
     total: int
     detail: str
     jobs: dict[str, str]
+    upstream: str = ""
 
     @property
     def progress(self):
         return f"{'?' if self.completed is None else self.completed}/{self.total}"
+
+    @property
+    def in_composition(self):
+        return is_composite(self.task.structure) or is_child_name(self.task.name)
+
+    def with_upstream(self, reason):
+        return "; ".join(filter(None, (self.upstream, reason)))
+
+    @property
+    def reason(self):
+        return self.with_upstream(self.task.reason)
+
+    @property
+    def reason_summary(self):
+        return self.with_upstream(plan_reason(self.task))
+
+    @property
+    def reason_details(self):
+        if self.task.action != "fresh":
+            return [self.reason]
+        details = self.task.reason_details or []
+        return [self.upstream, *details] if self.upstream else details
 
 
 @dataclass
@@ -105,6 +129,10 @@ def job_states(task):
     return states
 
 
+def pending_composite_completion(task):
+    return is_composite(task.structure) and task.action == "continue" and task.pending == ["gwflow_complete"]
+
+
 def task_row(task, hints=CommandHints()):
     jobs = job_states(task)
     counts = Counter(jobs.values())
@@ -144,6 +172,8 @@ def task_row(task, hints=CommandHints()):
         detail.append("retained results need repair")
     elif task.action == "compact":
         detail.append("record compaction unfinished; retry with gwflow run")
+    elif pending_composite_completion(task):
+        detail.append(plan_reason(task))
     elif task.action == "transfer":
         detail.append("results transfer needs recovery")
     if task.action == "deferred":
@@ -213,6 +243,8 @@ def required_followup(task):
 
 def plan_reason(task):
     """Keep the treatment legible; full planner diagnostics remain in details."""
+    if pending_composite_completion(task):
+        return "composite Completion pending"
     if task.action == "blocked":
         concise = blocking_reason(task.reason)
         if concise == "image unavailable":
@@ -260,12 +292,40 @@ def observed_jobs(task):
     return counts, incomplete
 
 
+def explain_dependency(row, problems, hints):
+    """Keep the original cause across nested Tasks and canceled dependents."""
+    task = row.task
+    causes = [problems[name] for name in producer_names(task.structure) if name in problems]
+    if row.state in ATTENTION:
+        causes.append(row)
+    cause = min(causes, key=lambda item: ATTENTION.index(item.state), default=None)
+    if cause:
+        problems[task.name] = cause
+    if not row.in_composition:
+        return
+    if cause and cause is not row:
+        row.upstream = f"Task {cause.task.name} {cause.state}"
+        if cause.state == "blocked":
+            row.upstream += f" ({blocking_detail(cause.task.reason, hints)})"
+        elif cause.task.action == "compact":
+            row.upstream += f" ({cause.task.reason})"
+        if is_composite(task.structure):
+            row.state = cause.state
+    if task.deferred_by and (not cause or task.deferred_by != cause.task.name):
+        row.upstream = row.with_upstream(f"awaiting recovery of {task.deferred_by}")
+    row.detail = row.with_upstream(row.detail)
+
+
 def selected_rows(workflow, plan, *, names=None, statuses=(), hints=CommandHints()):
     rows = []
+    problems = {}
     for task in task_order(workflow, plan):
-        if names is not None and task.name not in names:
+        selected = names is None or task.name in names
+        if not selected and not workflow._has_composites:
             continue
         row = task_row(task, hints)
-        if not statuses or row.state in statuses:
+        if workflow._has_composites:
+            explain_dependency(row, problems, hints)
+        if selected and (not statuses or row.state in statuses):
             rows.append(row)
     return rows

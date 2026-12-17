@@ -287,12 +287,16 @@ gwf.task(Left(''')
         self.assertEqual(self.outside.read_text(), "revised\nextra\n")
         self.assertEqual(self.trace(), {"Outside": 1})
 
-    def test_omitted_readers_earlier_submission_rechecked_before_removing_old_results(self):
+    def fail_slurm_reader(self):
         env = self.slurm_environment()
         self.job_fault(crash_before_execution=True)
         self.cli("-b", "slurm", "run", "Outside", env={**env, "GWFLOW_TEST_SLURM_JOB_FAULT": "Outside__write"})
         self.settle()
         self.assertFalse(self.outside.exists())
+        return env
+
+    def test_omitted_readers_earlier_submission_rechecked_before_removing_old_results(self):
+        env = self.fail_slurm_reader()
         self.cli("-b", "slurm", "run", "Outside", env=env)
         self.settle()
         self.assertEqual(self.outside.read_text(), "hello\nextra\n")
@@ -306,6 +310,30 @@ gwf.task(Left(''')
         self.assertEqual(self.summary.read_text(), "hello\nextra\n")
         (self.work / "slurm-observations.json").unlink()
         self.assertIn("Submitted 3 jobs across 1 Task", self.cli("run", "Pair/Join", env=env))
+        self.settle()
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+
+    def test_force_rechecks_omitted_reader_before_replacing_joins_results(self):
+        env = self.fail_slurm_reader()
+        reader = next(job for job in self.submissions() if job["name"].startswith("Outside__write__"))
+        self.workflow.write_text(self.pair_only)
+        overrides = self.work / "slurm-observations.json"
+        overrides.write_text(json.dumps({"sacct": {reader["id"]: {"missing": True}}}))
+        for flags in (("--dry-run",), ()):
+            error = self.cli("run", "Pair", "--force", *flags, env=env, success=False)
+            self.assertIn(reader["name"], error)
+            self.assertNoSubmissions(error)
+        overrides.unlink()
+        self.assertIn("Would submit 13 jobs across 5 Tasks",
+                      self.cli("run", "Pair", "--force", "--dry-run", env=env))
+        active = {"squeue": {reader["id"]: {"state": "RUNNING"}}}
+        refused = self.gated_replacement("local", env, "Pair+Join", ["Pair", "--force"], active)
+        self.assertIn("Active consumers block replacement: Outside", refused)
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.assertEqual(self.summary.with_name("diagnostics.txt").read_text(), "12 summary\n")
+        self.assertFalse(self.outside.exists())
+        overrides.unlink()
+        self.assertIn("Submitted 13 jobs across 5 Tasks", self.cli("run", "Pair", env=env))
         self.settle()
         self.assertEqual(self.summary.read_text(), "hello\nextra\n")
 

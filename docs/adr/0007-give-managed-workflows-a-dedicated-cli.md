@@ -55,6 +55,14 @@ Every supplied Task selector must match at least one Task in `run`, `status`, an
 
 The `--force` option starts fresh attempts only for Selected Tasks. Required upstream Tasks added to the Execution scope undergo normal validity checks and may be reused; they are not forced merely because a selected consumer is forced. For `A → B → C`, `gwflow run C --force` therefore forces C alone when A and B remain reusable.
 
+For `run --force`, a directly selected Composite Task and all its descendants
+count as Selected Tasks. This follows child membership recursively, including
+children whose outputs stay internal. A composite added as a prerequisite
+undergoes normal validity checks. Selecting a child alone never selects its
+enclosing composite or downstream readers. Exact names and case-sensitive
+globs match whole Qualified Task names, with overlapping selections counted
+once. Preview uses the same selection and reports the full Execution scope.
+
 The CLI omits `--force-task`, `--no-deps`, and `--group`. Selection and `--force` are the only controls for choosing execution scope and requesting fresh computation; forcing one producer and then continuing the broader workflow takes separate invocations. This deliberately favors a lean command interface over the convenience of separate execution and force selections in one invocation.
 
 The separate `explain` command is removed. `run --dry-run` is the sole execution preview, using the same Task selectors and force semantics as `run`, with `--details` available for deeper diagnostics. Keeping preview within the run command avoids overlapping command interfaces.

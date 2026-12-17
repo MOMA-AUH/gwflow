@@ -12,7 +12,7 @@ from gwflow.attempts.identifiers import valid_identifier
 from gwflow.attempts.store import Store
 from gwflow.attempts.validation import execution_job_name
 from gwflow.authoring.declarations import workflow_declarations
-from gwflow.authoring.dependency_graph import is_composite, ordered_tasks, producer_names
+from gwflow.authoring.dependency_graph import ordered_tasks, producer_names
 from gwflow.authoring.names import public_job_name
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.inputs import external_files
@@ -100,7 +100,7 @@ def validated_declarations(workflow, store):
     return declared, order
 
 
-def execution_scope(workflow, ctx, selectors, command):
+def execution_scope(workflow, ctx, selectors, command, *, force=False):
     store = Store.for_workflow(workflow)
     if command == "run":
         store.check_scheduler_directory(ctx.working_dir)
@@ -111,9 +111,13 @@ def execution_scope(workflow, ctx, selectors, command):
     # walking backward through its dependency order.
     for name in reversed(order):
         if name in scope:
-            scope.update(producer_names(declared[name][0]))
-    if workflow._has_composites and (command == "wait" or
-                                     command != "run" and any(is_composite(declared[name][0]) for name in scope)):
+            structure = declared[name][0]
+            scope.update(producer_names(structure))
+            # Parents precede children in this walk. Only child membership
+            # propagates force, even when the subtree has other producers.
+            if force and name in selected_names:
+                selected_names.update(structure.get("children", ()))
+    if workflow._has_composites and command == "wait":
         raise WorkflowError(f"Composite Tasks do not yet support {command}. Use gwflow run --dry-run")
     declarations = {name: declared[name] for name in order if name in scope}
     if command == "run":
