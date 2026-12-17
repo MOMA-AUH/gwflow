@@ -5,6 +5,7 @@ from gwf.exceptions import WorkflowError
 from gwflow.attempts import records as attempt_records
 from gwflow.attempts.identifiers import valid_identifier
 from gwflow.authoring.dependency_graph import predecessors
+from gwflow.authoring.names import public_job_name
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.inspection.errors import InspectionBlocker
 
@@ -36,7 +37,7 @@ def _known_job(attempt, job, local=None):
         return False
     prefix, _, generation = job.rpartition("__")
     names = [local] if local is not None else lifecycle_jobs(attempt["executions"])
-    return valid_identifier(generation) and prefix in {f"{attempt['task']}__{name}" for name in names}
+    return valid_identifier(generation) and prefix in {public_job_name(attempt["task"], name) for name in names}
 
 
 @attempt_records.observing
@@ -45,7 +46,7 @@ def read_intent(store, attempt, local):
     record = store.read(attempt, path, "submission-intent", **store.job_identity(attempt, local))
     if record is None:
         if store.exists(attempt, path):
-            raise InspectionBlocker("submission_unresolved", f"Malformed submission intent for {attempt['task']}__{local}")
+            raise InspectionBlocker("submission_unresolved", f"Malformed submission intent for {public_job_name(attempt['task'], local)}")
         for previous in recorded_intents(store, attempt):
             if previous["job"] == attempt["jobs"][local] and read_rejection(store, attempt, previous) is None:
                 raise InspectionBlocker("submission_unresolved", f"unresolved submission: {previous['submission']}; current intent is missing")
@@ -55,7 +56,7 @@ def read_intent(store, attempt, local):
             or record.get("producers") != (attempt["producers"] if local == "gwflow_prepare" else {})
             or not isinstance(record.get("backend"), dict) or not _valid_dependencies(attempt, local, record.get("dependencies"))
             or store.read(attempt, f"admissions/{admission}/intent.json", "submission-intent") != record):
-        raise InspectionBlocker("submission_unresolved", f"Malformed submission intent for {attempt['task']}__{local}")
+        raise InspectionBlocker("submission_unresolved", f"Malformed submission intent for {public_job_name(attempt['task'], local)}")
     return record
 
 

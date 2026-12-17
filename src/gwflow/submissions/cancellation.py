@@ -16,6 +16,7 @@ from gwflow.attempts.submission_records import (
     slurm_completion_failure,
 )
 from gwflow.authoring.dependency_graph import ordered_targets
+from gwflow.authoring.names import local_job_name
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.backends.local import ManagedLocalOps
 from gwflow.backends.slurm import ManagedSlurmOps
@@ -55,7 +56,7 @@ def cancellation_admissions(store, attempt):
         candidate = CancellationAdmission(f"admission {token}", historical=True)
         try:
             candidate.intent = archived_intent(store, attempt, token)
-            candidate.local = candidate.intent["job"].removeprefix(attempt["task"] + "__").rsplit("__", 1)[0]
+            candidate.local = local_job_name(attempt["task"], candidate.intent["job"].rsplit("__", 1)[0])
         except Exception as error:
             candidate.error = error
         selected.append(candidate)

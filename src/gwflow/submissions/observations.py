@@ -26,6 +26,7 @@ from gwflow.attempts.submission_records import (
     succeeded,
 )
 from gwflow.authoring.dependency_graph import ordered_targets
+from gwflow.authoring.names import local_job_name
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.backends.factory import create_backend
 from gwflow.backends.local import (
@@ -139,7 +140,7 @@ def observe_submissions(store, attempt, backend, name, *, for_recovery=False):
     intents = recorded_intents(store, attempt)
     prepare_slurm_observations(store, attempt, intents, backend)
     for intent in intents:
-        local = intent["job"].removeprefix(attempt["task"] + "__").rsplit("__", 1)[0]
+        local = local_job_name(attempt["task"], intent["job"].rsplit("__", 1)[0])
         observations.extend(observe_intents(store, attempt, backend, name, {local: intent}, historical=True,
                                      for_recovery=for_recovery, check_admitting_local=for_recovery).values())
     return observations
@@ -154,7 +155,7 @@ def superseded_observations(store, attempt, backend, name, *, check_admitting_lo
         selected = (read_intent(store, attempt, local) for local in lifecycle_jobs(attempt["executions"]))
         for token in earlier_admission_tokens(store, attempt, selected):
             intent = archived_intent(store, attempt, token)
-            local = intent["job"].removeprefix(attempt["task"] + "__").rsplit("__", 1)[0]
+            local = local_job_name(attempt["task"], intent["job"].rsplit("__", 1)[0])
             previous.append((local, intent))
     prepare_slurm_observations(store, attempt, (intent for _, intent in previous), backend)
     return [observe_intents(store, attempt, backend, name, {local: intent}, check_admitting_local=check_admitting_local,

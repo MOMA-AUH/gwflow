@@ -137,7 +137,7 @@ consumers, including queued preparation and finishing jobs. Persisted consumer
 bindings still protect result replacement if that consumer is omitted from the
 loaded workflow; removing a Python declaration does not end its admitted jobs.
 
-### Previewing composite Tasks
+### Running ordinary children of a composite Task
 
 Use `CompositeTask(inputs=...)` to connect child Tasks in a decorated factory.
 For example, the following factory can use the ordinary `copy_task` above
@@ -165,10 +165,35 @@ pair = gwf.task(Pair(), result_dir="reports")
 ```
 
 With `input.txt` present, `gwflow run --dry-run` shows the dependencies and
-output mappings for `Pair`, `Pair/Inner` and `Pair/Inner/Left`. This preview
-supports new composite declarations. Execution, status, waiting and cleanup
-for workflows containing composites are unavailable at this stage. You can
-still use `logs`, `cancel` and `recover` for recorded ordinary Tasks.
+output mappings for `Pair`, `Pair/Inner` and `Pair/Inner/Left`. To run just
+Left, use its full name. With local workers running, try
+
+```sh
+gwflow run Pair/Inner/Left --dry-run --details
+gwflow run Pair/Inner/Left
+gwflow status Pair/Inner/Left --json --details
+gwflow logs Pair/Inner/Left --history
+```
+
+Selectors match whole qualified names, including the slashes. For example,
+`'Pair/*Left'` matches the nested Left. Matching is case-sensitive and
+overlapping selectors include each Task once. Every selector must match.
+Selecting an ordinary child includes its required producers. Siblings outside
+that dependency chain stay untouched and enclosing Tasks remain unfinished.
+Rerun the same command after a failed computation to retry with valid work.
+Selecting an ordinary Task at the top level works the same way.
+
+Use the Public job names and exact Submission names from the log index for
+individual streams. A child's job name starts with `child_` and includes the
+length of each local Task name to keep dots and underscores unambiguous. For
+example, a target named `copy` in `Pair/Inner/Left` would have the Public job
+name `child_4_Pair_5_Inner_4_Left__copy`. Top-level job names stay unchanged.
+
+At this stage, scopes that include a composite Task, including readers of its
+exposed outputs, support only a dependency preview. Composite Completion,
+force, waiting and cleanup in these workflows are unavailable. Use `status`
+with selectors whose scope contains only ordinary Tasks. The `logs`, `cancel`
+and `recover` commands also recognize qualified children.
 
 Each registration takes the same optional `alias`, `key` and relative
 `result_dir`. Names must be unique among siblings. Each `result_dir` adds a

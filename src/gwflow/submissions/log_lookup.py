@@ -8,7 +8,8 @@ import click
 from gwf.log_storage import get_log_paths
 
 from gwflow.attempts import submission_records
-from gwflow.authoring.workflow import lifecycle_jobs, task_job_names
+from gwflow.authoring.names import local_job_name, public_job_name
+from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.submissions.log_paths import submission_log_directory
 
 
@@ -30,15 +31,14 @@ class LogIndex:
         self.store = store
         self.scheduler_dir = scheduler_dir
         self.attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
-        self.tasks = set(workflow._task_declarations) | set(self.attempts)
-        self.declared = {job: name for name, task in workflow._task_declarations.items()
-                         for job in task_job_names(name, task)}
+        self.tasks = set(workflow._tasks) | set(self.attempts)
+        self.declared = workflow._job_owners
         self.recorded = {}
         self.submissions = {}
         for attempt in store.recorded_attempts():
             owner = attempt["task"]
             for local in lifecycle_jobs(attempt["structure"]["targets"]):
-                self.recorded.setdefault(f"{owner}__{local}", set()).add(owner)
+                self.recorded.setdefault(public_job_name(owner, local), set()).add(owner)
             for intent in submission_records.recorded_intents(store, attempt):
                 public = intent["job"].rsplit("__", 1)[0]
                 directory = submission_log_directory(intent, scheduler_dir)
@@ -87,7 +87,7 @@ class LogIndex:
         """Pin the exact file while the submission guard is still held."""
         if target not in self.submissions:
             attempt = self.attempts.get(owner)
-            local = target.removeprefix(owner + "__")
+            local = local_job_name(owner, target)
             if attempt and local in attempt["jobs"]:
                 intent = submission_records.read_intent(self.store, attempt, local)
                 submission = intent["submission"] if intent else None

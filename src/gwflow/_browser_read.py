@@ -4,6 +4,7 @@ import json
 import sys
 
 from gwflow.attempts.store import Store
+from gwflow.authoring.names import public_job_name
 from gwflow.browser.log_window import read_log
 from gwflow.display.diagnostics import error_message
 from gwflow.storage.submission_lock import submission_guard
@@ -30,7 +31,7 @@ def read_history(task, *, scheduler_dir, **storage):
             jobs = []
             for item in observations:
                 state = {'complete': 'completed', 'cancelled': 'canceled', 'uncertain': 'unknown'}.get(item.state, item.state)
-                jobs.append(dict(local=item.local, name=f'{task}__{item.local}', submission=item.submission,
+                jobs.append(dict(local=item.local, name=public_job_name(task, item.local), submission=item.submission,
                                  state=state, observed_state=state, recorded_state=item.state,
                                  requires_repetition=False, backend_id=item.job_id,
                                  logs=submission_log_paths(log_dir, item.intent)))

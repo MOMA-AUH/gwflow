@@ -15,6 +15,7 @@ from gwf.scheduling import submit_backend
 
 from gwflow.attempts.submission_records import identity, intent_path, read_intent, submission_name
 from gwflow.authoring.dependency_graph import predecessors
+from gwflow.authoring.names import public_job_name
 from gwflow.backends.local import LocalSubmissionRejected
 from gwflow.inspection import observation_cache
 from gwflow.storage import owned_files
@@ -148,7 +149,7 @@ def _job(store, attempt, local, workflow, intent):
     finishing = local == "gwflow_complete"
     preparing = local == "gwflow_prepare"
     computing = not (finishing or preparing)
-    declaration = workflow._task_declarations[attempt["task"]]
+    declaration = workflow._task_at(attempt["task"])
     command = [sys.executable, "-m", "gwflow.execution", str(store.owner_path),
                attempt["task"], attempt["attempt"], "finish" if finishing else "prepare" if preparing else "execute", intent["admission"]]
     if computing:
@@ -239,7 +240,7 @@ class Admission:
             with submission_intent(self.store, attempt, local, references, self.backend, self.ctx.backend,
                                    outcome, waiting_for_completions=waiting_for) as intent:
                 target = _job(self.store, attempt, local, self.workflow, intent)
-                _log_aliases(self.ctx.working_dir, f"{attempt['task']}__{local}", target.name)
+                _log_aliases(self.ctx.working_dir, public_job_name(attempt["task"], local), target.name)
                 return submit(self.store, attempt, intent, target, dependencies, self.backend, self.hashes,
                               outcome, before_submit=check_admission)
         except BaseException:

@@ -18,7 +18,6 @@ from copy import deepcopy
 from functools import wraps
 
 from gwf.exceptions import WorkflowError
-from gwf.utils import is_valid_name
 
 from gwflow.attempts import record_guard
 from gwflow.attempts.compaction import compact
@@ -26,6 +25,7 @@ from gwflow.attempts.identifiers import valid_identifier
 from gwflow.attempts.record_access import RecordAccess
 from gwflow.attempts.record_publication import publish_state
 from gwflow.attempts.restoration import restore
+from gwflow.authoring.names import valid_task_name
 from gwflow.inspection import observation_cache
 from gwflow.storage import owned_files
 from gwflow.storage.relative_paths import relative_path
@@ -76,7 +76,7 @@ class AttemptRecords:
     def __init__(self, task_directory, attempt):
         self._identity = {key: attempt[key] for key in ("owner", "task", "attempt")}
         if (not valid_identifier(self._identity["owner"]) or not valid_identifier(self._identity["attempt"])
-                or not isinstance(self._identity["task"], str) or not is_valid_name(self._identity["task"])):
+                or not valid_task_name(self._identity["task"])):
             raise WorkflowError("Invalid attempt record identity")
         self._root = task_directory / "attempts" / attempt["attempt"]
         self._operation = attempt.get("operation")

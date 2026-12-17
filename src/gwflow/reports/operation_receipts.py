@@ -6,6 +6,7 @@ from collections import Counter
 import click
 from rich.text import Text
 
+from gwflow.authoring.names import public_job_name
 from gwflow.reports.output import ReportOutput
 
 CLEANUP_LABELS = {"eligible": "Eligible", "removed": "Removed", "already_removed": "Already removed",
@@ -157,7 +158,7 @@ class OperationReceipts(ReportOutput):
             description = CANCELLATION_DESCRIPTIONS[item.state]
         if item.state in ("preview", "requested") and item.diagnostic:
             description += "; live state unavailable"
-        self.status_line(f"  {name}__{item.local}: {description}")
+        self.status_line(f"  {public_job_name(name, item.local)}: {description}")
         if item.observation is not None:
             missing = "not submitted" if item.state == "not_admitted" else "unavailable"
             self.status_line(f"    Submission: {item.observation.submission or missing}")
@@ -203,7 +204,7 @@ class OperationReceipts(ReportOutput):
         if receipts:
             self.line("Submission outcomes:" if details else "Submissions requiring attention:")
             for outcome in receipts:
-                self.line(f"  {outcome.task}__{outcome.local}: {_submission_state(outcome)}")
+                self.line(f"  {public_job_name(outcome.task, outcome.local)}: {_submission_state(outcome)}")
                 if outcome.attempt:
                     self.line("    Attempt: " + outcome.attempt)
                 if outcome.submission:

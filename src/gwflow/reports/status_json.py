@@ -1,5 +1,6 @@
 """Build the public status document from captured observations."""
 
+from gwflow.authoring.names import public_job_name
 from gwflow.reports.task_status import NEXT_ACTIONS, needs_later_finish, submission_state
 
 
@@ -34,7 +35,7 @@ def job_records(row):
     for local, state in states.items():
         item = row.task.submissions.get(local)
         submission = item.submission if item else None
-        jobs.append({"name": f"{row.task.name}__{local}", "submission_name": submission,
+        jobs.append({"name": public_job_name(row.task.name, local), "submission_name": submission,
                      "backend_id": str(item.job_id) if item and item.job_id is not None else None,
                      "state": state, "observed_state": submission_state(item) if submission else None,
                      "in_current_definition": local in row.jobs})

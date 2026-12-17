@@ -52,9 +52,9 @@ class TaskGroup:
 def task_groups(workflow, plan=None):
     """Resolve labels and group order from the entire current declaration."""
     groups = {}
-    names = (task.name for task in task_order(workflow, plan)) if plan is not None else workflow._task_declarations
+    names = (task.name for task in task_order(workflow, plan)) if plan is not None else workflow._tasks
     for name in names:
-        naming = workflow._task_naming[name]
+        naming = workflow._naming_at(name)
         key = naming.factory, naming.prefix
         if key not in groups:
             groups[key] = TaskGroup(naming.prefix, naming.factory, naming.prefix, [])
@@ -69,7 +69,7 @@ def task_groups(workflow, plan=None):
 def task_order(workflow, plan):
     """Choose the earliest declared eligible Task at each dependency step."""
     planned = {task.name: task for task in plan.tasks}
-    remaining = {name: planned[name] for name in workflow._task_declarations if name in planned}
+    remaining = {name: planned[name] for name in workflow._tasks if name in planned}
     while remaining:
         name = next(name for name, task in remaining.items()
                     if not set(producer_names(task.structure)).intersection(remaining))

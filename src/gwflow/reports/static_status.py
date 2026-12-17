@@ -11,6 +11,7 @@ from rich.table import Table
 from rich.text import Text
 
 from gwflow.authoring.dependency_graph import ordered_targets
+from gwflow.authoring.names import public_job_name
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.display.activity import activity, live_report
 from gwflow.display.progress import progress_bar, progress_display
@@ -268,7 +269,7 @@ class Report(ReportOutput):
             last = index == len(names) - 1
             branch = ("`- " if last else "|- ") if self.plain else ("└─ " if last else "├─ ")
             label = f" {_LIFECYCLE_NAMES[local]}" if local in _LIFECYCLE_NAMES else ""
-            yield branch + f"{row.task.name}__{local}" + label, row.jobs[local]
+            yield branch + public_job_name(row.task.name, local) + label, row.jobs[local]
 
     def plan(self, plan, rows, *, scheduler_dir, expand=False, preview=True):
         self.line("Run preview — no jobs will be submitted" if preview else "Execution plan", style="bold cyan")
@@ -311,7 +312,7 @@ class Report(ReportOutput):
                 self.details(row, scheduler_dir)
                 if not plan.blocked:
                     for local in row.task.pending:
-                        self.line(f"  Would submit {row.task.name}__{local}")
+                        self.line(f"  Would submit {public_job_name(row.task.name, local)}")
         self.recovery_notices(plan.tasks)
         if not plan.blocked:
             jobs = sum(len(task.pending) for task in plan.tasks)
