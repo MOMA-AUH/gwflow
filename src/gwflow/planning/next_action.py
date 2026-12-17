@@ -49,7 +49,8 @@ def definition_change(store, observation, observations_by_name, *, force_option,
         recorded = {**recorded, "logical_inputs": selected}
     if observation.structure != recorded:
         labels = {"inputs": "external inputs", "targets": "target membership or file declarations",
-                  "retained": "retained mappings", "children": "child membership"}
+                  "retained": "retained mappings", "children": "child membership",
+                  "exposed_producers": "exposed producers"}
         changed = [label for key, label in labels.items() if observation.structure.get(key) != recorded.get(key)]
         return "definition_requires_refresh", "changed declared structure: " + ", ".join(changed)
     for producer in producer_names(observation.structure):

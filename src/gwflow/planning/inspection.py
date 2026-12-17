@@ -75,17 +75,18 @@ def _check_consumers(store, workflow, tasks, backend, ctx):
     """Include recorded consumers outside the requested Execution scope."""
     recorded = store.recorded_tasks()
     store.validate_result_ownership(workflow._result_dirs, attempts=recorded)
-    changing_results = [task.attempt for task in tasks if task.attempt is not None
-                        and task.action in ("fresh", "initialize", "transfer", "repair")]
-    consumers = activity_checks.consumer_activity(store, backend, ctx, producers=changing_results, attempts=recorded)
-    for observation in tasks:
-        if observation.attempt is not None:
-            observation.consumers = consumers.get((observation.name, observation.attempt["attempt"]), {})
-            if observation.action in ("fresh", "initialize", "transfer", "repair"):
-                activity = activity_checks.replacement_activity(store, observation.attempt, backend, ctx, consumers)
-                observation.replacement_submissions = activity.submissions
-                observation.consumers = activity.consumers
-                if activity.reason:
-                    observation.action, observation.reason = "blocked", activity.reason
-                    observation.reason_code = activity.reason_code
-                    observation.pending = []
+    changing = [task for task in tasks if task.attempt is not None
+                and (task.retry or task.action in ("fresh", "initialize", "transfer", "repair"))]
+    consumers = activity_checks.consumer_activity(store, backend, ctx, producers=[task.attempt for task in changing],
+                                                  attempts=recorded)
+    for task in changing:
+        if task.retry:
+            activity = activity_checks.retry_activity(task.attempt, consumers)
+        else:
+            activity = activity_checks.replacement_activity(store, task.attempt, backend, ctx, consumers)
+        task.replacement_submissions = activity.submissions
+        task.consumers = activity.consumers
+        if activity.reason:
+            task.action, task.reason = "blocked", activity.reason
+            task.reason_code = activity.reason_code
+            task.pending = []

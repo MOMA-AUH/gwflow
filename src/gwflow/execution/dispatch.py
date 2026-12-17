@@ -117,6 +117,11 @@ def _refresh_submissions(store, task, attempt, backend, ctx):
         with observation_cache.planning_pass(), job_observations.submission_observer(backend, ctx) as observer:
             activity_checks.require_inactive_history(store, attempt, observer, ctx)
             observed = job_observations.observe_for_plan(store, attempt, observer, ctx, for_submission=True)
+            if task.retry:
+                consumers = activity_checks.consumer_activity(store, observer, ctx, producers=[attempt])
+                conflict = activity_checks.retry_activity(attempt, consumers)
+                if conflict.reason:
+                    raise WorkflowError(f"Task {task.name}: {conflict.reason}")
         uncertain = [item.submission for item in observed.values() if item.state == "uncertain"]
         if uncertain:
             raise WorkflowError(f"Task {task.name}: unresolved submission prevents retry: " + ", ".join(uncertain))

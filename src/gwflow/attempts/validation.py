@@ -62,7 +62,9 @@ def _valid_input(path):
 
 def _valid_producers(attempt, structure):
     producers = attempt["producers"]
+    exposed = structure.get("exposed_producers", [])
     return (valid_selections(structure.get("logical_inputs", {}))
+            and isinstance(exposed, list) and exposed == sorted(set(exposed)) and all(map(valid_task_name, exposed))
             and isinstance(structure["inputs"], list) and all(map(_valid_input, structure["inputs"]))
             and isinstance(producers, dict) and set(producers) == set(producer_names(structure))
             and attempt["task"] not in producers and all(map(valid_identifier, producers.values())))
@@ -126,7 +128,7 @@ def _valid_retained(retained, targets):
 
 def _valid_composite(attempt, structure):
     children = structure["children"]
-    return (set(structure) == {"inputs", "children", "targets", "retained"}
+    return (set(structure) - {"exposed_producers"} == {"inputs", "children", "targets", "retained"}
             and structure["targets"] == {} and attempt["commands"] == {} and attempt["executions"] == {}
             and attempt["result_dir"] is None and "repair_from" not in attempt
             and isinstance(children, list) and children == sorted(set(children))

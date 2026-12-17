@@ -171,6 +171,12 @@ class ReplacementActivity:
         return None
 
 
+def retry_activity(attempt, consumers):
+    # A retry changes selected executions, but independent siblings can still
+    # be running. require_retry_inactive checks the conflicting producer jobs.
+    return ReplacementActivity([], consumers.get((attempt["task"], attempt["attempt"]), {}))
+
+
 def replacement_activity(store, attempt, backend, ctx, consumers):
     """Observe the attempt and any previous results protected by initialization."""
     observed = ReplacementActivity([], {})

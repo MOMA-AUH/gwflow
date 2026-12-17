@@ -1,9 +1,7 @@
 """Checked composite Completion through installed commands and local workers."""
 
 import json
-import os
 import shutil
-import sys
 
 import test_managed_recovery
 from support import FIXTURES, LocalBackendTestCase
@@ -189,13 +187,7 @@ gwf.task(Pair("input.txt"))
         self.assert_recomputation(before, {"Join"}, "extra\nhello\n")
 
     def test_only_join_recomputes_after_its_image_changes(self):
-        self.stop_worker(self.worker)
-        executable = self.work / "apptainer"
-        executable.write_text(f"#!{sys.executable}\n" + (FIXTURES / "apptainer_fixture.py").read_text())
-        executable.chmod(0o755)
-        (self.work / "options.json").write_text("{}")
-        self.worker = self.start_worker(env={**os.environ, "GWFLOW_TEST_IMAGE_FIXTURE": str(self.work),
-                                             "PATH": str(self.work) + os.pathsep + os.environ["PATH"]})
+        self.use_apptainer_fixture()
         library = self.work / "library.py"
         library.write_text(library.read_text().replace(
             'outputs=["summary", "diagnostics"]',

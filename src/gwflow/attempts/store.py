@@ -449,10 +449,18 @@ class Store:
         return producer
 
     def retained_path(self, attempt, reference):
-        producer = self.producer_attempt(attempt, reference["task"])
-        if reference["output"] not in producer["structure"]["retained"]:
-            raise WorkflowError("Producer does not declare the selected retained output")
-        return self.result_dir(producer) / producer["structure"]["retained"][reference["output"]]["path"]
+        reader = attempt
+        while True:
+            attempt = self.producer_attempt(attempt, reference["task"])
+            if reader["producers"].get(attempt["task"]) != attempt["attempt"]:
+                raise WorkflowError("Exposed producer no longer matches the reader's bound attempt")
+            structure = attempt["structure"]
+            source = structure["retained"].get(reference["output"])
+            if source is None:
+                raise WorkflowError("Producer does not declare the selected retained output")
+            if not is_composite(structure):
+                return self.result_dir(attempt) / source["path"]
+            reference = source
 
     def input_paths(self, attempt):
         structure = attempt["structure"]

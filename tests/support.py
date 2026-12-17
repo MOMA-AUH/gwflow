@@ -72,6 +72,15 @@ class LocalBackendTestCase(unittest.TestCase):
         self.wait_for(lambda: self.worker_ready(worker, directory))
         return worker
 
+    def use_apptainer_fixture(self):
+        self.stop_worker(self.worker)
+        executable = self.work / "apptainer"
+        executable.write_text(f"#!{sys.executable}\n" + (FIXTURES / "apptainer_fixture.py").read_text())
+        executable.chmod(0o755)
+        (self.work / "options.json").write_text("{}")
+        self.worker = self.start_worker(env={**os.environ, "GWFLOW_TEST_IMAGE_FIXTURE": str(self.work),
+                                             "PATH": str(self.work) + os.pathsep + os.environ["PATH"]})
+
     def worker_ready(self, worker, working_dir):
         if worker.poll() is not None:
             self.fail(f"workers exited: {worker.stderr.read()}")
@@ -129,8 +138,8 @@ class LocalBackendTestCase(unittest.TestCase):
         result = self.cli_result(*args, success=success, env=env)
         return result.stdout + result.stderr
 
-    def task_attempts(self, *, success=True):
-        output = self.cli("run", "--dry-run", "--details", success=success)
+    def task_attempts(self, *, success=True, env=None):
+        output = self.cli("run", "--dry-run", "--details", success=success, env=env)
         attempts = {}
         for section in output.split("Details for Task ")[1:]:
             name, details = section.split(":\n", 1)

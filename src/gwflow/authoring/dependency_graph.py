@@ -23,8 +23,10 @@ def target_dependencies(structure, local):
                    if isinstance(reference, dict) and "target" in reference})
 
 
-def producer_names(structure):
+def producer_names(structure, *, include_exposed=True):
     producers = {reference["task"] for reference in structure["inputs"] if isinstance(reference, dict)}
+    if include_exposed:
+        producers.update(structure.get("exposed_producers", ()))
     return sorted(producers.union(structure.get("children", ())))
 
 
