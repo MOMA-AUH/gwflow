@@ -137,6 +137,52 @@ consumers, including queued preparation and finishing jobs. Persisted consumer
 bindings still protect result replacement if that consumer is omitted from the
 loaded workflow; removing a Python declaration does not end its admitted jobs.
 
+### Previewing composite Tasks
+
+Use `CompositeTask(inputs=...)` to connect child Tasks in a decorated factory.
+For example, the following factory can use the ordinary `copy_task` above
+without changing it. The outer Workflow registers the composite in the same
+way as an ordinary Task.
+
+```python
+from gwflow import CompositeTask
+
+@task_template
+def Inner():
+    task = CompositeTask(inputs=["input.txt"])
+    left = task.task(copy_task(), alias="Left", result_dir="source")
+    task.retain("text", source=left.outputs["copy"])
+    return task
+
+@task_template
+def Pair():
+    task = CompositeTask(inputs=["input.txt"])
+    inner = task.task(Inner())
+    task.retain("report", source=inner.outputs["text"])
+    return task
+
+pair = gwf.task(Pair(), result_dir="reports")
+```
+
+With `input.txt` present, `gwflow run --dry-run` shows the dependencies and
+output mappings for `Pair`, `Pair/Inner` and `Pair/Inner/Left`. This preview
+supports new composite declarations. Execution, status, waiting and cleanup
+for workflows containing composites are unavailable at this stage. You can
+still use `logs`, `cancel` and `recover` for recorded ordinary Tasks.
+
+Each registration takes the same optional `alias`, `key` and relative
+`result_dir`. Names must be unique among siblings. Each `result_dir` adds a
+prefix, defaulting to the local Task name. Only ordinary Tasks claim result
+directories. The single destination for `pair.outputs["report"]` here is
+`results/reports/Inner/source/copy.txt`.
+
+Declare incoming data at each boundary, including the ordinary Task and
+its consuming targets. Image dependencies stay implicit and Logical inputs
+belong to their declaring ordinary Task. A composite can expose only a named
+output of an immediate child. Use the enclosing Task's public handle when
+passing an output to a sibling. Saved child handles and paths into managed
+storage cannot cross that boundary.
+
 ### Logical inputs
 
 Use a logical input when a workflow supplies both an identity for a dataset

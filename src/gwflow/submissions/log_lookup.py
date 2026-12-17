@@ -8,7 +8,7 @@ import click
 from gwf.log_storage import get_log_paths
 
 from gwflow.attempts import submission_records
-from gwflow.authoring.workflow import lifecycle_jobs
+from gwflow.authoring.workflow import lifecycle_jobs, task_job_names
 from gwflow.submissions.log_paths import submission_log_directory
 
 
@@ -31,8 +31,8 @@ class LogIndex:
         self.scheduler_dir = scheduler_dir
         self.attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
         self.tasks = set(workflow._task_declarations) | set(self.attempts)
-        self.declared = {f"{name}__{local}": name for name, task in workflow._task_declarations.items()
-                         for local in lifecycle_jobs(task.targets)}
+        self.declared = {job: name for name, task in workflow._task_declarations.items()
+                         for job in task_job_names(name, task)}
         self.recorded = {}
         self.submissions = {}
         for attempt in store.recorded_attempts():

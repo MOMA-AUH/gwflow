@@ -10,9 +10,10 @@ from gwf.log_storage import get_log_paths, get_logs_dir
 from gwflow.attempts import submission_records
 from gwflow.attempts.store import Store
 from gwflow.attempts.validation import execution_job_name
-from gwflow.authoring.declarations import declarations
+from gwflow.authoring.declarations import workflow_declarations
 from gwflow.authoring.dependency_graph import ordered_tasks, producer_names
-from gwflow.authoring.workflow import lifecycle_jobs
+from gwflow.authoring.workflow import CompositeTask, lifecycle_jobs, task_job_names
+from gwflow.inputs import external_files
 from gwflow.planning.selection import task_selection
 
 
@@ -31,8 +32,9 @@ def _possible_log_directories(directory, levels):
 def _validate_log_filenames(working_dir, workflow, scope):
     # All job names are ASCII and every exact Submission adds two UUIDs in hex.
     # Checking the longest public name covers every job in the Execution scope.
-    jobs = ((name, local) for name in workflow._task_declarations if name in scope
-            for local in lifecycle_jobs(workflow._task_declarations[name].targets))
+    jobs = ((name, local) for name, task in workflow._task_declarations.items()
+            if name in scope and not isinstance(task, CompositeTask)
+            for local in lifecycle_jobs(task.targets))
     longest = max(jobs, key=lambda job: len(job[0]) + len(job[1]), default=None)
     if longest is None:
         return
@@ -60,16 +62,26 @@ def _validate_log_filenames(working_dir, workflow, scope):
 
 
 def execution_scope(workflow, ctx, selectors, command):
-    selected_names = task_selection(workflow._task_declarations, selectors)
-    expected = {f"{name}__{local}" for name, task in workflow._task_declarations.items()
-                for local in lifecycle_jobs(task.targets)}
+    if workflow._has_composites and command != "run":
+        raise WorkflowError(f"Composite Tasks do not yet support {command}. Use gwflow run --dry-run")
+    expected = {job for name, task in workflow._task_declarations.items() for job in task_job_names(name, task)}
     if set(workflow.targets) != expected:
         raise WorkflowError("Every computation target in gwflow.Workflow must belong to a registered Task")
     store = Store.for_workflow(workflow)
     if command == "run":
         store.check_scheduler_directory(ctx.working_dir)
-    declared = {name: declarations(task, store, workflow) for name, task in workflow._task_declarations.items()}
+    declared = workflow_declarations(workflow, store)
     order = ordered_tasks(declared)
+    if workflow._has_composites:
+        # A missing file inside managed storage is still a private path.
+        # Non-strict realpath leaves unresolvable links for the selected
+        # Task's runtime checks, while resolving aliases of managed roots.
+        paths = {Path(alias) for structure, _ in declared.values()
+                 for alias in external_files.external_paths(structure)}
+        for path in sorted(paths):
+            external_files.validate_location(path, Path(os.path.realpath(path)), store.locations)
+        store.validate_result_ownership(workflow._result_dirs)
+    selected_names = task_selection(declared, selectors)
     scope = set(selected_names)
     # Validate the entire graph first, then include upstream dependencies by
     # walking backward through its dependency order.
