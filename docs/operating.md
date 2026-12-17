@@ -292,6 +292,12 @@ report. Deletion distinguishes newly removed work from already removed or kept
 work; interrupted deletion retains known removals and unconfirmed paths. Repeat
 the same deletion command only after investigating the error.
 
+For a Composite Task, `gwflow clean Pair` includes the whole subtree.
+Review each file under its ordinary owner and attempt. An eligible internal
+output can still be useful for a retry or a changed reader. The
+[output preview](reference.md#composite-cleanup-preview) shows which files
+qualify, while `--delete` preserves all installed results.
+
 When Slurm admitted a Task's jobs, cleanup and forced replacement check those
 Submissions with Slurm even if you select the local backend. A completion job
 can still be active after it installs the retained results. Wait for the job to

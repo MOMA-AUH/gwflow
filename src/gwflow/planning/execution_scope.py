@@ -83,12 +83,9 @@ def _validate_log_filenames(working_dir, workflow, scope):
                                     f"(filesystem limit {limit} bytes). Use a shorter " + " or ".join(names) + ".")
 
 
-def execution_scope(workflow, ctx, selectors, command, *, force=False):
+def validated_declarations(workflow, store):
     if workflow.targets.keys() != workflow._job_owners.keys():
         raise WorkflowError("Every computation target in gwflow.Workflow must belong to a registered Task")
-    store = Store.for_workflow(workflow)
-    if command == "run":
-        store.check_scheduler_directory(ctx.working_dir)
     declared = workflow_declarations(workflow, store)
     order = ordered_tasks(declared)
     if workflow._has_composites:
@@ -100,6 +97,14 @@ def execution_scope(workflow, ctx, selectors, command, *, force=False):
         for path in sorted(paths):
             external_files.validate_location(path, Path(os.path.realpath(path)), store.locations)
         store.validate_result_ownership(workflow._result_dirs)
+    return declared, order
+
+
+def execution_scope(workflow, ctx, selectors, command, *, force=False):
+    store = Store.for_workflow(workflow)
+    if command == "run":
+        store.check_scheduler_directory(ctx.working_dir)
+    declared, order = validated_declarations(workflow, store)
     selected_names = task_selection(declared, selectors)
     scope = set(selected_names)
     # Validate the entire graph first, then include upstream dependencies by

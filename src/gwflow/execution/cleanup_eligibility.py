@@ -2,13 +2,55 @@
 
 from contextlib import nullcontext
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from gwf.backends.exceptions import BackendError
 from gwf.exceptions import WorkflowError
 
 from gwflow.backends.factory import create_backend
+from gwflow.planning.execution_scope import validated_declarations
+from gwflow.planning.plan import TaskObservation
+from gwflow.planning.selection import task_selection
 from gwflow.storage import owned_files
 from gwflow.submissions import activity_checks
+
+
+@dataclass
+class CleanupInventory:
+    """Keep the full recorded history available when inspecting a selected subtree."""
+
+    tasks: dict[str, TaskObservation]
+    history: dict[tuple[str, str], dict]
+
+    @classmethod
+    def for_workflow(cls, workflow, store):
+        declared, _ = validated_declarations(workflow, store)
+        tasks = {}
+        for name, (structure, commands) in declared.items():
+            attempt = store.current(name, workflow._result_dirs.get(name))
+            tasks[name] = TaskObservation(name, "recorded", "", structure, commands, attempt)
+        history = {(a["task"], a["attempt"]): a for a in store.recorded_attempts()}
+        return cls(tasks, history)
+
+    def select(self, selectors, attempt_ids):
+        if attempt_ids:
+            unknown = set(attempt_ids) - {identifier for _, identifier in self.history}
+            if unknown:
+                raise WorkflowError("Unknown attempts for --attempt: " + ", ".join(sorted(unknown)))
+            return set(), [a for (_, identifier), a in self.history.items() if identifier in attempt_ids]
+        known = set(self.tasks) | {name for name, _ in self.history}
+        selected = task_selection(known, selectors)
+        if selected != known:
+            prefixes = tuple(name + "/" for name in selected)
+            selected.update(name for name in known - selected if name.startswith(prefixes))
+        return selected, [a for (name, _), a in self.history.items() if name in selected]
+
+
+@dataclass
+class OutputObservation:
+    path: Path
+    action: str
+    reason: str
 
 
 @dataclass
@@ -21,6 +63,7 @@ class CleanupObservation:
     paths_error: str = ""
     removed_paths: list[str] = field(default_factory=list)
     removing_path: str | None = None
+    outputs: list[OutputObservation] = field(default_factory=list)
 
     @property
     def outcome(self):

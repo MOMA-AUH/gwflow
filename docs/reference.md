@@ -237,7 +237,9 @@ Use `gwflow run Pair --force` to refresh Pair and every descendant, or
 preview the full scope and proposed result removals. Only ordinary producers
 own results, so the shared directory prefix stays in place.
 
-Cleanup in workflows with composites is unavailable.
+Use [`gwflow wait Pair`](#waiting-for-completion) to follow the selected
+attempts through Completion. Use [`gwflow clean Pair`](#cleanup) to preview
+the subtree's work and child-owned files.
 The `logs`, `cancel` and `recover` commands also recognize qualified children.
 
 Each registration takes the same optional `alias`, `key` and relative
@@ -1964,6 +1966,37 @@ gwflow clean 'sample_*'
 gwflow clean A --plain
 gwflow clean A B --delete
 ```
+
+### Composite cleanup preview
+
+Selecting a Composite Task includes its descendants. Selecting a child
+includes only its own subtree. For example, `gwflow clean Pair/Join` inspects
+Join alone, even when it reads files from Left and Right. A quoted glob such
+as `'Pair/*'` matches descendants at every depth. The preview groups each
+installed path under its ordinary owner and attempt. Work and Retained
+outputs have separate eligibility counts.
+
+Suppose Inner exposes Left's text for Join to read in Pair. Pair exposes
+Join's summary as `report` and keeps the remaining files internal. After
+Pair succeeds and activity settles, `gwflow clean Pair` marks Left's text,
+Right's text and Join's diagnostics eligible. The summary stays protected.
+If any alias exposes Left's text through Pair to the Workflow, it stays
+protected too. A file kept private within Inner needs only Inner's Completion.
+
+Eligibility requires the current mappings, checked files and ownership,
+the exact child attempts and successful Completion including record
+compaction at the governing composite. An omitted owner or an older
+attempt cannot authorize removal. Preview checks producers and readers
+with their admitting schedulers, including queued jobs, earlier Submissions
+and omitted readers. Uncertain activity protects the affected file.
+A cancellation request alone cannot establish inactivity.
+
+Preview neither submits jobs nor acquires images. A missing required image
+can prevent validation. **Output eligibility is for inspection only.**
+`--delete` still removes only eligible work and transfer staging, and
+`--attempt` always selects work and staging alone.
+
+### Work cleanup
 
 Default cleanup removes only current completed work whose retained results still
 match checked Completion and whose jobs are inactive. Failed, partial, superseded,

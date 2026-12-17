@@ -449,9 +449,20 @@ class Store:
         return producer
 
     def retained_path(self, attempt, reference):
+        producer, output = self.retained_output(attempt, reference)
+        return self.result_dir(producer) / producer["structure"]["retained"][output]["path"]
+
+    def retained_output(self, attempt, reference, *, history=None):
+        """Resolve through the reader's exact bindings, optionally including old mappings."""
         reader = attempt
         while True:
-            attempt = self.producer_attempt(attempt, reference["task"])
+            name = reference["task"]
+            if history is None:
+                attempt = self.producer_attempt(attempt, name)
+            else:
+                attempt = history.get((name, attempt["producers"][name]))
+                if attempt is None:
+                    raise WorkflowError(f"Missing recorded producer attempt for {name}")
             if reader["producers"].get(attempt["task"]) != attempt["attempt"]:
                 raise WorkflowError("Exposed producer no longer matches the reader's bound attempt")
             structure = attempt["structure"]
@@ -459,7 +470,7 @@ class Store:
             if source is None:
                 raise WorkflowError("Producer does not declare the selected retained output")
             if not is_composite(structure):
-                return self.result_dir(attempt) / source["path"]
+                return attempt, reference["output"]
             reference = source
 
     def input_paths(self, attempt):
