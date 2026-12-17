@@ -68,7 +68,9 @@ def remove(store, observation, ctx):
                 publish()
         publish("removed")
         store.records(attempt).recover_publications()
-        observation.action, observation.reason = "removed", "removed owned disposable work; results and bookkeeping preserved"
+        observation.action = "removed"
+        observation.reason = ("removed owned disposable work, public results and bookkeeping preserved" if observation.outputs
+                              else "removed owned disposable work; results and bookkeeping preserved")
         return observation
     except BaseException as error:
         observation.action, observation.reason = "failed", str(error) or type(error).__name__

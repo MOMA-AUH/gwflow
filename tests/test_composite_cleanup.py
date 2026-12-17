@@ -1,9 +1,11 @@
-"""Per-output cleanup previews through installed commands and managed workers."""
+"""Per-output cleanup through installed commands and managed workers."""
 
 import json
 import os
 import shlex
 import shutil
+import subprocess
+import sys
 
 from gwf.backends.local import Client, get_socket_path
 
@@ -52,10 +54,10 @@ gwf.task(Pair("input.txt"))
             self.assertEqual(client.status(), jobs)
         self.assertIn("No files removed", preview)
         self.assertIn("Work cleanup preview — 5 eligible", preview)
-        self.assertIn("Retained outputs — 3 eligible, 1 kept", preview)
+        self.assertIn("Retained outputs — 1 eligible, 3 kept", preview)
         for owner, path, reason in (
-                ("Pair/Inner/Left.v1__A__B", self.left, "Eligible — internal to Pair"),
-                ("Pair/Right", self.right, "Eligible — internal to Pair"),
+                ("Pair/Inner/Left.v1__A__B", self.left, "Kept — consumed by Pair/Join"),
+                ("Pair/Right", self.right, "Kept — consumed by Pair/Join"),
                 ("Pair/Join", self.diagnostics, "Eligible — internal to Pair"),
                 ("Pair/Join", self.summary, "Kept — exposed to the Workflow")):
             section = preview.split(f"Task {owner}\n")[1].split("\nTask ")[0]
@@ -67,6 +69,348 @@ gwf.task(Pair("input.txt"))
         self.assertNotIn(str(unrelated), preview)
         self.assertEqual(before, self.snapshot())
         self.assertEqual(self.task_attempts(), attempts)
+
+    def test_delete_unused_output_once_and_reuse_summary_for_new_outside(self):
+        trace = self.work / "trace"
+        self.library.write_text(self.library.read_text().replace(
+            "cat {a}", f"echo Join >> {shlex.quote(str(trace))}; cat {{a}}"))
+        self.run_complete()
+        history = self.cli("logs", "Pair/Join", "--history", "--details")
+        attempts = self.task_attempts()
+        unrelated = self.results / "notes"
+        unrelated.write_text("keep")
+        summary = self.summary.stat().st_ino
+        self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
+        receipt = self.cli("clean", "Pair", "--delete")
+        self.assertIn(f"Output {self.diagnostics}: Removed", receipt)
+        self.assertIn("public results and bookkeeping preserved", receipt)
+        self.assertFalse(self.diagnostics.exists())
+        self.assertIn(f"Output {self.summary}: Kept", receipt)
+        for path in (self.left, self.right):
+            self.assertIn(f"Output {path}: Kept — consumed by Pair/Join", receipt)
+        repeated = self.cli("clean", "Pair/Join", "--delete")
+        self.assertIn(f"Output {self.diagnostics}: Already removed", repeated)
+        self.assertIn("No files removed", repeated)
+        self.assertNoSubmissions(self.cli("run"))
+        self.cli("wait", "Pair", "--timeout", "10")
+        self.assertEqual(self.task_attempts(), attempts)
+        self.assertEqual(self.cli("logs", "Pair/Join", "--history", "--details"), history)
+        self.workflow.write_text(self.workflow.read_text().replace("gwf.task(", "pair = gwf.task(") + """
+from library import Left
+gwf.task(Left(pair.outputs["report"]), alias="Outside")
+""")
+        self.assertIn("Submitted 3 jobs", self.run_complete("Outside"))
+        self.assertEqual((self.work / "results/Outside/value.txt").read_text(), "hello\nextra\n")
+        self.assertEqual(self.summary.stat().st_ino, summary)
+        self.assertEqual(trace.read_text(), "Join\n")
+        self.assertEqual(self.left.read_text(), (self.work / "input.txt").read_text())
+        self.assertEqual(self.right.read_text(), (self.work / "extra.txt").read_text())
+        self.assertEqual(unrelated.read_text(), "keep")
+        self.assertFalse(self.diagnostics.exists())
+
+    def test_selecting_one_join_leaves_another_instance_untouched(self):
+        self.workflow.write_text(self.workflow.read_text().split("gwf.task(")[0] + '''
+for key in ("A", "B"):
+    gwf.task(Pair("input.txt"), key=key)
+''')
+        self.run_complete()
+
+        def attempts():
+            return {row["name"]: row["attempt_id"] for row in json.loads(
+                self.cli_result("status", "--json", "--details", "*").stdout)["tasks"]}
+
+        before = attempts()
+        untouched = self.work / "results/Pair__B"
+        files = {path: path.read_bytes() for path in untouched.rglob("*") if path.is_file()}
+        owner = "Pair__A/Join"
+        self.cli("clean", "--attempt", before[owner], "--delete")
+        selected = self.work / "results/Pair__A/Join/diagnostics.txt"
+        self.assertTrue(selected.exists())
+        receipt = self.cli("clean", owner, "--delete")
+        self.assertNotIn("Pair__B", receipt)
+        self.assertIn(f"Output {selected}: Removed", receipt)
+        self.assertNotIn("No files removed", receipt)
+        self.assertFalse(selected.exists())
+        self.assertEqual({path: path.read_bytes() for path in untouched.rglob("*") if path.is_file()}, files)
+        self.assertEqual(before, attempts())
+        self.assertNoSubmissions(self.cli("run"))
+
+    def cleanup_command(self, phase):
+        return [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), phase, "Pair/Join",
+                "clean", "Pair/Join", "--delete"]
+
+    def interrupt_cleanup(self, phase, expected):
+        result = subprocess.run(self.cleanup_command(phase), cwd=self.work, text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def during_cleanup(self, change, *, env=None, phase="gate_output_intent"):
+        with subprocess.Popen(self.cleanup_command(phase), cwd=self.work, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as process:
+            try:
+                self.wait_for((self.work / "output-held").exists)
+                change()
+            finally:
+                (self.work / "output-release").touch()
+            stdout, stderr = process.communicate(timeout=30)
+        return process.returncode, stdout + stderr
+
+    def public_mapping(self):
+        mapping = self.work / "published.txt"
+        mapping.write_text("summary")
+        (self.work / "settings.py").write_text(
+            "from pathlib import Path\npublished = Path(__file__).with_name('published.txt').read_text()\n")
+        self.library.write_text("import settings\n" + self.library.read_text().replace(
+            'source=join.outputs["summary"]', 'source=join.outputs[settings.published]'))
+        return mapping
+
+    def test_late_exposure_stops_deletion_before_file_or_work_removal(self):
+        mapping = self.public_mapping()
+        self.run_complete()
+        code, receipt = self.during_cleanup(lambda: mapping.write_text("diagnostics"))
+        self.assertNotEqual(code, 0, receipt)
+        self.assertIn("declarations changed", receipt)
+        self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        preview = self.cli("clean", "Pair/Join")
+        self.assertIn("Work cleanup preview — 1 eligible", preview)
+        self.assertIn(f"Output {self.diagnostics}: Kept — exposed", preview)
+        self.assertNotIn("Eligible — internal", preview)
+        mapping.write_text("summary")
+        self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete"))
+
+    def test_edited_mapping_during_last_slurm_query_preserves_detached_bytes(self):
+        mapping = self.public_mapping()
+        env = self.slurm_environment()
+        self.cli("-b", "slurm", "run", env=env)
+        self.finish()
+        wrapper = self.work / "accounting" / "sacct"
+        wrapper.parent.mkdir()
+        original = shlex.quote(shutil.which("sacct", path=env["PATH"]))
+        wrapper.write_text(f'#!/bin/sh\ncd {shlex.quote(str(self.work))} || exit 1\n'
+                           'if ! test -f results/Pair/Join/diagnostics.txt; then printf diagnostics > published.txt; fi\n'
+                           f'exec {original} "$@"\n')
+        wrapper.chmod(0o700)
+        env["PATH"] = str(wrapper.parent) + os.pathsep + env["PATH"]
+        receipt = self.cli("clean", "Pair/Join", "--delete", env=env, success=False)
+        self.assertIn("declarations changed", receipt)
+        self.assertEqual(mapping.read_text(), "diagnostics")
+        self.assertIn("12 summary\n", [path.read_text() for path in self.summary.parent.iterdir()])
+        wrapper.unlink()
+        mapping.write_text("summary")
+        self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete", env=env))
+
+    def test_slurm_activity_after_intent_or_detachment_protects_the_bytes(self):
+        env = self.slurm_environment()
+        self.cli("-b", "slurm", "run", env=env)
+        self.finish()
+        jobs = self.submissions()
+        join = next(job for job in jobs if "__combine__" in job["name"])
+        overrides = self.work / "slurm-observations.json"
+
+        def late_activity():
+            overrides.write_text(json.dumps({"squeue": {join["id"]: {"state": "RUNNING"}}}))
+
+        code, receipt = self.during_cleanup(late_activity, env=env)
+        self.assertEqual(code, 0, receipt)
+        self.assertIn(f"Output {self.diagnostics}: Kept — active producer Pair/Join", receipt)
+        self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
+        for marker in (overrides, self.work / "output-held", self.work / "output-release"):
+            marker.unlink()
+        code, receipt = self.during_cleanup(late_activity, phase="gate_detached", env=env)
+        self.assertNotEqual(code, 0, receipt)
+        self.assertIn(f"Output {self.diagnostics}: Uncertain", receipt)
+        self.assertIn(join["name"], receipt)
+        self.assertIn("12 summary\n", [path.read_text() for path in self.summary.parent.iterdir()])
+        overrides.unlink()
+        self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete", env=env))
+        self.assertEqual(list(self.summary.parent.iterdir()), [self.summary])
+        self.assertNoSubmissions(self.cli("run", env=env))
+        self.assertEqual(self.submissions(), jobs)
+
+    def test_partial_cleanup_reports_uncertainty_and_preserves_checked_work(self):
+        self.run_complete()
+        receipt = self.interrupt_cleanup("output_error_after_unlink", 1)
+        self.assertIn(f"Output {self.diagnostics}: Uncertain", receipt)
+        self.assertNotIn("No files removed", receipt)
+        self.assertFalse(self.diagnostics.exists())
+        self.assertIn("Work cleanup preview — 1 eligible", self.cli("clean", "Pair/Join"))
+        self.assertIn("Already removed", self.cli("clean", "Pair/Join", "--delete"))
+        self.assertNoSubmissions(self.cli("run"))
+
+    def test_interruption_between_outputs_and_before_work_intent_preserves_reuse(self):
+        source = self.library.read_text().replace('outputs=["summary", "diagnostics"]',
+                                                  'outputs=["summary", "diagnostics", "unused"]')
+        self.library.write_text(source.replace('wc -c summary > diagnostics', 'wc -c summary > diagnostics; echo yes > unused'))
+        self.run_complete()
+        unused = self.summary.with_name("unused.txt")
+        work = self.work / "work"
+        before = {path: path.read_bytes() for path in work.rglob("*") if path.is_file()}
+        attempts = self.task_attempts()
+        history = self.cli("logs", "Pair/Join", "--history", "--details")
+        metadata = self.work / ".gwf/gwflow"
+        count = len(list(metadata.rglob("*")))
+        self.interrupt_cleanup("between_outputs", 131)
+        self.assertFalse(self.diagnostics.exists())
+        self.assertEqual(unused.read_text(), "yes\n")
+        self.assertNoSubmissions(self.cli("run"))
+        preview = self.cli("clean", "Pair/Join")
+        self.assertIn(f"Output {self.diagnostics}: Already removed", preview)
+        self.assertIn(f"Output {unused}: Eligible", preview)
+        self.interrupt_cleanup("compacted_cleanup_before_intent", 114)
+        self.assertFalse(unused.exists())
+        self.assertEqual({path: path.read_bytes() for path in work.rglob("*") if path.is_file()}, before)
+        self.assertEqual(self.task_attempts(), attempts)
+        self.assertNoSubmissions(self.cli("run"))
+        for _ in range(2):
+            receipt = self.cli("clean", "Pair/Join", "--delete")
+            self.assertIn("Retained outputs — 2 already removed, 1 kept", receipt)
+            self.assertLessEqual(len(list(metadata.rglob("*"))), count)
+        self.assertEqual(history, self.cli("logs", "Pair/Join", "--history", "--details"))
+        self.assertNoSubmissions(self.cli("run"))
+
+    def test_interrupt_after_unlink_can_confirm_removal_without_recomputing(self):
+        self.run_complete()
+        history = self.cli("logs", "Pair/Join", "--history", "--details")
+        self.interrupt_cleanup("during_removal", 94)
+        self.assertFalse(self.diagnostics.exists())
+        self.assertIn(f"Output {self.diagnostics}: Uncertain", self.cli("clean", "Pair/Join"))
+        receipt = self.cli("clean", "Pair/Join", "--delete")
+        self.assertIn(f"Output {self.diagnostics}: Already removed", receipt)
+        self.assertIn("Removed", receipt)
+        self.assertEqual(self.cli("logs", "Pair/Join", "--history", "--details"), history)
+        self.assertNoSubmissions(self.cli("run"))
+        self.assertEqual(list(self.summary.parent.iterdir()), [self.summary])
+
+    def test_completed_unlink_can_be_confirmed_after_the_missing_file_becomes_public(self):
+        self.run_complete()
+        self.interrupt_cleanup("during_removal", 94)
+        self.library.write_text(self.library.read_text().replace(
+            'source=join.outputs["summary"]', 'source=join.outputs["diagnostics"]'))
+        receipt = self.cli("clean", "Pair/Join", "--delete")
+        self.assertIn(f"Output {self.diagnostics}: Already removed", receipt)
+        self.assertIn(f"Output {self.summary}: Kept", receipt)
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.assertIn("Submitted 3 jobs", self.run_complete("Pair/Join", "--force"))
+        self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
+
+    def test_interrupted_intent_never_adopts_an_absence_link_or_recreated_output(self):
+        self.run_complete()
+        self.interrupt_cleanup("output_intent", 130)
+        original = self.work / "saved.txt"
+        self.diagnostics.rename(original)
+        for scenario in ("missing", "link", "copy"):
+            with self.subTest(scenario=scenario):
+                if scenario == "link":
+                    self.diagnostics.symlink_to(original)
+                elif scenario == "copy":
+                    self.diagnostics.unlink()
+                    shutil.copy2(original, self.diagnostics)
+                receipt = self.cli("clean", "Pair/Join", "--delete", success=False)
+                self.assertIn(f"Output {self.diagnostics}: Uncertain", receipt)
+                self.assertIn("output cleanup", self.cli("run", "Pair/Join", "--force", success=False))
+                self.assertEqual(self.diagnostics.is_symlink(), scenario == "link")
+                if scenario != "missing":
+                    self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
+                self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+                self.assertEqual(original.read_text(), "12 summary\n")
+
+    def test_interrupted_unverified_rename_cannot_authorize_deleting_changed_bytes(self):
+        self.run_complete()
+        self.interrupt_cleanup("output_after_rename", 132)
+        self.assertFalse(self.diagnostics.exists())
+        remaining, = set(self.summary.parent.iterdir()) - {self.summary}
+        self.assertEqual(remaining.read_text(), "12 summary\n")
+        previous = remaining.stat()
+        remaining.write_text("00 changed\n")
+        os.utime(remaining, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        refused = self.cli("clean", "Pair/Join", "--delete", success=False)
+        self.assertIn(f"Output {self.diagnostics}: Uncertain", refused)
+        self.assertNoSubmissions(self.cli("run", "Pair/Join", success=False))
+        self.assertEqual(remaining.read_text(), "00 changed\n")
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+
+    def test_promoted_or_newly_consumed_cleaned_output_blocks_new_jobs(self):
+        source = self.library.read_text()
+        self.run_complete()
+        self.cli("clean", "Pair/Join", "--delete")
+        for declaration in (
+                'task.retain("other", source=join.outputs["diagnostics"])',
+                'task.task(Left(join.outputs["diagnostics"]), alias="Late")'):
+            with self.subTest(declaration=declaration):
+                self.library.write_text(source.replace('    task.retain("report",', f'    {declaration}\n    task.retain("report",'))
+                preview = self.cli("run", "Pair", "--dry-run", success=False)
+                self.assertIn("cleaned output", preview)
+                rejected = self.cli("run", "Pair", success=False)
+                self.assertNoSubmissions(rejected)
+                self.assertFalse(self.diagnostics.exists())
+                self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.library.write_text(source)
+        self.assertNoSubmissions(self.cli("run"))
+
+    def test_unrecorded_loss_and_same_metadata_substitution_keep_repair_sources(self):
+        self.run_complete()
+        original = self.work / "saved.txt"
+        self.diagnostics.rename(original)
+        for scenario in ("missing", "replacement"):
+            with self.subTest(scenario=scenario):
+                if scenario == "replacement":
+                    self.diagnostics.write_text("00 changed\n")
+                    shutil.copystat(original, self.diagnostics)
+                receipt = self.cli("clean", "Pair/Join", "--delete")
+                self.assertIn("keep work for retry or repair", receipt)
+                self.assertIn(f"Output {self.diagnostics}: Kept", receipt)
+                self.assertRegex(self.cli("run", "Pair/Join", "--dry-run"), r"Task Pair/Join\s+Repair\s+")
+        self.assertEqual(self.diagnostics.read_text(), "00 changed\n")
+
+    def test_interrupted_intent_never_follows_a_fresh_join_or_bypasses_a_late_reader(self):
+        self.run_complete()
+        prior = self.task_attempts()["Pair/Join"]
+        self.interrupt_cleanup("output_intent", 130)
+        self.assertIn(f"Output {self.diagnostics}: Eligible", self.cli("clean", "Pair/Join"))
+        self.run_complete("Pair/Join", "--force")
+        current = self.task_attempts()["Pair/Join"]
+        self.assertNotEqual(prior, current)
+        receipt = self.cli("clean", "Pair/Join", "--delete")
+        self.assertIn(f"Output {self.diagnostics}: Kept — superseded attempt", receipt)
+        self.assertIn(f"Output {self.diagnostics}: Kept — Pair", receipt)
+        self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
+        self.run_complete("Pair")
+        self.assertIn(f"Output {self.diagnostics}: Eligible", self.cli("clean", "Pair/Join"))
+        self.library.write_text(self.library.read_text().replace('    task.retain("report",', '''
+    task.task(Left(join.outputs["diagnostics"]), alias="Late")
+    task.retain("report",'''))
+        self.assertIn(f"Output {self.diagnostics}: Kept — Pair", self.cli("clean", "Pair/Join", "--delete"))
+        self.assertIn("Submitted 5 jobs", self.run_complete("Pair"))
+        self.assertEqual((self.results / "Late/value.txt").read_text(), "12 summary\n")
+        receipt = self.cli("clean", "Pair/Join", "--delete")
+        self.assertIn(f"Output {self.diagnostics}: Kept — consumed by Pair/Late", receipt)
+        self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
+        self.assertEqual(self.task_attempts()["Pair/Join"], current)
+        history = self.cli("logs", "Pair/Join", "--history", "--details")
+        for attempt in (prior, current):
+            self.assertIn(attempt, history)
+        self.assertNoSubmissions(self.cli("run"))
+
+    def test_recreated_diagnostics_after_confirmed_deletion_are_never_adopted(self):
+        self.run_complete()
+        self.cli("clean", "Pair", "--delete")
+        self.diagnostics.write_text("recreated")
+        repeated = self.cli("clean", "Pair/Join", "--delete", success=False)
+        self.assertIn(f"Output {self.diagnostics}: Uncertain", repeated)
+        self.assertIn("recreated", repeated)
+        self.assertNoSubmissions(self.cli("run", success=False))
+        self.assertEqual(self.diagnostics.read_text(), "recreated")
+
+    def test_loss_of_the_entire_result_directory_after_cleanup_requires_a_fresh_join(self):
+        self.run_complete()
+        original = self.task_attempts()["Pair/Join"]
+        self.cli("clean", "Pair/Join", "--delete")
+        self.summary.parent.rename(self.work / "displaced")
+        self.assertIn("Submitted 3 jobs", self.run_complete("Pair/Join"))
+        self.assertNotEqual(self.task_attempts()["Pair/Join"], original)
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
 
     def test_inner_completion_cannot_release_left_until_join_succeeds(self):
         hold, fail, started = self.work / "hold", self.work / "fail", self.work / "started"
@@ -97,7 +441,7 @@ gwf.task(Pair("input.txt"))
         self.assertEqual(self.summary.read_text(), "hello\nextra\n")
         retried = self.cli("clean", "Pair/Inner")
         self.assertIn("work already removed", retried)
-        self.assertIn(f"Output {self.left}: Eligible — internal to Pair", retried)
+        self.assertIn(f"Output {self.left}: Kept — consumed by Pair/Join", retried)
 
     def test_changed_mapping_needs_new_completion_and_any_public_alias_protects_left(self):
         source = self.library.read_text().replace(
@@ -202,7 +546,13 @@ gwf.task(Left(pair.outputs["report"]), alias="Outside")
             self.assertEqual(self.snapshot(), before)
         overrides.unlink()
         inactive = self.cli("clean", "Pair/Join", env=env)
-        self.assertIn(f"Output {self.summary}: Eligible — internal to Pair", inactive)
+        self.assertIn(f"Output {self.summary}: Kept — consumed by Outside", inactive)
+        overrides.write_text(json.dumps({"squeue": {previous["id"]: {"state": "PENDING"}}}))
+        deleted = self.cli("clean", "Pair/Join", "--delete", env=env)
+        self.assertIn(f"Output {self.summary}: Kept — active reader Outside", deleted)
+        self.assertIn(f"Output {self.diagnostics}: Removed", deleted)
+        self.assertFalse(self.diagnostics.exists())
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
 
     def test_activity_and_failed_completion_override_installed_results(self):
         env = self.slurm_environment()
@@ -226,7 +576,7 @@ gwf.task(Left(pair.outputs["report"]), alias="Outside")
         overrides.unlink()
         self.assertIn(f"Output {self.diagnostics}: Eligible", self.cli("clean", "Pair/Join", env=env))
 
-    def test_preview_never_acquires_images_and_delete_preserves_all_installed_outputs(self):
+    def test_preview_never_acquires_images_and_delete_preserves_images_and_used_outputs(self):
         self.use_apptainer_fixture()
         self.library.write_text(self.library.read_text().replace(
             'outputs=["summary", "diagnostics"]',
@@ -243,12 +593,13 @@ gwf.task(Left(pair.outputs["report"]), alias="Outside")
         self.finish()
         image, = (path for path in cache.rglob("*") if path.is_file() and path.read_bytes() == b"fixture image\n")
         trace = calls.read_bytes()
-        installed = {path: path.read_bytes() for path in (self.left, self.right, self.summary, self.diagnostics)}
+        installed = {path: path.read_bytes() for path in (self.left, self.right, self.summary, image)}
         preview = self.cli("clean", "Pair", env=env)
-        self.assertIn("Output eligibility is preview only", preview)
+        self.assertIn("--delete also removes eligible unused Internal Retained outputs", preview)
         self.assertIn(f"Output {self.diagnostics}: Eligible", preview)
         removed = self.cli("clean", "Pair", "--delete", env=env)
         self.assertIn("Removed", removed)
+        self.assertFalse(self.diagnostics.exists())
         self.assertEqual({path: path.read_bytes() for path in installed}, installed)
         self.assertNoSubmissions(self.cli("run", env=env))
         image.unlink()

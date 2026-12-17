@@ -5,6 +5,7 @@ from pathlib import Path
 
 from gwf.exceptions import WorkflowError
 
+from gwflow.attempts import output_cleanup
 from gwflow.attempts.validation import valid_metadata
 from gwflow.storage import owned_files
 
@@ -34,6 +35,8 @@ def read_manifest(store, attempt, sources, record):
 def matches_manifest(root, manifest):
     return (owned_files.same_directory(owned_files.identity(root), manifest["staged_identity"])
             and owned_files.file_set(root) == set(manifest["outputs"])
+            and ("files" not in manifest or output_cleanup.valid_files(manifest)
+                 and all(output_cleanup.identity(root / path) == item for path, item in manifest["files"].items()))
             and owned_files.metadata(root, manifest["outputs"]) == manifest["outputs"])
 
 

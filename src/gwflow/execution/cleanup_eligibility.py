@@ -51,6 +51,7 @@ class OutputObservation:
     path: Path
     action: str
     reason: str
+    resume: str | None = None
 
 
 @dataclass

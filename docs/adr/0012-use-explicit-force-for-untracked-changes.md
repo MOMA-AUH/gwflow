@@ -8,8 +8,8 @@ accepting that operators must identify and force affected Tasks after untracked
 changes. Command tracking remains mandatory as decided in
 [ADR 0011](0011-track-command-changes-by-default.md).
 
-Cleanup retains its existing meaning: `gwflow clean TASK --delete` removes
-eligible disposable work while preserving retained results and Reuse evidence.
+`gwflow clean TASK --delete` removes eligible disposable work while preserving
+public results and Reuse evidence.
 
 The [composite cleanup preview](0007-give-managed-workflows-a-dedicated-cli.md)
 extends eligibility only to Internal Retained outputs. A retained file can
@@ -19,6 +19,13 @@ every ordinary top-level result. Otherwise require successful Completion of
 the first enclosing composite that keeps it internal, with the current
 mapping, exact child attempts and checked installation. The owner and every
 recorded reader must be inactive. Preview grants no deletion authority.
+
+For now, any recorded consumption of the file from this producer attempt
+protects it even after the reader finishes. Explicit deletion records intent
+per file, rechecks eligibility and verifies removal against the exact
+installation. Only verified cleanup permits Reuse with the file absent.
+The cleanup record stays with the installation when the Task is replaced.
+Work cleanup alone never explains an absent Retained output.
 
 Force retains its activity and ownership checks, removes the selected Task's
 previous results before replacement submission, and does not automatically select

@@ -1,0 +1,125 @@
+"""Operation-scoped evidence for individual child-owned files."""
+
+import os
+import stat
+
+from gwf.exceptions import WorkflowError
+
+from gwflow.attempts.identifiers import valid_identifier
+from gwflow.storage import owned_files
+
+
+def identity(path):
+    """Include the parent for nested destinations. Device numbers are host-local."""
+    with owned_files.directory(path.parent) as parent:
+        return identity_at(parent, path)
+
+
+def identity_at(parent, path):
+    info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise WorkflowError(f"Expected a single regular installed file: {path}")
+    return {"inode": info.st_ino, "ctime_ns": info.st_ctime_ns, "parent": os.fstat(parent).st_ino,
+            "size": info.st_size, "mtime_ns": info.st_mtime_ns}
+
+
+def valid_files(manifest):
+    files = manifest["files"]
+    return (valid_identifier(manifest.get("copy")) and isinstance(files, dict)
+            and files.keys() == manifest["outputs"].keys()
+            and all(isinstance(item, dict) and set(item) == {"inode", "ctime_ns", "parent", "size", "mtime_ns"}
+                    and all(type(value) is int for value in item.values())
+                    and all(item[key] == manifest["outputs"][path][key] for key in ("size", "mtime_ns"))
+                    for path, item in files.items()))
+
+
+class InstallationCleanup:
+    """Bind all cleanup progress to one selected attempt and its exact transfer."""
+
+    def __init__(self, store, attempt, manifest):
+        self.store = store
+        self.attempt = attempt
+        self.manifest = manifest
+        self.directory = store.result_dir(attempt)
+        self.files = self._progress()
+
+    def _progress(self):
+        store, attempt, manifest = self.store, self.attempt, self.manifest
+        if not store.exists(attempt, "output-cleanup.json"):
+            return {}
+        if (not manifest or "files" not in manifest
+                or owned_files.exists(self.directory) and not owned_files.same_directory(
+                    owned_files.identity(self.directory), manifest["staged_identity"])):
+            raise WorkflowError("Missing installation evidence for output cleanup")
+        record = store.read(attempt, "output-cleanup.json", "output-cleanup",
+                            operation=attempt["operation"], copy=manifest["copy"],
+                            installation=manifest["staged_identity"])
+        if not record or not isinstance(record.get("files"), dict):
+            raise WorkflowError("Invalid output cleanup evidence for this installation")
+        for path, entry in record["files"].items():
+            if (path not in manifest["outputs"] or not isinstance(entry, dict)
+                    or not valid_identifier(entry.get("token")) or entry.get("state") not in ("intent", "detached", "removed")
+                    or not isinstance(entry.get("identity"), dict) or entry["identity"] != manifest["files"].get(path)
+                    or entry["state"] != "intent" and type(entry.get("detached_ctime_ns")) is not int):
+                raise WorkflowError("Invalid per-file output cleanup evidence")
+        return record["files"]
+
+    def removed(self):
+        return {path for path, entry in self.files.items() if detached(self.directory / path, entry)}
+
+    def publish(self):
+        self.store.publish(self.attempt, "output-cleanup.json", "output-cleanup",
+                           operation=self.attempt["operation"], copy=self.manifest["copy"],
+                           installation=self.manifest["staged_identity"], files=self.files)
+
+    def verify(self):
+        store, attempt = self.store, self.attempt
+        if (owned_files.read_json(store.owner_path) != store.owner
+                or store.current(attempt["task"], attempt["result_dir"]) != attempt
+                or store.completion_manifest(attempt) != self.manifest
+                or not owned_files.exists(self.directory)
+                or self._progress() != self.files):
+            raise WorkflowError(f"Installation or cleanup evidence changed before removal: {self.directory}")
+
+
+def temporary(path, entry):
+    return path.with_name(".gwflow-clean-" + entry["token"])
+
+
+def detached(path, entry):
+    """Absence requires proof of a checked rename, never just a deletion intent."""
+    expected = entry["identity"]
+    if owned_files.identity(path.parent)["inode"] != expected["parent"]:
+        raise WorkflowError(f"Output directory changed during cleanup: {path}")
+    staged = temporary(path, entry)
+    if owned_files.exists(path):
+        if entry["state"] != "intent" or owned_files.exists(staged) or identity(path) != expected:
+            raise WorkflowError(f"Output changed or was recreated during cleanup: {path}")
+        return False
+    if entry["state"] == "intent":
+        # A rename changes ctime. Without a durably verified move we cannot
+        # distinguish it from a later edit or inode reuse under the private name.
+        raise WorkflowError(f"Missing output without verified removal: {path}")
+    if owned_files.exists(staged):
+        if (entry["state"] == "removed" or
+                identity(staged) != {**expected, "ctime_ns": entry["detached_ctime_ns"]}):
+            raise WorkflowError(f"Detached output changed during cleanup: {path}")
+    return True
+
+
+def check_replacement(store, attempt):
+    """A fresh attempt or Repair must not discard an unresolved installation."""
+    if "/" not in attempt["task"] or not store.exists(attempt, "output-cleanup.json"):
+        return
+    try:
+        cleanup = InstallationCleanup(store, attempt, store.completion_manifest(attempt))
+        if (not owned_files.exists(cleanup.directory)
+                and all(entry["state"] == "removed" for entry in cleanup.files.values())):
+            # Nothing to remove. Loss of the entire result set after confirmed
+            # cleanup still permits ordinary recovery without adopting any path.
+            return
+        for path in cleanup.removed():
+            if cleanup.files[path]["state"] != "removed":
+                raise WorkflowError("repeat clean --delete to finish removal")
+    except (WorkflowError, OSError) as error:
+        raise WorkflowError(f"Unresolved output cleanup for {attempt['task']}: {error}") from error

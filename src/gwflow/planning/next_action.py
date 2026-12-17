@@ -4,7 +4,7 @@ from gwf.backends import BackendStatus
 from gwf.exceptions import WorkflowError
 
 from gwflow.attempts import records as attempt_records
-from gwflow.attempts import result_recovery, submission_records
+from gwflow.attempts import output_cleanup, result_recovery, submission_records
 from gwflow.authoring.dependency_graph import (
     is_composite,
     ordered_targets,
@@ -266,9 +266,30 @@ def defer_observation(observation, producer):
     observation.reason_code = "upstream_recovery_pending"
 
 
+def _check_cleaned_inputs(store, observation, producers):
+    """Reuse of a child cannot promise bytes to a new reader or public alias."""
+    references = [value for value in observation.structure["inputs"] if isinstance(value, dict)]
+    if "/" not in observation.name and is_composite(observation.structure):
+        references.extend(observation.structure["retained"].values())
+    for reference in references:
+        while is_composite((producer := producers[reference["task"]]).structure):
+            reference = producer.structure["retained"][reference["output"]]
+        if "/" not in producer.name or producer.action != "reuse":
+            continue
+        path = producer.structure["retained"][reference["output"]]["path"]
+        attempt = producer.attempt
+        if not store.exists(attempt, "output-cleanup.json"):
+            continue
+        cleanup = output_cleanup.InstallationCleanup(store, attempt, store.completion_manifest(attempt))
+        if path in cleanup.removed():
+            raise WorkflowError(f"{observation.name} needs cleaned output {producer.name}.{reference['output']}. "
+                                f"Run {producer.name} with --force to restore it first.")
+
+
 def choose_action(store, observation, observations_by_name, backend, ctx, *, force, check_retry_eligibility):
     """Evaluate the selected attempt in precedence order, reading inputs only when needed."""
     attempt = observation.attempt
+    _check_cleaned_inputs(store, observation, observations_by_name)
     producers = [observations_by_name[name] for name in producer_names(observation.structure)]
     deferred = next((producer for producer in producers if producer.action == "deferred"), None)
     if attempt is None:

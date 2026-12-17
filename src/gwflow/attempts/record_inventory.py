@@ -19,6 +19,7 @@ _ROOT_RECORDS = {'attempt.json': 'attempt', 'initialization.json': 'initializati
 _GROUP_RECORDS = {
     'operations': {'staging.json': 'staging-directory', 'transfer.json': 'transfer',
                    'manifest.json': 'manifest', 'installed.json': 'installed',
+                   'output-cleanup.json': 'output-cleanup',
                    'completion.json': 'completion', 'repair.json': 'repair',
                    'installation.json': 'installation', 'compaction.json': 'compaction'},
     'executions': {'definition.json': 'execution', 'success.json': 'target-success'},

@@ -103,7 +103,7 @@ omitting colors while retaining formatted layout and bars. Plain and redirected
 reports remain undecorated, and redirected diagnostic logging must contain no
 color escapes, including at debug verbosity.
 
-Cleanup uses positional Task selectors in place of `--task` and applies only to matched Tasks, without adding upstream dependencies. `clean` previews by default; `--delete` removes work eligible under the managed cleanup rules, preserving retained results.
+Cleanup uses positional Task selectors in place of `--task` and applies only to matched Tasks, without adding upstream dependencies. `clean` previews by default. Only `--delete` authorizes removal.
 
 Cleanup matches Task names from both current declarations and recorded attempts, so removing a Task declaration does not hide its recorded work. A declared Task without recorded attempts matches successfully and reports no recorded work; a selector matching neither declarations nor records is unmatched. Run and status continue to select from the currently declared Tasks.
 
@@ -116,8 +116,10 @@ previews each ordinary child's Retained outputs separately from work and
 staging. An output can qualify only if its exposure stops inside a composite.
 [ADR 0012](0012-use-explicit-force-for-untracked-changes.md) describes the
 evidence required at that boundary. Selection never follows a dependency
-upstream. Explicit `--attempt` remains work-only. Until per-file deletion and
-recovery are supported, `--delete` preserves every installed output.
+upstream. Explicit `--attempt` remains work-only. With Task selectors or
+the default selection, `--delete` can also remove eligible unconsumed Internal
+Retained outputs. Each installed file has its own outcome, separate from work
+and transfer staging. Every result exposed to the Workflow stays protected.
 
 The v0.6.0 release also rewrites the README as a short, precise getting-started guide for the average user. It should explain gwflow's purpose briefly, give prerequisites and installation instructions, present one minimal runnable workflow with the backend or worker setup needed to execute it, and show everyday use of the lean CLI: previewing, running all or selected Tasks, checking status and logs, forcing a selected Task, and previewing or performing work cleanup. Explain Reuse and protection of retained results in plain language alongside those examples. Current usage examples must use `gwflow` and the agreed command interface; `--help` supplies the complete option reference.
 

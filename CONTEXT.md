@@ -110,7 +110,7 @@ A child's Retained output whose chain of exposures stops at an enclosing Composi
 A file used only within an ordinary Task that need not be retained after successful completion. It cannot supply a dependency of another Task. Its absence alone must not invalidate an otherwise reusable Task.
 
 **Reuse**:
-Accepting a completed Task without repeating computation while its tracked definition, inputs, producer attempts, and retained outputs remain valid. Reuse survives removal of internal intermediates.
+Accepting a completed Task without repeating computation while its tracked definition, inputs, producer attempts, and retained outputs remain valid. Reuse survives removal of internal intermediates. Confirmed cleanup of an unused Internal Retained output also preserves Reuse for that installation.
 
 **Repair**:
 Restoring missing or changed retained outputs from a Task's valid existing work without rerunning its computation.
