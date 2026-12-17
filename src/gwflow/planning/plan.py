@@ -27,6 +27,7 @@ class TaskObservation:
     observations_available: bool = False
     restart_required: bool = False
     repeated_jobs: set[str] = field(default_factory=set)
+    deferred_by: str | None = None
     input_changes: dict = field(default_factory=dict)
     reason_details: list[str] | None = None
     reason_code: str = "no_attempt"

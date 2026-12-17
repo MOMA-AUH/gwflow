@@ -12,7 +12,7 @@ from gwflow.attempts.identifiers import valid_identifier
 from gwflow.attempts.store import Store
 from gwflow.attempts.validation import execution_job_name
 from gwflow.authoring.declarations import workflow_declarations
-from gwflow.authoring.dependency_graph import is_composite, ordered_tasks, producer_names
+from gwflow.authoring.dependency_graph import ordered_tasks, producer_names
 from gwflow.authoring.names import public_job_name
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.inputs import external_files
@@ -83,7 +83,7 @@ def _validate_log_filenames(working_dir, workflow, scope):
                                     f"(filesystem limit {limit} bytes). Use a shorter " + " or ".join(names) + ".")
 
 
-def execution_scope(workflow, ctx, selectors, command):
+def execution_scope(workflow, ctx, selectors, command, *, force=False):
     if workflow.targets.keys() != workflow._job_owners.keys():
         raise WorkflowError("Every computation target in gwflow.Workflow must belong to a registered Task")
     store = Store.for_workflow(workflow)
@@ -106,9 +106,12 @@ def execution_scope(workflow, ctx, selectors, command):
     # walking backward through its dependency order.
     for name in reversed(order):
         if name in scope:
-            scope.update(producer_names(declared[name][0]))
-    if command == "status" and any(is_composite(declared[name][0]) for name in scope):
-        raise WorkflowError(f"Composite Tasks do not yet support {command}. Use gwflow run --dry-run")
+            structure = declared[name][0]
+            scope.update(producer_names(structure))
+            # Parents precede children in this walk. Only child membership
+            # propagates force, even when the subtree has other producers.
+            if force and name in selected_names:
+                selected_names.update(structure.get("children", ()))
     declarations = {name: declared[name] for name in order if name in scope}
     if command == "run":
         _validate_log_filenames(ctx.working_dir, workflow, declarations)

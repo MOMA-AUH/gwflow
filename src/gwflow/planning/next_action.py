@@ -259,8 +259,9 @@ def awaiting_producer_metadata(store, observation):
             and not store.compaction_succeeded(attempt))
 
 
-def defer_observation(observation):
+def defer_observation(observation, producer):
     observation.action = "deferred"
+    observation.deferred_by = producer.deferred_by or producer.name
     observation.reason = "producer results need recovery; a later invocation must replan input validity after restored metadata is available"
     observation.reason_code = "upstream_recovery_pending"
 
@@ -269,11 +270,11 @@ def choose_action(store, observation, observations_by_name, backend, ctx, *, for
     """Evaluate the selected attempt in precedence order, reading inputs only when needed."""
     attempt = observation.attempt
     producers = [observations_by_name[name] for name in producer_names(observation.structure)]
-    producer_deferred = any(producer.action == "deferred" for producer in producers)
+    deferred = next((producer for producer in producers if producer.action == "deferred"), None)
     if attempt is None:
-        if producer_deferred:
+        if deferred:
             observation.observations_available = True
-            defer_observation(observation)
+            defer_observation(observation, deferred)
         else:
             fresh_observation(store, observation, "no completed managed attempt", code="no_attempt")
         return
@@ -282,9 +283,9 @@ def choose_action(store, observation, observations_by_name, backend, ctx, *, for
     active = [item.submission for item in observation.submissions.values() if item.state == "active"]
     change = definition_change(store, observation, observations_by_name,
                                force_option="--force" if force else None, initializing=initializing)
-    if producer_deferred and not (change and active):
+    if deferred and not (change and active):
         observation.restart_required = change is not None
-        defer_observation(observation)
+        defer_observation(observation, deferred)
     elif change:
         code, reason = change
         fresh_observation(store, observation, reason, code=code)
@@ -344,9 +345,10 @@ def _check_activity(superseded, uncertain):
 def _resume_attempt(store, observation, producers, active):
     attempt = observation.attempt
     jobs = observation.submissions
-    if (not active and any(awaiting_producer_metadata(store, producer) for producer in producers)
-          and store.exists(attempt, "inputs.json")):
-        defer_observation(observation)
+    recovering = None if active else next(
+        (producer for producer in producers if awaiting_producer_metadata(store, producer)), None)
+    if recovering and store.exists(attempt, "inputs.json"):
+        defer_observation(observation, recovering)
     elif not active and store.cleanup_record(attempt) is not None and not observation.compare_by_logical_identity:
         completed_observation(store, observation)
     elif changes := input_metadata_changes(store, observation):

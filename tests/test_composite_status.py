@@ -1,0 +1,261 @@
+"""Composite status through the installed CLI and local workers."""
+
+import json
+import re
+import shutil
+
+import test_managed_recovery
+from fixtures.status_consumer_v1 import consume
+from support import FIXTURES, LocalBackendTestCase
+from terminal_session import TerminalSession
+
+
+class CompositeStatusTests(LocalBackendTestCase):
+    inject = test_managed_recovery.ManagedCoordinationTests.inject
+
+    def configure_workflow(self):
+        shutil.copy(FIXTURES / "composites.py", self.work / "library.py")
+        (self.work / "workflow.py").write_text("""
+from gwflow import Workflow
+from library import Pair
+
+gwf = Workflow()
+for key in ("A", "B"):
+    gwf.task(Pair("input.txt"), key=key)
+""")
+
+    def status(self, *selectors, details=True):
+        flags = ("--details",) if details else ()
+        result = self.cli_result("status", "--json", *flags, *selectors)
+        return consume(result.stdout, details=details, exit_code=result.returncode)
+
+    def run_with_fault(self, selector, job, **options):
+        shutil.copy(FIXTURES / "job_fault.py", self.work)
+        (self.work / "job-fault.json").write_text(json.dumps(options))
+        self.cli("-b", "recovery_fixture", "run", selector, env=self.inject(job_fault=job))
+
+    def test_globs_select_each_qualified_task_once_with_only_its_own_jobs(self):
+        left = "Pair__A/Inner/Left.v1__A__B"
+        report = self.status("Pair__A/*", "Pair__?/Inner", left)
+        names = [row["name"] for row in report["tasks"]]
+        self.assertCountEqual(names, [left, "Pair__A/Inner", "Pair__A/Join", "Pair__A/Right", "Pair__B/Inner"])
+        self.assertEqual(report["notices"], [])
+        for row in report["tasks"]:
+            self.assertIsNone(row["attempt_id"])
+            self.assertEqual((row["state"], row["next_action"], row["reason"]["code"]),
+                             ("pending", "run", "no_attempt"))
+            total = 2 if row["name"].endswith("/Inner") else 3
+            self.assertEqual(row["progress"], {"completed": 0, "total": total})
+            self.assertEqual(len(row["jobs"]), total)
+            self.assertTrue(all(job["submission_name"] is None for job in row["jobs"]))
+        unmatched = ("Pair__A/join", "pair__B/*")
+        error = self.cli_result("status", "--json", left, *unmatched, success=False)
+        document = consume(error.stdout, details=False, exit_code=error.returncode)
+        for selector in unmatched:
+            self.assertIn(selector, document["error"]["message"])
+        self.assertFalse((self.work / "results").exists())
+        self.assertFalse((self.work / "work").exists())
+        selected, = [name for name in names if name.endswith("/Left.v1__A__B")]
+        self.assertIn("Submitted 3 jobs across 1 Task", self.run_complete(selected))
+        after = self.status(details=False)
+        self.assertEqual(len(after["tasks"]), 10)
+        self.assertEqual([row["name"] for row in after["tasks"] if row["attempt_id"]], [left])
+
+    def test_selecting_a_child_does_not_expose_a_private_output(self):
+        join = "Pair__A/Join"
+        self.run_complete(join)
+        before = self.status(join)
+        workflow = self.work / "workflow.py"
+        valid = workflow.read_text()
+        workflow.write_text(valid + """
+from library import Left
+gwf.task(Left("results/Pair__A/Join/diagnostics.txt"), alias="Outside")
+""")
+        error = self.cli_result("status", "--json", join, success=False)
+        self.assertIn("managed storage", json.loads(error.stdout)["error"]["message"])
+        workflow.write_text(valid)
+        self.assertEqual(self.status(join), before)
+        self.assertFalse((self.work / "results/Outside").exists())
+
+    def test_selected_parent_and_join_explain_the_blocked_leaf_without_extra_rows(self):
+        library = self.work / "library.py"
+        library.write_text(library.read_text().replace(
+            'outputs=["text"]', 'outputs=["text"], image="missing.sif" if source == "input.txt" else None'))
+        left = "Pair__A/Inner/Left.v1__A__B"
+        pair = "Pair__A"
+        report = self.status(pair)
+        row, = report["tasks"]
+        self.assertEqual((row["name"], row["state"], row["next_action"]), (pair, "blocked", "run"))
+        self.assertIn(left, row["reason"]["message"])
+        self.assertIn("image unavailable", row["reason"]["message"])
+        self.assertEqual(row["progress"], {"completed": 0, "total": 2})
+        preview = self.cli("run", pair, "--dry-run", "--details", success=False)
+        self.assertRegex(preview, r"Task Pair__A\s+Run\s+.*" + re.escape(left))
+        self.assertIn("State: blocked; Jobs completed: 0/2", preview)
+        plain = self.cli("status", pair, "--plain", "--status", "blocked")
+        self.assertRegex(plain, r"(?m)^Pair__A\s+blocked\s+0/2.*" + re.escape(left))
+        self.assertNotIn("Pair__B", plain)
+        join = pair + "/Join"
+        row, = self.status(join)["tasks"]
+        self.assertEqual(row["name"], join)
+        self.assertIn(left, row["reason"]["message"])
+        hidden = self.status(join, "--status", "reusable")
+        self.assertEqual(hidden["tasks"], [])
+        notice, = hidden["notices"]
+        self.assertEqual((notice["code"], notice["task_names"]), ("workflow_blocked", [left]))
+        self.assertFalse((self.work / "work").exists())
+
+    def test_running_then_failed_child_explains_its_parent_without_adding_jobs(self):
+        pair, join = "Pair__A", "Pair__A/Join"
+        hold = self.work / "hold"
+        started = self.work / "started"
+        library = self.work / "library.py"
+        library.write_text(library.read_text().replace(
+            "cat {a} {b}", f"touch '{started}'; while test -e '{hold}'; do sleep .05; done; exit 1; cat {{a}} {{b}}"))
+        hold.touch()
+        try:
+            self.cli("run", pair)
+            self.wait_for(started.exists)
+            active = {row["name"]: row for row in self.status(pair, join)["tasks"]}
+            self.assertEqual((active[join]["state"], active[join]["next_action"]), ("running", "wait"))
+            self.assertEqual((active[pair]["state"], active[pair]["next_action"]), ("queued", "wait"))
+            self.assertEqual(active[pair]["progress"], {"completed": 0, "total": 2})
+            self.assertEqual([job["state"] for job in active[pair]["jobs"]], ["queued", "queued"])
+        finally:
+            hold.unlink()
+        self.settle()
+        row, = self.status(pair)["tasks"]
+        self.assertIn(join, row["reason"]["message"])
+        self.assertEqual((row["state"], row["next_action"]), ("failed", "retry"))
+        self.assertEqual(row["attempt_id"], active[pair]["attempt_id"])
+        self.assertEqual([job["submission_name"] for job in row["jobs"]],
+                         [job["submission_name"] for job in active[pair]["jobs"]])
+        self.assertTrue(all(job["state"] in {"failed", "canceled"} for job in row["jobs"]))
+        self.assertRegex(self.cli("status", pair, "--plain"), r"(?m)^Pair__A\s+failed\s+0/2.*Pair__A/Join failed")
+        self.assertRegex(self.cli("run", pair, "--dry-run"), r"Task Pair__A\s+Retry\s+.*Pair__A/Join failed")
+
+        (self.work / "results/Pair__A/Right/value.txt").unlink()
+        deferred, = self.status(join)["tasks"]
+        self.assertEqual((deferred["state"], deferred["next_action"]), ("failed", "defer"))
+        self.assertIn("Pair__A/Right", deferred["reason"]["message"])
+        self.assertIn("Pair__A/Right", self.cli("status", join, "--plain"))
+        self.assertRegex(self.cli("run", join, "--dry-run"), r"Task Pair__A/Join\s+Defer\s+.*Pair__A/Right")
+
+    def test_group_members_distinguish_repeated_children_and_open_real_jobs(self):
+        inner = "Pair__A/Inner"
+        self.run_complete(inner)
+        row, = self.status(inner)["tasks"]
+        self.assertEqual((row["state"], row["next_action"]), ("reusable", "reuse"))
+        self.assertEqual(row["progress"], {"completed": 2, "total": 2})
+        prepare, complete = row["jobs"]
+        self.assertEqual(complete["name"], "child_7_Pair__A_5_Inner__gwflow_complete")
+        overview = self.cli("status", "--status", "reusable")
+        self.assertRegex(overview, r"(?m)^Inner\s+1/2\s+1 pending; 1 Task matches")
+        selector = "Pair__?/Inner"
+        static = self.terminal_cli("status", selector, "--static", "--details", width=140, no_color=True).stdout
+        self.assertIn(inner, static)
+        self.assertIn(prepare["name"], static)
+        self.assertIn(complete["name"], static)
+        self.assertNotIn("Left.v1", static)
+        session = TerminalSession([self.executable, "status", selector], cwd=self.work, size=(160, 40))
+        self.addCleanup(session.close)
+        session.wait_for(inner)
+        checkpoint = session.send("g")
+        session.wait_for("1/2", after=checkpoint)
+        checkpoint = session.send("\r")
+        session.wait_for("Pair__B/Inner", after=checkpoint, timeout=5)
+        session.wait_for(inner, after=checkpoint, timeout=5)
+        checkpoint = session.send("\r")
+        session.wait_for("Jobs completed: 2/2", after=checkpoint)
+        session.wait_for("Next action: Reuse", after=checkpoint)
+        checkpoint = session.send("j\r")
+        session.wait_for(complete["submission_name"], after=checkpoint)
+        session.wait_for(row["attempt_id"], after=checkpoint)
+        session.send("q")
+        self.assertEqual(session.finish(), 0, session.text)
+        self.assertEqual(self.status(inner)["tasks"], [row])
+
+    def test_narrow_interactive_details_reveal_the_complete_qualified_name(self):
+        workflow = self.work / "workflow.py"
+        key = "x" * 28
+        workflow.write_text(workflow.read_text().replace('"A", "B"', f'"sample42", "{key}"'))
+        for name, progress in (("Pair__sample42/Inner/Left.v1__A__B", "0/3"), ("Pair__" + key, "0/2")):
+            with self.subTest(name=name):
+                session = TerminalSession([self.executable, "status", name], cwd=self.work, size=(40, 32))
+                self.addCleanup(session.close)
+                session.wait_for(progress)
+                checkpoint = session.send("\r")
+                session.wait_for("Jobs completed:", after=checkpoint)
+                session.wait_for(name, after=checkpoint, timeout=5)
+                session.send("q")
+                self.assertEqual(session.finish(), 0, session.text)
+
+    def test_interrupted_completion_shows_the_pending_step_and_preserves_recorded_work(self):
+        pair = "Pair__A"
+        self.run_with_fault(pair, pair + "__gwflow_complete", crash_before_completion=True)
+        self.settle()
+        summary = self.work / "results/Pair__A/Join/summary.txt"
+        installed = summary.stat()
+        before = self.status(pair, pair + "/*")
+        rows = {row["name"]: row for row in before["tasks"]}
+        self.assertTrue(all(row["state"] == "reusable" for name, row in rows.items() if name != pair))
+        self.assertEqual((rows[pair]["state"], rows[pair]["next_action"]), ("failed", "continue"))
+        self.assertEqual(rows[pair]["progress"], {"completed": 1, "total": 2})
+        self.assertIn("composite Completion", rows[pair]["reason"]["message"])
+        plain = self.cli("status", pair, "--details", "--plain")
+        self.assertRegex(plain, r"(?m)^Pair__A\s+failed\s+1/2.*composite Completion")
+        preview = self.cli("run", pair, "--dry-run")
+        self.assertRegex(preview, r"Task Pair__A\s+Continue\s+.*composite Completion")
+        self.assertIn("Would submit 1 job across 1 Task", preview)
+        self.assertEqual(self.status(pair, pair + "/*"), before)
+        self.assertEqual(summary.read_text(), "hello\nextra\n")
+        self.assertEqual((summary.stat().st_ino, summary.stat().st_mtime_ns), (installed.st_ino, installed.st_mtime_ns))
+        self.assertIn("Submitted 1 job across 1 Task", self.cli("run", pair))
+        self.settle()
+        after, = self.status(pair)["tasks"]
+        self.assertEqual((after["state"], after["next_action"]), ("reusable", "reuse"))
+        self.assertEqual(after["attempt_id"], rows[pair]["attempt_id"])
+
+    def test_selected_parent_distinguishes_child_compaction_from_computation_failure(self):
+        pair, inner = "Pair__A", "Pair__A/Inner"
+        self.run_with_fault(pair, "child_7_Pair__A_5_Inner__gwflow_complete", compaction_fault="after-consolidating")
+        self.settle()
+        child, = self.status(inner)["tasks"]
+        self.assertEqual((child["state"], child["next_action"]), ("failed", "finish"))
+        parent, = self.status(pair)["tasks"]
+        message = parent["reason"]["message"]
+        self.assertIn(inner, message)
+        self.assertIn("record compaction unfinished", message)
+        self.assertRegex(self.cli("status", pair, "--plain"), r"Pair__A/Inner.*record compaction unfinished")
+
+    def test_selected_join_names_the_producer_awaiting_repair(self):
+        pair, join, right = "Pair__A", "Pair__A/Join", "Pair__A/Right"
+        self.run_complete(pair)
+        before = self.status(pair, join)
+        result = self.work / "results/Pair__A/Right/value.txt"
+        result.unlink()
+        for name in (pair, join):
+            row, = self.status(name)["tasks"]
+            self.assertEqual((row["name"], row["state"], row["next_action"]), (name, "deferred", "defer"))
+            self.assertIn(right, row["reason"]["message"])
+            self.assertIn(right, self.cli("status", name, "--plain"))
+        self.assertFalse(result.exists())
+        self.run_with_fault(right, "child_7_Pair__A_5_Right__gwflow_complete", gate_after_manifest=True)
+        try:
+            self.wait_for((self.work / "manifest-held").exists)
+            repairing, = self.status(right)["tasks"]
+            self.assertEqual((repairing["state"], repairing["next_action"]), ("finishing", "wait"))
+            for row in self.status(pair, join)["tasks"]:
+                self.assertEqual(row["next_action"], "defer")
+                self.assertIn(right, row["reason"]["message"])
+        finally:
+            (self.work / "manifest-release").touch()
+        self.finish()
+        self.assertEqual(self.status(pair, join), before)
+        (self.work / "input.txt").write_text("new left\n")
+        for previous, planned in zip(before["tasks"], self.status(pair, join)["tasks"], strict=True):
+            self.assertEqual(planned["attempt_id"], previous["attempt_id"])
+            self.assertEqual(planned["next_action"], "run")
+            self.assertEqual(planned["progress"]["completed"], 0)
+            self.assertTrue(all(job["state"] == "pending" and job["observed_state"] == "completed"
+                                for job in planned["jobs"]))
