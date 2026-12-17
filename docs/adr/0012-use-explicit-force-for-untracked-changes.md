@@ -15,3 +15,12 @@ previous results before replacement submission, and does not automatically selec
 downstream consumers. Consumers recognize a changed producer attempt when later
 considered for execution. Package versions do not independently invalidate Reuse,
 consistent with [ADR 0006](0006-keep-factory-provenance-separate-from-reuse.md).
+
+An untracked change can affect a whole composite or a single child. Under
+[ADR 0007](0007-give-managed-workflows-a-dedicated-cli.md), forcing a composite
+starts fresh attempts throughout its subtree. Forcing an ordinary child alone
+leaves enclosing Completion to a later selection, which checks the new child
+attempt even if its output is identical. Only ordinary Tasks own installed
+results. Force previews their proposed removals and rechecks inputs, ownership
+and activity, including recorded readers, before replacement. The composite's
+shared directory prefix always stays in place.

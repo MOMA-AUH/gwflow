@@ -215,7 +215,13 @@ length of each local Task name to keep dots and underscores unambiguous. For
 example, a target named `copy` in `Pair/Inner/Left` would have the Public job
 name `child_4_Pair_5_Inner_4_Left__copy`. Top-level job names stay unchanged.
 
-Force, waiting and cleanup in workflows with composites are unavailable.
+Use `gwflow run Pair --force` to refresh Pair and every descendant, or
+`gwflow run Pair/Inner --force` to refresh just Inner and Left.
+`gwflow run Pair/Inner/Left --force` forces Left alone. Add `--dry-run` to
+preview the full scope and proposed result removals. Only ordinary producers
+own results, so the shared directory prefix stays in place.
+
+Waiting and cleanup in workflows with composites are unavailable.
 Use `status` with selectors whose scope contains only ordinary Tasks.
 The `logs`, `cancel` and `recover` commands also recognize qualified children.
 
@@ -1820,7 +1826,8 @@ gwflow run hello --force
 gwflow run --force
 ```
 
-Force refreshes directly Selected Tasks only. Required upstream Tasks undergo
+Force refreshes Selected Tasks, including every descendant of a selected
+composite. Required upstream Tasks outside the selected subtrees undergo
 normal checks and may be reused. A selected producer run does not add downstream
 consumers; when those consumers are later considered, a changed producer attempt
 requires fresh computation even if retained-file size and mtime are identical.
