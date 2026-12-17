@@ -4,7 +4,7 @@ import click
 from gwf.core import pass_context
 from gwf.exceptions import WorkflowError
 
-from gwflow.authoring.dependency_graph import producer_names
+from gwflow.authoring.dependency_graph import is_composite, producer_names
 from gwflow.cli.options import command_hints, output_options
 from gwflow.cli.workflow_loading import load_workflow
 from gwflow.execution.dispatch import submit_plan
@@ -38,11 +38,21 @@ def run(ctx, selectors, dry_run, force, details, plain):
         if workflow._has_composites:
             prepared = execution_scope(workflow, ctx, selectors, "run")
             store, _, scope = prepared
-            if force or any("children" in structure for structure, _ in scope.values()):
+            reads_exposure = any(isinstance(ref, dict) and is_composite(scope[ref["task"]][0])
+                                 for structure, _ in scope.values() for ref in structure["inputs"])
+            if force or reads_exposure:
                 if not dry_run:
-                    raise WorkflowError("Composite Task execution is unsupported. Use gwflow run --dry-run")
-                _preview_composition(workflow, store, scope)
+                    operation = "Force in composite workflows" if force else "Reading exposed outputs"
+                    raise WorkflowError(f"{operation} is unsupported. Use gwflow run --dry-run")
+                for name, (structure, _) in scope.items():
+                    if not is_composite(structure):
+                        store.current(name, workflow._result_dirs[name])
+                        image_cache.resolve(workflow._task_at(name), structure, store.locations)
+                    external_files.check_fresh_inputs(structure, store.locations)
+                _preview_composition(workflow, scope)
                 return
+            if dry_run and any(is_composite(structure) for structure, _ in scope.values()):
+                _preview_composition(workflow, scope)
         plan = plan_workflow(workflow, ctx, selectors=selectors, force=force, command="run", prepared=prepared)
         hints = command_hints()
         report = Report(plan.store, plain=plain, hints=hints)
@@ -62,18 +72,15 @@ def run(ctx, selectors, dry_run, force, details, plain):
             receipts.submissions(outcomes.values(), details=details)
 
 
-def _preview_composition(workflow, store, scope):
+def _preview_composition(workflow, scope):
     lines = ["Composite Task dependency preview"]
     for name, (structure, _) in scope.items():
-        if "children" in structure:
+        if is_composite(structure):
             outputs = {key: f"{source['task']}.{source['output']}"
                        for key, source in structure["retained"].items()}
         else:
             destination = workflow._result_dirs[name]
-            store.current(name, destination)
-            image_cache.resolve(workflow._task_at(name), structure, store.locations)
             outputs = {key: f"{destination}/{source['path']}" for key, source in structure["retained"].items()}
-        external_files.check_fresh_inputs(structure, store.locations)
         producers = producer_names(structure)
         dependencies = " depends on " + ", ".join(producers) if producers else ""
         lines.append(f"Task {name}{dependencies}")

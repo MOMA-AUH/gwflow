@@ -16,6 +16,7 @@ from gwflow.attempts.result_recovery import (
     read_manifest,
     result_sources,
 )
+from gwflow.authoring.dependency_graph import is_composite
 from gwflow.storage import owned_files
 from gwflow.storage.submission_lock import submission_guard
 from gwflow.submissions import activity_checks
@@ -60,6 +61,13 @@ def _prepare(store, attempt, previous, removal):
 
 
 def finish(store, attempt):
+    if is_composite(attempt["structure"]):
+        # Child attempts are producers, including those with no public outputs.
+        # The input check verifies their Completion and required compaction.
+        store.check_inputs(attempt)
+        store.publish(attempt, "completion.json", "completion", operation=attempt["operation"],
+                      fingerprint=attempt["fingerprint"], producers=attempt["producers"])
+        return
     recovery = inspect(store, attempt)
     manifest = (recovery.manifest if recovery.action in ("install", "complete")
                 else _prepare(store, attempt, recovery.ownership, recovery.removal))

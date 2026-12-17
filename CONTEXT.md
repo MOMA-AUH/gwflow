@@ -119,7 +119,7 @@ Restoring missing or changed retained outputs from a Task's valid existing work 
 Postponing further handling of a Task until upstream retained outputs have been recovered and its external-input state can be reassessed. Proceeding requires a later workflow invocation.
 
 **Completion**:
-The checked finished state of a Task attempt, established by successful computation and installation of its complete retained-output set for the accepted inputs. It does not certify scientific output correctness.
+The checked finished state of a Task attempt. An ordinary Task requires successful computation and installation of its complete retained-output set for the accepted inputs. A Composite Task checks its declared inputs, composition, public mappings and the exact successful child attempts, including required record compaction. Completion does not certify scientific output correctness.
 
 **Completion record**:
 Durable evidence of a Task attempt's checked Completion, retained so later Reuse can ignore removed internal intermediates. It does not certify scientific output correctness.

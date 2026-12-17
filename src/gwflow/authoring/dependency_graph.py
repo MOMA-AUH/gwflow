@@ -3,10 +3,17 @@
 from gwf.exceptions import WorkflowError
 
 
+def is_composite(structure):
+    """Even a composite without children has a child membership declaration."""
+    return "children" in structure
+
+
 def predecessors(attempt, local):
     if local == "gwflow_prepare":
         return []
     if local == "gwflow_complete":
+        if is_composite(attempt["structure"]):
+            return ["gwflow_prepare"]
         return sorted(attempt["executions"])
     return ["gwflow_prepare", *target_dependencies(attempt["structure"], local)]
 

@@ -8,7 +8,7 @@ from gwf.exceptions import WorkflowError
 from gwf.utils import is_valid_name
 
 from gwflow.attempts.identifiers import valid_identifier
-from gwflow.authoring.dependency_graph import ordered_targets, producer_names
+from gwflow.authoring.dependency_graph import is_composite, ordered_targets, producer_names
 from gwflow.authoring.names import public_job_name, valid_task_name
 from gwflow.authoring.shell_templates import shell
 from gwflow.inputs import staging_layout
@@ -72,7 +72,7 @@ def _valid_generations(attempt, targets):
     if "repair_from" in attempt:
         if not valid_identifier(attempt["repair_from"]) or attempt["repair_from"] == attempt["operation"]:
             return False
-    return (bool(targets) and set(targets) == set(attempt["executions"]) == set(attempt["commands"])
+    return (set(targets) == set(attempt["executions"]) == set(attempt["commands"])
             and set(attempt["jobs"]) == set(targets) | {"gwflow_prepare", "gwflow_complete"}
             and valid_identifier(attempt["preparation"]) and valid_identifier(attempt["operation"])
             and type(attempt["command_tracking"]) is bool and type(attempt["managed_tmpdir"]) is bool)
@@ -124,6 +124,17 @@ def _valid_retained(retained, targets):
     return True
 
 
+def _valid_composite(attempt, structure):
+    children = structure["children"]
+    return (set(structure) == {"inputs", "children", "targets", "retained"}
+            and structure["targets"] == {} and attempt["commands"] == {} and attempt["executions"] == {}
+            and attempt["result_dir"] is None and "repair_from" not in attempt
+            and isinstance(children, list) and children == sorted(set(children))
+            and all(valid_task_name(child) and child.rpartition("/")[0] == attempt["task"] for child in children)
+            and all(isinstance(name, str) and name and isinstance(ref, dict) and _valid_input(ref)
+                    and ref["task"] in children for name, ref in structure["retained"].items()))
+
+
 def valid_attempt(attempt):
     """Reject incomplete or incompatible records before using any stored paths."""
     try:
@@ -133,13 +144,17 @@ def valid_attempt(attempt):
             return False
         if not all(_valid_target(attempt, local, target) for local, target in targets.items()):
             return False
-        if not _valid_retained(structure["retained"], targets):
+        if is_composite(structure):
+            if not _valid_composite(attempt, structure):
+                return False
+        elif (not targets or not _valid_retained(structure["retained"], targets)
+              or relative_path(attempt["result_dir"]) != attempt["result_dir"]):
             return False
         ordered_targets(structure)
         for local, generation in (("gwflow_prepare", "preparation"), ("gwflow_complete", "operation")):
             if attempt["jobs"][local] != execution_job_name(attempt["task"], local, attempt[generation]):
                 return False
         expected = definition_fingerprint(structure, attempt["commands"], attempt["command_tracking"])
-        return attempt["fingerprint"] == expected and relative_path(attempt["result_dir"]) == attempt["result_dir"]
+        return attempt["fingerprint"] == expected
     except (KeyError, TypeError, ValueError, AttributeError, WorkflowError):
         return False

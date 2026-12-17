@@ -1,5 +1,6 @@
 """Describe attempt state, dependencies and diagnostic paths."""
 
+from gwflow.authoring.dependency_graph import is_composite
 from gwflow.authoring.names import public_job_name
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.submissions.log_paths import job_log_paths
@@ -24,6 +25,8 @@ def condition(task):
     if task.action == "blocked":
         activity = task.consumers or any(item.state in ("active", "uncertain") for item in task.submissions.values())
         return "blocked activity" if activity else "blocked"
+    if is_composite(task.structure):
+        return "composite Completion pending"
     if task.action == "active":
         finishing = task.submissions.get("gwflow_complete")
         if (finishing and finishing.state == "active"
@@ -44,8 +47,9 @@ def task_details(store, task, scheduler_dir):
     if task.attempt:
         yield f"Attempt: {task.attempt['attempt']}"
         yield f"Workspace: {store.workspace(task.attempt)}"
-        yield f"Results: {store.result_dir(task.attempt)}"
-        yield f"Staging: {store.transfer_dir(task.attempt)}"
+        if task.attempt["result_dir"] is not None:
+            yield f"Results: {store.result_dir(task.attempt)}"
+            yield f"Staging: {store.transfer_dir(task.attempt)}"
         yield from dependency_details(task)
     else:
         yield "Attempt: not allocated; fresh execution will choose a new UUID"
