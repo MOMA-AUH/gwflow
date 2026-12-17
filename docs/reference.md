@@ -215,7 +215,7 @@ length of each local Task name to keep dots and underscores unambiguous. For
 example, a target named `copy` in `Pair/Inner/Left` would have the Public job
 name `child_4_Pair_5_Inner_4_Left__copy`. Top-level job names stay unchanged.
 
-Force, waiting and cleanup in workflows with composites are unavailable.
+Force and cleanup in workflows with composites are unavailable.
 Use `status` with selectors whose scope contains only ordinary Tasks.
 The `logs`, `cancel` and `recover` commands also recognize qualified children.
 
@@ -1098,16 +1098,27 @@ or canceling work. Exact names and quoted patterns select Tasks and their requir
 upstream Tasks. No selectors means all declared Tasks. Downstream and unrelated
 Tasks stay outside the selected scope.
 
+For a composite, use the same selectors as `gwflow run`. For example,
+`gwflow wait Pair` includes Pair, all its descendants and their prerequisites.
+`gwflow wait Pair/Inner` limits the wait to that subtree and its prerequisites.
+If Pair has a child named Join, `gwflow wait Pair/Join` observes Join and
+its required producers, including any composite boundaries it depends on.
+It can succeed while an unrelated sibling still runs. To observe all
+descendants without requiring Pair itself to finish, use `gwflow wait 'Pair/*'`.
+
 Waiting fixes the Task set and attempt identities at startup. Each inspection
 loads the current workflow and inputs. A replaced attempt, removed Task, or tracked
 change that invalidates the awaited work ends the wait. Newly declared Tasks do
-not expand the scope. Success requires valid retained results and successful
-completion jobs, including record compaction.
+not expand the scope. Changing the children or exposed outputs of an awaited
+composite invalidates its attempt. Success requires Reuse and a successful
+completion job, including record compaction, for every awaited attempt.
 
 After operator recovery and a successful retry, waiting still checks the
 scheduler that admitted the earlier Submission. If that exact job is active
-again, either frontend backend selection keeps waiting. Once the job is
-terminal and the awaited attempts are reusable, waiting returns success.
+again or its outcome remains unresolved, either frontend backend selection
+keeps waiting. This also applies to a child's earlier Submission when
+waiting for its parent. Once the job is terminal and all awaited attempts
+are reusable, waiting returns success.
 
 The first inspection starts immediately. Later inspections pause for 60 seconds.
 Use `gwflow wait report --interval 5` to change the pause to five seconds. Waiting

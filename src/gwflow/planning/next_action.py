@@ -250,6 +250,8 @@ def can_compare_by_logical_identity(store, observation):
 
 
 def awaiting_producer_metadata(store, observation):
+    if observation.results_awaiting_settlement:
+        return False
     if observation.action in ("blocked", "repair", "transfer", "compact"):
         return True
     attempt = observation.attempt
@@ -316,6 +318,12 @@ def _inspect_attempt(store, observation, backend, ctx, check_retry_eligibility):
     uncertain = [item.submission for item in jobs.values() if item.state == "uncertain"]
     # Wait also validates the observed attempt when unresolved jobs stop planning.
     observation.compare_by_logical_identity = can_compare_by_logical_identity(store, observation)
+    if not check_retry_eligibility and (superseded or uncertain) and store.compaction_succeeded(attempt):
+        # A compacted result can be checked while waiting for the scheduler.
+        # Its consumers can check inputs, but the producer still blocks success.
+        if not store.completed_results(attempt):
+            raise WorkflowError("Completed results no longer match the recorded Completion")
+        observation.results_awaiting_settlement = True
     _check_activity(superseded, uncertain)
     if check_retry_eligibility:
         selected = job_observations.backend_identity(backend, ctx.backend)

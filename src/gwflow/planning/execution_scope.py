@@ -107,8 +107,7 @@ def execution_scope(workflow, ctx, selectors, command):
     for name in reversed(order):
         if name in scope:
             scope.update(producer_names(declared[name][0]))
-    if workflow._has_composites and (command == "wait" or
-                                     command != "run" and any(is_composite(declared[name][0]) for name in scope)):
+    if command == "status" and any(is_composite(declared[name][0]) for name in scope):
         raise WorkflowError(f"Composite Tasks do not yet support {command}. Use gwflow run --dry-run")
     declarations = {name: declared[name] for name in order if name in scope}
     if command == "run":
