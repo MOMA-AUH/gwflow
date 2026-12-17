@@ -2,7 +2,14 @@
 
 import os.path
 
+from gwf.exceptions import WorkflowError
 from gwf.log_storage import get_log_paths
+
+
+def check_log_alias(path, public_name):
+    """Only public-name symlinks may be replaced in the shared log directory."""
+    if os.path.lexists(path) and not path.is_symlink():
+        raise WorkflowError(f"Public job name {public_name!r} collides with an existing log: {path}")
 
 
 def submission_log_directory(intent, scheduler_dir):

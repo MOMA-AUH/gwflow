@@ -17,6 +17,7 @@ from gwflow.authoring.names import public_job_name
 from gwflow.authoring.workflow import CompositeTask, lifecycle_jobs
 from gwflow.inputs import external_files
 from gwflow.planning.selection import task_selection
+from gwflow.submissions.log_paths import check_log_alias
 
 
 def _possible_log_directories(directory, levels):
@@ -31,7 +32,7 @@ def _possible_log_directories(directory, levels):
     yield directory
 
 
-def _check_submission_collisions(store, workflow):
+def _check_submission_collisions(store, workflow, scheduler_dir):
     # Only names ending in two generation IDs can shadow an exact Submission.
     # Avoid reading all historical attempts for ordinary names.
     candidates = set()
@@ -40,6 +41,10 @@ def _check_submission_collisions(store, workflow):
         if len(parts) == 3 and valid_identifier(parts[1]) and valid_identifier(parts[2]):
             candidates.add(name)
     if candidates:
+        # A separate workflow store can share this scheduler's log paths.
+        for public in candidates & workflow._job_owners.keys():
+            for path in get_log_paths(scheduler_dir, public):
+                check_log_alias(path, public)
         for attempt in store.recorded_attempts():
             for intent in submission_records.recorded_intents(store, attempt):
                 if intent["submission"] in candidates:
@@ -108,5 +113,5 @@ def execution_scope(workflow, ctx, selectors, command):
         raise WorkflowError(f"Composite Tasks do not yet support {command}. Use gwflow run --dry-run")
     if command == "run":
         _validate_log_filenames(ctx.working_dir, workflow, scope)
-        _check_submission_collisions(store, workflow)
+        _check_submission_collisions(store, workflow, ctx.working_dir)
     return store, selected_names, {name: declared[name] for name in order if name in scope}

@@ -219,11 +219,20 @@ gwf.task(pair, key="C")
         local = "combine" + submission.removeprefix(job["name"])
         library = self.work / "library.py"
         library.write_text(library.read_text().replace('target("combine",', f'target("{local}",'))
-        for options in (("--dry-run",), ()):
-            error = self.cli("run", join, *options, success=False)
-            self.assertIn("collides", error)
-            self.assertIn(submission, error)
-            self.assertNoSubmissions(error)
+        # Another store can share this scheduler and its log directory.
+        other = self.work / "other"
+        other.mkdir()
+        for path in ("input.txt", "extra.txt"):
+            shutil.copy(self.work / path, other)
+        source = (self.work / "workflow.py").read_text()
+        (self.work / "other.py").write_text(source.replace("Workflow()", 'Workflow(working_dir="other")'))
+        for entry in ("workflow.py", "other.py"):
+            for options in (("--dry-run",), ()):
+                error = self.cli("--file", entry, "run", join, *options, success=False)
+                self.assertIn("collides", error)
+                self.assertIn(submission, error)
+                self.assertNoSubmissions(error)
+        self.assertFalse((other / "work").exists())
         self.assertIn("joined", self.cli("logs", submission, "--no-pager"))
         self.assertEqual(self.status(join)[join]["attempt_id"], row["attempt_id"])
 
