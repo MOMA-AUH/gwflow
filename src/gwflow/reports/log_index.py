@@ -6,6 +6,8 @@ import shlex
 import click
 from gwf.backends import BackendStatus
 
+from gwflow.authoring.names import public_job_name
+
 
 def _display_jobs(submissions, name, jobs, inspection_command, *, historical=False, details=False):
     indent = "    " if historical else "  "
@@ -17,7 +19,7 @@ def _display_jobs(submissions, name, jobs, inspection_command, *, historical=Fal
         if historical:
             state += " (historical)"
         identity = f"; submission {item.submission or 'not submitted'}" if details or historical else ""
-        row = f"{indent}{name}__{item.local}: {state}{identity}{live}"
+        row = f"{indent}{public_job_name(name, item.local)}: {state}{identity}{live}"
         streams = []
         paths = submissions[item.submission].log_paths() if item.submission else (None, None)
         for stream, path in zip(("stdout", "stderr"), paths):
@@ -40,7 +42,7 @@ def _display_jobs(submissions, name, jobs, inspection_command, *, historical=Fal
                 options = ["--stderr"] if stream == "stderr" else []
                 click.echo(indent + "    " + shlex.join(inspection_command("logs", item.submission, *options, "--no-pager")))
     if not historical and jobs:
-        public = f"{name}__{jobs[0].local}"
+        public = public_job_name(name, jobs[0].local)
         click.echo("  Read a job's logs (stdout, then stderr):")
         for options in ((), ("--stderr",)):
             click.echo("    " + shlex.join(inspection_command("logs", public, *options, "--no-pager")))

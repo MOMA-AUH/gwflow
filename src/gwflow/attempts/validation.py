@@ -9,6 +9,7 @@ from gwf.utils import is_valid_name
 
 from gwflow.attempts.identifiers import valid_identifier
 from gwflow.authoring.dependency_graph import ordered_targets, producer_names
+from gwflow.authoring.names import public_job_name, valid_task_name
 from gwflow.authoring.shell_templates import shell
 from gwflow.inputs import staging_layout
 from gwflow.inputs.logical import valid_selections
@@ -16,7 +17,7 @@ from gwflow.storage.relative_paths import relative_path, validate_destinations
 
 
 def execution_job_name(task, local, generation):
-    return f"{task}__{local}__{generation}"
+    return f"{public_job_name(task, local)}__{generation}"
 
 
 def valid_metadata(observations, paths):
@@ -55,7 +56,7 @@ def _valid_input(path):
     if isinstance(path, str):
         return Path(path).is_absolute()
     return (isinstance(path, dict) and set(path) == {"task", "output"}
-            and isinstance(path["task"], str) and is_valid_name(path["task"])
+            and valid_task_name(path["task"])
             and isinstance(path["output"], str) and bool(path["output"]))
 
 

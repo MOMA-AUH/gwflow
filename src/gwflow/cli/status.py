@@ -27,7 +27,7 @@ class _StatusChoice(click.Choice):
 
 def status_selection(workflow, selectors, inspection_command):
     """Explain display labels without adding a group-selector language."""
-    names = workflow._task_declarations
+    names = workflow._tasks
     try:
         return task_selection(names, selectors)
     except click.UsageError as error:
@@ -81,7 +81,7 @@ def status(ctx, selectors, statuses, details, plain, static_report, json_report)
         rows = [row for row in selected if not statuses or row.state in statuses]
         if json_report:
             return status_document(rows, task_order(workflow, plan), details=details)
-        total = len(workflow._task_declarations)
+        total = len(workflow._tasks)
         if not selectors and not details:
             report.overview(task_groups(workflow, plan), selected, total,
                             matching={row.task.name for row in rows} if statuses else None)

@@ -12,6 +12,7 @@ from gwflow.attempts.submission_records import (
     archived_intent,
     earlier_admission_tokens,
     identity,
+    intent_local_name,
     read_intent,
     slurm_completion_failure,
 )
@@ -55,7 +56,7 @@ def cancellation_admissions(store, attempt):
         candidate = CancellationAdmission(f"admission {token}", historical=True)
         try:
             candidate.intent = archived_intent(store, attempt, token)
-            candidate.local = candidate.intent["job"].removeprefix(attempt["task"] + "__").rsplit("__", 1)[0]
+            candidate.local = intent_local_name(attempt, candidate.intent)
         except Exception as error:
             candidate.error = error
         selected.append(candidate)

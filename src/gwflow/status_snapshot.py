@@ -8,6 +8,7 @@ from pathlib import Path
 import click
 from gwf.core import pass_context
 
+from gwflow.authoring.names import public_job_name
 from gwflow.cli.options import command_hints
 from gwflow.cli.status import status_selection
 from gwflow.cli.workflow_loading import load_workflow
@@ -56,12 +57,12 @@ def capture_snapshot(ctx, destination, selectors):
             for local, state in row.jobs.items():
                 item = task.submissions.get(local)
                 submission = item.submission if item else None
-                jobs.append({"local": local, "name": f"{task.name}__{local}", "state": state,
+                jobs.append({"local": local, "name": public_job_name(task.name, local), "state": state,
                              "observed_state": observed_job_state(task, local) if submission else state,
                              "requires_repetition": bool(submission and (task.restart_required or local in task.repeated_jobs)),
                              "submission": submission, "backend_id": item.job_id if item else None,
                              "logs": submission_log_paths(scheduler_dir, item.intent) if submission else {}})
-            tasks.append({"name": task.name, "instance_key": workflow._task_naming[task.name].key,
+            tasks.append({"name": task.name, "instance_key": workflow._naming_at(task.name).key,
                           "attempt": task.attempt['attempt'] if task.attempt else None,
                           "state": row.state, "completed": row.completed,
                           "total": row.total, "detail": row.detail, "jobs": jobs,
@@ -80,7 +81,7 @@ def capture_snapshot(ctx, destination, selectors):
                         "work_root": str(plan.store.locations['work']),
                         "results_root": str(plan.store.locations['results']),
                         "staging_root": str(plan.store.locations['staging'])},
-            "total": len(workflow._task_declarations),
+            "total": len(workflow._tasks),
             "tasks": tasks,
             "notices": notices.getvalue().strip(),
             "groups": [{"label": group.label, "key": group.qualified,

@@ -8,7 +8,6 @@ from pathlib import Path
 from uuid import uuid4
 
 from gwf.exceptions import WorkflowError
-from gwf.utils import is_valid_name
 
 from gwflow.attempts import records as attempt_records
 from gwflow.attempts import submission_records
@@ -21,6 +20,7 @@ from gwflow.attempts.validation import (
     valid_metadata,
 )
 from gwflow.authoring.dependency_graph import ordered_targets, target_dependencies
+from gwflow.authoring.names import task_directory, task_from_directory, valid_task_name
 from gwflow.inputs import external_files
 from gwflow.inspection import observation_cache
 from gwflow.inspection.errors import InspectionBlocker, ResultOwnershipConflict
@@ -165,13 +165,13 @@ class Store:
         self.validate_roots()
 
     def _task_dir(self, name):
-        return self.root / "owners" / self.owner["owner"] / "tasks" / name
+        return self.root / "owners" / self.owner["owner"] / "tasks" / task_directory(name)
 
     def records(self, attempt):
         return attempt_records.AttemptRecords(self._task_dir(attempt["task"]), {**attempt, **self.identity(attempt)})
 
     def workspace(self, attempt):
-        return self.locations["work"] / attempt["task"] / attempt["attempt"]
+        return self.locations["work"] / task_directory(attempt["task"]) / attempt["attempt"]
 
     def workspace_identity(self, attempt):
         ready = self.read(attempt, "ready.json", "ready")
@@ -320,13 +320,13 @@ class Store:
     def current(self, name, result_dir):
         destination = self.locations["results"] / result_dir
         if self.owner is None:
-            if owned_files.exists(destination) or owned_files.exists(self.locations["work"] / name):
+            if owned_files.exists(destination) or owned_files.exists(self.locations["work"] / task_directory(name)):
                 raise WorkflowError(f"Unowned existing Task destination: {destination}")
             return None
         task_dir = self._task_dir(name)
         current = owned_files.read_json(task_dir / "current.json")
         if current is None:
-            if (owned_files.exists(destination) or owned_files.exists(self.locations["work"] / name)
+            if (owned_files.exists(destination) or owned_files.exists(self.locations["work"] / task_directory(name))
                     or owned_files.exists(task_dir) and not self.unselected_initialization(name)):
                 raise WorkflowError(f"Missing ownership/attempt evidence for Task {name!r}; existing files are not adopted")
             return None
@@ -346,7 +346,7 @@ class Store:
     def unselected_initialization(self, name):
         """Recognize abandoned owned plans, never completed work or submissions."""
         task_dir = self._task_dir(name)
-        if owned_files.exists(task_dir / "current.json") or owned_files.exists(self.locations["work"] / name):
+        if owned_files.exists(task_dir / "current.json") or owned_files.exists(self.locations["work"] / task_directory(name)):
             return False
         if owned_files.initialization_entries(task_dir) != {"attempts"}:
             return False
@@ -391,8 +391,8 @@ class Store:
         if not owned_files.exists(root):
             return []
         with owned_files.directory(root) as directory:
-            recorded_names = sorted(os.listdir(directory))
-        if any(not is_valid_name(name) for name in recorded_names):
+            recorded_names = sorted(map(task_from_directory, os.listdir(directory)))
+        if any(not valid_task_name(name) for name in recorded_names):
             raise WorkflowError("Malformed recorded Task name")
         return [self.recorded_current(name) for name in recorded_names
                 if (names is None or name in names) and not self.unselected_initialization(name)]
@@ -887,7 +887,7 @@ class Store:
             os.mkdir(allocation.name, dir_fd=parent)
             owned_files.sync_directory(parent)
         identity = owned_files.identity(allocation)
-        staged_task = allocation / "tasks" / attempt["task"]
+        staged_task = allocation / "tasks" / task_dir.name
         records = attempt_records.AttemptRecords(staged_task, attempt)
         records.initialize()
         records.publish("attempt.json", attempt)

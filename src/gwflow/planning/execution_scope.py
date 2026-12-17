@@ -8,13 +8,16 @@ from gwf.exceptions import WorkflowError
 from gwf.log_storage import get_log_paths, get_logs_dir
 
 from gwflow.attempts import submission_records
+from gwflow.attempts.identifiers import valid_identifier
 from gwflow.attempts.store import Store
 from gwflow.attempts.validation import execution_job_name
 from gwflow.authoring.declarations import workflow_declarations
 from gwflow.authoring.dependency_graph import ordered_tasks, producer_names
-from gwflow.authoring.workflow import CompositeTask, lifecycle_jobs, task_job_names
+from gwflow.authoring.names import public_job_name
+from gwflow.authoring.workflow import CompositeTask, lifecycle_jobs
 from gwflow.inputs import external_files
 from gwflow.planning.selection import task_selection
+from gwflow.submissions.log_paths import check_log_alias
 
 
 def _possible_log_directories(directory, levels):
@@ -29,17 +32,37 @@ def _possible_log_directories(directory, levels):
     yield directory
 
 
+def _check_submission_collisions(store, workflow, scheduler_dir):
+    # Only names ending in two generation IDs can shadow an exact Submission.
+    # Avoid reading all historical attempts for ordinary names.
+    candidates = set()
+    for name in (*workflow._tasks, *workflow._job_owners):
+        parts = name.rsplit("__", 2)
+        if len(parts) == 3 and valid_identifier(parts[1]) and valid_identifier(parts[2]):
+            candidates.add(name)
+    if candidates:
+        # A separate workflow store can share this scheduler's log paths.
+        for public in candidates & workflow._job_owners.keys():
+            for path in get_log_paths(scheduler_dir, public):
+                check_log_alias(path, public)
+        for attempt in store.recorded_attempts():
+            for intent in submission_records.recorded_intents(store, attempt):
+                if intent["submission"] in candidates:
+                    raise WorkflowError(f"Name {intent['submission']!r} collides with a recorded Submission "
+                                        f"of Task {attempt['task']!r}")
+
+
 def _validate_log_filenames(working_dir, workflow, scope):
     # All job names are ASCII and every exact Submission adds two UUIDs in hex.
     # Checking the longest public name covers every job in the Execution scope.
-    jobs = ((name, local) for name, task in workflow._task_declarations.items()
+    jobs = ((name, local) for name, task in workflow._tasks.items()
             if name in scope and not isinstance(task, CompositeTask)
             for local in lifecycle_jobs(task.targets))
-    longest = max(jobs, key=lambda job: len(job[0]) + len(job[1]), default=None)
+    longest = max(jobs, key=lambda job: len(public_job_name(*job)), default=None)
     if longest is None:
         return
     name, local = longest
-    public = f"{name}__{local}"
+    public = public_job_name(name, local)
     identifier = UUID(int=0).hex
     submission = submission_records.submission_name(execution_job_name(name, local, identifier), identifier)
     directory = get_logs_dir(Path(working_dir))
@@ -53,19 +76,16 @@ def _validate_log_filenames(working_dir, workflow, scope):
             size = len(os.fsencode(path.name))
             if limit is not None and size > limit:
                 names = ["Task alias"]
-                if workflow._task_naming[name].key is not None:
+                if workflow._naming_at(name).key is not None:
                     names.append("Instance key")
-                if local in workflow._task_declarations[name].targets:
+                if local in workflow._task_at(name).targets:
                     names.append("local target name")
                 raise WorkflowError(f"Job {public!r} needs a {size}-byte log filename "
                                     f"(filesystem limit {limit} bytes). Use a shorter " + " or ".join(names) + ".")
 
 
 def execution_scope(workflow, ctx, selectors, command):
-    if workflow._has_composites and command != "run":
-        raise WorkflowError(f"Composite Tasks do not yet support {command}. Use gwflow run --dry-run")
-    expected = {job for name, task in workflow._task_declarations.items() for job in task_job_names(name, task)}
-    if set(workflow.targets) != expected:
+    if workflow.targets.keys() != workflow._job_owners.keys():
         raise WorkflowError("Every computation target in gwflow.Workflow must belong to a registered Task")
     store = Store.for_workflow(workflow)
     if command == "run":
@@ -88,6 +108,10 @@ def execution_scope(workflow, ctx, selectors, command):
     for name in reversed(order):
         if name in scope:
             scope.update(producer_names(declared[name][0]))
+    if workflow._has_composites and (command == "wait" or
+                                     command != "run" and any("children" in declared[name][0] for name in scope)):
+        raise WorkflowError(f"Composite Tasks do not yet support {command}. Use gwflow run --dry-run")
     if command == "run":
         _validate_log_filenames(ctx.working_dir, workflow, scope)
+        _check_submission_collisions(store, workflow, ctx.working_dir)
     return store, selected_names, {name: declared[name] for name in order if name in scope}

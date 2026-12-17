@@ -1,5 +1,6 @@
 """Describe attempt state, dependencies and diagnostic paths."""
 
+from gwflow.authoring.names import public_job_name
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.submissions.log_paths import job_log_paths
 
@@ -53,7 +54,7 @@ def task_details(store, task, scheduler_dir):
     names = dict.fromkeys([*task.submissions, *lifecycle_jobs(task.structure["targets"])])
     for local in names:
         item = task.submissions.get(local)
-        yield f"{task.name}__{local}: {item.submission if item and item.submission else 'not submitted'} ({item.state if item else 'pending'})"
+        yield f"{public_job_name(task.name, local)}: {item.submission if item and item.submission else 'not submitted'} ({item.state if item else 'pending'})"
         if item and item.job_id is not None:
             yield f"  Backend job: {item.job_id}"
         if item and item.submission:

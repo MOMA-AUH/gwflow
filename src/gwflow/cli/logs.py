@@ -92,7 +92,7 @@ def _show_tasks(ctx, workflow, index, selected, history, details, inspection_com
         history_indexes = [(attempt, historical[attempt["attempt"]]) for attempt in archived if attempt["task"] == name]
         history_indexes.sort(key=lambda item: item[0]["attempt"] != attempts[name]["attempt"])
         display_index(index.submissions, name, attempts.get(name), observations.get(name, {}),
-                       name in workflow._task_declarations, unavailable, history_indexes,
+                       name in workflow._tasks, unavailable, history_indexes,
                        inspection_command=inspection_command, details=details)
     if not selected:
         click.echo("No Tasks selected")

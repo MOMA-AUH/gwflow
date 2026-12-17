@@ -18,6 +18,7 @@ from gwf.exceptions import WorkflowError
 from gwf.utils import is_valid_name
 
 from gwflow.authoring.managed_context import ManagedContext
+from gwflow.authoring.names import public_job_name
 from gwflow.inputs.image_references import reference
 from gwflow.inputs.logical import LogicalInput
 from gwflow.storage.relative_paths import relative_path, validate_destinations
@@ -165,10 +166,11 @@ def lifecycle_jobs(targets):
     return ["gwflow_prepare", *targets, "gwflow_complete"]
 
 
-def task_job_names(name, task):
+def _task_tree(name, task):
+    yield name, task
     if isinstance(task, CompositeTask):
-        return set()
-    return {f"{name}__{local}" for local in lifecycle_jobs(task.targets)}
+        for local, child in task._task_declarations.items():
+            yield from _task_tree(name + "/" + local, child)
 
 
 class _TaskContainer:
@@ -180,7 +182,6 @@ class _TaskContainer:
         self._result_dirs = {}
         self._claimed_result_dirs = set()
         self._result_dir_parents = set()
-        self._public_job_names = set()
 
     def task(self, definition, *, key=None, alias=None, result_dir=None):
         task = definition
@@ -218,10 +219,6 @@ class _TaskContainer:
                     or not self._claimed_result_dirs.isdisjoint(path.parents)):
                 raise WorkflowError(f"Managed output destination collision: {path}")
         snapshot = deepcopy(task)
-        names = task_job_names(name, snapshot)
-        if (name in self._public_job_names or not names.isdisjoint(self._public_job_names)
-                or any(job in self._task_declarations for job in names)):
-            self._raise_job_name_collision(name, factory, names)
         if isinstance(self, Workflow):
             self._install_targets(name, snapshot)
         self._task_declarations[name] = snapshot
@@ -230,24 +227,8 @@ class _TaskContainer:
         self._claimed_result_dirs.update(paths)
         for path in paths:
             self._result_dir_parents.update(path.parents)
-        self._public_job_names.update(names)
         return TaskHandle(MappingProxyType({key: RetainedOutput(self, name, key)
                                             for key in snapshot.retained}))
-
-    def _raise_job_name_collision(self, name, factory, names):
-        # On failure, report the first conflicting declaration in authoring order.
-        for previous_name, previous in self._task_declarations.items():
-            previous_names = task_job_names(previous_name, previous)
-            if name in previous_names or previous_name in names:
-                collision = name if name in previous_names else previous_name
-                raise WorkflowError(f"Task/public job name {collision!r} collides between "
-                                    f"Task {previous_name!r} ({self._task_naming[previous_name].factory}) "
-                                    f"and Task {name!r} ({factory})")
-            collisions = names & previous_names
-            if collisions:
-                raise WorkflowError(f"Public job name {sorted(collisions)[0]!r} collides between "
-                                    f"Task {previous_name!r} ({self._task_naming[previous_name].factory}) "
-                                    f"and Task {name!r} ({factory})")
 
 
 class CompositeTask(_TaskContainer):
@@ -307,16 +288,20 @@ class Workflow(_TaskContainer, GwfWorkflow):
         self.results_root = results_root
         self.results_staging_root = results_staging_root
         self._init_tasks()
+        self._tasks = {}
+        self._job_owners = {}
         self.targets = {}
 
     def _add_target(self, target):
         raise WorkflowError("Every computation target in gwflow.Workflow must belong to a Task")
 
     def _task_at(self, qualified_name):
-        task = self
-        for local in qualified_name.split("/"):
-            task = task._task_declarations[local]
-        return task
+        return self._tasks[qualified_name]
+
+    def _naming_at(self, qualified_name):
+        parent, _, local = qualified_name.rpartition("/")
+        owner = self._task_at(parent) if parent else self
+        return owner._task_naming[local]
 
     @property
     def _has_composites(self):
@@ -324,17 +309,32 @@ class Workflow(_TaskContainer, GwfWorkflow):
 
     def _install_targets(self, name, snapshot):
         snapshot._apply_defaults(self.defaults)
-        if isinstance(snapshot, CompositeTask):
-            return
+        tasks = dict(_task_tree(name, snapshot))
         targets = {}
-        for local, target in snapshot.targets.items():
-            targets[f"{name}__{local}"] = GwfTarget(
-                name=f"{name}__{local}", inputs=[], outputs=[], options=target.options,
-                working_dir=self.working_dir, group=target.group,
-            )
-        for local in lifecycle_jobs([]):
-            targets[f"{name}__{local}"] = GwfTarget(
-                name=f"{name}__{local}", inputs=[], outputs=[], options={},
-                working_dir=self.working_dir,
-            )
+        owners = {}
+
+        def collision(kind, public, previous, current):
+            raise WorkflowError(f"{kind} {public!r} collides between "
+                                f"Task {previous!r} ({self._tasks[previous]._factory[0]}) "
+                                f"and Task {current!r} ({tasks[current]._factory[0]})")
+
+        if name in self._job_owners:
+            collision("Task/public job name", name, self._job_owners[name], name)
+        for owner, task in tasks.items():
+            if isinstance(task, CompositeTask):
+                continue
+            for local in lifecycle_jobs(task.targets):
+                public = public_job_name(owner, local)
+                if public in self._tasks:
+                    collision("Task/public job name", public, public, owner)
+                if public in self._job_owners:
+                    collision("Public job name", public, self._job_owners[public], owner)
+                target = task.targets.get(local)
+                targets[public] = GwfTarget(
+                    name=public, inputs=[], outputs=[], working_dir=self.working_dir,
+                    options=target.options if target else {}, group=target.group if target else None,
+                )
+                owners[public] = owner
+        self._tasks.update(tasks)
+        self._job_owners.update(owners)
         self.targets.update(targets)

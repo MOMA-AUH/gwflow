@@ -18,11 +18,12 @@ from gwflow.submissions import observations as job_observations
 
 @observation_cache.planning_pass()
 @report_activity("Preparing Task inspection...")
-def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal["status", "run", "wait"] = "status"):
+def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal["status", "run", "wait"] = "status",
+                  prepared=None):
     # Wait reports worker failure immediately. Status and run both need the
     # admitting scheduler's evidence before offering retry.
     check_retry_eligibility = command != "wait"
-    store, selected, scope = execution_scope(workflow, ctx, selectors, command)
+    store, selected, scope = prepared or execution_scope(workflow, ctx, selectors, command)
     observations = {}
     with ExitStack() as resources:
         with report_activity("Waiting for scheduler..."):
@@ -56,7 +57,7 @@ def _inspect_task(workflow, name, declaration, store, backend, ctx, observations
         raise
     observation = TaskObservation(name, "fresh", "no completed managed attempt", structure, commands, attempt)
     try:
-        image_cache.resolve(workflow._task_declarations[name], structure, store.locations)
+        image_cache.resolve(workflow._task_at(name), structure, store.locations)
     except WorkflowError as error:
         observation.action, observation.reason = "blocked", str(error)
         observation.reason_code = "image_unavailable"

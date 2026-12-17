@@ -15,10 +15,12 @@ from gwf.scheduling import submit_backend
 
 from gwflow.attempts.submission_records import identity, intent_path, read_intent, submission_name
 from gwflow.authoring.dependency_graph import predecessors
+from gwflow.authoring.names import public_job_name
 from gwflow.backends.local import LocalSubmissionRejected
 from gwflow.inspection import observation_cache
 from gwflow.storage import owned_files
 from gwflow.submissions import activity_checks, tracking
+from gwflow.submissions.log_paths import check_log_alias
 from gwflow.submissions.observations import (
     JobObservation,
     backend_identity,
@@ -148,7 +150,7 @@ def _job(store, attempt, local, workflow, intent):
     finishing = local == "gwflow_complete"
     preparing = local == "gwflow_prepare"
     computing = not (finishing or preparing)
-    declaration = workflow._task_declarations[attempt["task"]]
+    declaration = workflow._task_at(attempt["task"])
     command = [sys.executable, "-m", "gwflow.execution", str(store.owner_path),
                attempt["task"], attempt["attempt"], "finish" if finishing else "prepare" if preparing else "execute", intent["admission"]]
     if computing:
@@ -173,7 +175,8 @@ def _log_aliases(working_dir, public_name, job_name):
     for alias_path, job_path in zip(get_log_paths(working_dir, public_name),
                                     get_log_paths(working_dir, job_name)):
         with owned_files.directory(alias_path.parent, create=True) as logs:
-            if os.path.lexists(alias_path):
+            check_log_alias(alias_path, public_name)
+            if alias_path.is_symlink():
                 os.unlink(alias_path.name, dir_fd=logs)
             os.symlink(os.path.relpath(job_path, alias_path.parent), alias_path.name, dir_fd=logs)
             owned_files.sync_directory(logs)
@@ -239,7 +242,7 @@ class Admission:
             with submission_intent(self.store, attempt, local, references, self.backend, self.ctx.backend,
                                    outcome, waiting_for_completions=waiting_for) as intent:
                 target = _job(self.store, attempt, local, self.workflow, intent)
-                _log_aliases(self.ctx.working_dir, f"{attempt['task']}__{local}", target.name)
+                _log_aliases(self.ctx.working_dir, public_job_name(attempt["task"], local), target.name)
                 return submit(self.store, attempt, intent, target, dependencies, self.backend, self.hashes,
                               outcome, before_submit=check_admission)
         except BaseException:

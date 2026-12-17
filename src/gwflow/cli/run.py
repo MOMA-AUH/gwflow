@@ -34,13 +34,16 @@ def run(ctx, selectors, dry_run, force, details, plain):
     """
     workflow = load_workflow(ctx)
     with submission_guard(ctx.working_dir, workflow.working_dir):
+        prepared = None
         if workflow._has_composites:
-            store, _, scope = execution_scope(workflow, ctx, selectors, "run")
-            if not dry_run:
-                raise WorkflowError("Composite Task execution is unsupported. Use gwflow run --dry-run")
-            _preview_composition(workflow, store, scope)
-            return
-        plan = plan_workflow(workflow, ctx, selectors=selectors, force=force, command="run")
+            prepared = execution_scope(workflow, ctx, selectors, "run")
+            store, _, scope = prepared
+            if force or any("children" in structure for structure, _ in scope.values()):
+                if not dry_run:
+                    raise WorkflowError("Composite Task execution is unsupported. Use gwflow run --dry-run")
+                _preview_composition(workflow, store, scope)
+                return
+        plan = plan_workflow(workflow, ctx, selectors=selectors, force=force, command="run", prepared=prepared)
         hints = command_hints()
         report = Report(plan.store, plain=plain, hints=hints)
         report.plan(plan, selected_rows(workflow, plan, hints=hints), scheduler_dir=ctx.working_dir,

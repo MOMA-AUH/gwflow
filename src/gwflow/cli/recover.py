@@ -35,11 +35,11 @@ def recover(ctx, task):
     with submission_guard(ctx.working_dir, workflow.working_dir):
         store = Store.for_workflow(workflow)
         attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
-        if task not in set(workflow._task_declarations) | set(attempts):
+        if task not in set(workflow._tasks) | set(attempts):
             raise WorkflowError(f"Unknown Task {task!r}; recover requires one exact Task name")
         attempt = attempts.get(task)
         report = OperationReceipts(store, hints=command_hints())
-        declared = task in workflow._task_declarations
+        declared = task in workflow._tasks
         if attempt is None:
             report.recovery(task, attempt, [], declared=declared)
             return

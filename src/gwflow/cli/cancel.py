@@ -8,6 +8,7 @@ from gwf.backends import BackendStatus
 from gwf.core import pass_context
 
 from gwflow.attempts.store import Store
+from gwflow.authoring.names import public_job_name
 from gwflow.backends.factory import create_backend
 from gwflow.backends.slurm_observations import is_slurm_job_id
 from gwflow.cli.options import output_options
@@ -75,7 +76,7 @@ def cancel(ctx, selectors, dry_run, details, plain):
         with submission_guard(ctx.working_dir, workflow.working_dir):
             store = Store.for_workflow(workflow)
             attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
-            selected = task_selection(set(workflow._task_declarations) | set(attempts), selectors)
+            selected = task_selection(set(workflow._tasks) | set(attempts), selectors)
             connection = (create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config)
                           if selected & attempts.keys() else nullcontext())
             outcomes_by_task: dict[str, list[CancellationOutcome]] = {}
@@ -98,7 +99,7 @@ def cancel(ctx, selectors, dry_run, details, plain):
                 report = OperationReceipts(store, plain=plain)
                 for name, outcomes in outcomes_by_task.items():
                     attempt = attempts.get(name)
-                    removed = "; no longer declared" if name not in workflow._task_declarations else ""
+                    removed = "; no longer declared" if name not in workflow._tasks else ""
                     report.cancellations(name, attempt, outcomes, removed=removed,
                                          details=details or interrupted,
                                          total=totals.get(name),
@@ -118,7 +119,7 @@ def cancel_jobs(store, attempt, candidates, backend, ctx, dry_run):
         try:
             item = cancellation.observe_cancellation(store, attempt, candidate, backend, ctx.backend, foreign_slurm)
         except Exception as error:
-            report_error(error, f"Observing {name}__{local}")
+            report_error(error, f"Observing {public_job_name(name, local)}")
             yield CancellationOutcome(local, "unresolved",
                                       cancellation.cancellation_diagnostic_identity(store, attempt, candidate), str(error))
             continue
@@ -141,7 +142,7 @@ def cancel_jobs(store, attempt, candidates, backend, ctx, dry_run):
         try:
             cancellation.require_cancellation_identity(backend, ctx.backend, item)
         except Exception as error:
-            report_error(error, f"Identifying {name}__{local}")
+            report_error(error, f"Identifying {public_job_name(name, local)}")
             yield CancellationOutcome(local, "unresolved", item, str(error))
             continue
         if dry_run:
@@ -152,7 +153,7 @@ def cancel_jobs(store, attempt, candidates, backend, ctx, dry_run):
         try:
             cancellation.request_cancellation(backend, ctx.backend, item)
         except Exception as error:
-            report_error(error, f"Canceling {name}__{local}")
+            report_error(error, f"Canceling {public_job_name(name, local)}")
             outcome.state, outcome.reason = "failed", str(error)
         else:
             outcome.state = "requested"
