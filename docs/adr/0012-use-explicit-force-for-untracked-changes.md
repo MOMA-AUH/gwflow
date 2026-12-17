@@ -10,6 +10,16 @@ changes. Command tracking remains mandatory as decided in
 
 Cleanup retains its existing meaning: `gwflow clean TASK --delete` removes
 eligible disposable work while preserving retained results and Reuse evidence.
+
+The [composite cleanup preview](0007-give-managed-workflows-a-dedicated-cli.md)
+extends eligibility only to Internal Retained outputs. A retained file can
+serve a sibling without becoming a permanent Workflow result. Follow all
+aliases outward. Any route to the Workflow protects the file, including
+every ordinary top-level result. Otherwise require successful Completion of
+the first enclosing composite that keeps it internal, with the current
+mapping, exact child attempts and checked installation. The owner and every
+recorded reader must be inactive. Preview grants no deletion authority.
+
 Force retains its activity and ownership checks, removes the selected Task's
 previous results before replacement submission, and does not automatically select
 downstream consumers. Consumers recognize a changed producer attempt when later

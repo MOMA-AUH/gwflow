@@ -103,6 +103,14 @@ Cleanup previews list every recorded attempt for the matched Tasks, including ol
 
 Cleanup retains repeatable `--attempt UUID` selection for deliberately removing inactive failed, superseded, or repairable attempts. This mode cannot be combined with Task selectors, still requires `--delete` to perform deletion, and never bypasses ownership or inactivity checks. Explicit attempt selection preserves a supported way to reclaim work that ordinary cleanup keeps.
 
+For Composite Tasks, `clean` extends selection to the selected subtree and
+previews each ordinary child's Retained outputs separately from work and
+staging. An output can qualify only if its exposure stops inside a composite.
+[ADR 0012](0012-use-explicit-force-for-untracked-changes.md) describes the
+evidence required at that boundary. Selection never follows a dependency
+upstream. Explicit `--attempt` remains work-only. Until per-file deletion and
+recovery are supported, `--delete` preserves every installed output.
+
 The v0.6.0 release also rewrites the README as a short, precise getting-started guide for the average user. It should explain gwflow's purpose briefly, give prerequisites and installation instructions, present one minimal runnable workflow with the backend or worker setup needed to execute it, and show everyday use of the lean CLI: previewing, running all or selected Tasks, checking status and logs, forcing a selected Task, and previewing or performing work cleanup. Explain Reuse and protection of retained results in plain language alongside those examples. Current usage examples must use `gwflow` and the agreed command interface; `--help` supplies the complete option reference.
 
 Detailed authoring, container, lifecycle, recovery, and storage guidance belongs in linked documentation or examples rather than the README. Release history, implementation detail, and validation evidence stay outside the getting-started path, with useful existing material preserved in the appropriate reference or historical documentation. Current reference examples must also reflect the new CLI; historical validation evidence remains a record of the version it tested. This keeps installation and ordinary use easy to find without discarding the depth needed for advanced use and troubleshooting.

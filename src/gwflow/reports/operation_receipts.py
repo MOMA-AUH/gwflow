@@ -58,6 +58,8 @@ class OperationReceipts(ReportOutput):
         self._cleanup_summary(observations, removed, delete, interrupted)
         if not delete:
             self.status_line("No files removed. Use --delete to remove eligible work.")
+            if any(item.outputs for item in observations):
+                self.status_line("Output eligibility is preview only. --delete preserves all retained results.")
         elif not removed and not any(item.removing_path for item in observations):
             self.status_line("No files removed.")
         if any(item.explicit for item in observations):
@@ -76,13 +78,20 @@ class OperationReceipts(ReportOutput):
                 self._cleanup_attempt(item)
 
     def _cleanup_summary(self, observations, removed, delete, interrupted):
-        counts = Counter(item.outcome for item in observations)
-        summary = ", ".join(f"{counts[action]} {CLEANUP_LABELS[action].lower()}"
-                            for action in CLEANUP_LABELS if counts[action]) or "no recorded attempts"
+        def summarize(actions):
+            counts = Counter(actions)
+            return ", ".join(f"{counts[action]} {CLEANUP_LABELS[action].lower()}"
+                             for action in CLEANUP_LABELS if counts[action])
+
+        summary = summarize(item.outcome for item in observations) or "no recorded attempts"
+        outputs = summarize(output.action for item in observations for output in item.outputs)
         incomplete = any(item.outcome in ("failed", "blocked", "partial", "not_processed", "unassessed") for item in observations)
         heading = ("Partial cleanup" if delete and removed and incomplete else
-                   "Cleanup interrupted" if interrupted else "Cleanup outcomes" if delete else "Cleanup preview")
+                   "Cleanup interrupted" if interrupted else "Cleanup outcomes" if delete else
+                   "Work cleanup preview" if outputs else "Cleanup preview")
         self.status_line(heading + " — " + summary, style="bold cyan")
+        if outputs:
+            self.status_line("Retained outputs — " + outputs, style="bold cyan")
 
     def _cleanup_attempt(self, item):
         attempt = item.attempt
@@ -96,6 +105,8 @@ class OperationReceipts(ReportOutput):
                 self.status_line(f"    Staging: {path}")
         if item.paths_error:
             self.status_line(f"    Staging paths unavailable: {item.paths_error}")
+        for output in item.outputs:
+            self.status_line(f"    Output {output.path}: {CLEANUP_LABELS[output.action]} — {output.reason}")
         for path in item.removed_paths:
             self.status_line(f"    Known removed: {path}")
         if item.removing_path:
