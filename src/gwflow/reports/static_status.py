@@ -27,7 +27,6 @@ from gwflow.reports.task_status import (
     job_diagnostics,
     observed_jobs,
     overview_counts,
-    plan_reason,
     required_followup,
     summary,
 )
@@ -141,7 +140,9 @@ class Report(ReportOutput):
                           "job totals include only available observations.")
             for row, jobs, unavailable in observations[:5]:
                 detail = []
-                if state == "blocked":
+                if row.upstream:
+                    detail.append(row.upstream)
+                if row.task.action == "blocked":
                     detail.append(blocking_detail(row.task.reason, self.hints))
                 if row.task.action == "compact":
                     detail.append(row.task.reason)
@@ -295,7 +296,7 @@ class Report(ReportOutput):
         for row in rows:
             task = row.task
             action = NEXT_ACTIONS[task.action]
-            reason = plan_reason(task)
+            reason = row.reason_summary
             if self.terminal and (self.plain or self.console.width < 64):
                 self.line("Task " + task.name)
                 self.line("  " + action, style="bold cyan")
@@ -365,6 +366,6 @@ class Report(ReportOutput):
                 table.add_row(self.text(name, style=style), self.state(state))
         if not self.plain and self.console.width >= 48:
             self.console.print(table)
-        for line in (f"Condition: {condition(task)}", f"Next action: {NEXT_ACTIONS[task.action]}", f"Reason: {format_reason(task.reason)}",
+        for line in (f"Condition: {condition(task)}", f"Next action: {NEXT_ACTIONS[task.action]}", f"Reason: {format_reason(row.reason)}",
                      *task_details(self.store, task, scheduler_dir)):
             self.line("  " + line)

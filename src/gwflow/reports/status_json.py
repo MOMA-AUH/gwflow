@@ -48,6 +48,6 @@ def status_document(rows, tasks, *, details=False):
          "attempt_id": row.task.attempt["attempt"] if row.task.attempt else None,
          "state": row.state, "next_action": NEXT_ACTIONS[row.task.action].lower(),
          "progress": {"completed": row.completed, "total": row.total},
-         "reason": {"code": row.task.reason_code, "message": row.task.reason},
+         "reason": {"code": row.task.reason_code, "message": row.reason},
          **({"jobs": job_records(row)} if details else {})}
         for row in rows], "notices": workflow_notices(tasks)}
