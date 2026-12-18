@@ -21,6 +21,7 @@ from gwflow.browser.task_views import GroupsView, TasksView
 from gwflow.browser.widgets import BrowserView, ErrorView, InspectionStatus, Shortcuts
 from gwflow.display.diagnostics import error_message
 from gwflow.display.progress import progress_display
+from gwflow.reports.task_status import show_overview
 from gwflow.supervision.inspection_client import InspectionProcess
 
 
@@ -84,11 +85,12 @@ class StatusBrowser(App[int]):
                 Binding("slash", "search", "Search"), Binding("f", "filter", "Filter"),
                 Binding("question_mark", "help", "Help")]
 
-    def __init__(self, arguments, *, selectors=(), statuses=(), details=False):
+    def __init__(self, arguments, *, selectors=(), statuses=(), details=False, grouped=False):
         super().__init__()
         self.no_color = False
         self.arguments = arguments
         self.selectors, self.statuses, self.details = selectors, statuses, details
+        self.grouped = grouped
         self.name_query = ""
         self.inspection = None
         self.snapshot: dict | None = None
@@ -185,7 +187,8 @@ class StatusBrowser(App[int]):
         if self.snapshot is None:
             self.show_snapshot_view(ErrorView(self.failure, self.captured_output))
             return
-        self.show_snapshot_view(TasksView(expanded=self.details) if self.selectors or self.details else GroupsView())
+        overview = show_overview(self.selectors, grouped=self.grouped, details=self.details)
+        self.show_snapshot_view(GroupsView() if overview else TasksView(expanded=self.details))
 
     async def update_views(self):
         """Reconcile navigation with the current captured selection and filters."""
@@ -280,13 +283,13 @@ class StatusBrowser(App[int]):
         super()._handle_exception(error)
 
 
-def run_browser(ctx, selectors, statuses, details):
+def run_browser(ctx, selectors, statuses, details, *, grouped=False):
     options = ctx.inspection_options()
     root = click.get_current_context().find_root()
     if root.get_parameter_source("verbose") == click.core.ParameterSource.COMMANDLINE:
         options.extend(("--verbose", root.params["verbose"]))
     arguments = options, selectors
-    app = StatusBrowser(arguments, selectors=selectors, statuses=statuses, details=details)
+    app = StatusBrowser(arguments, selectors=selectors, statuses=statuses, details=details, grouped=grouped)
     try:
         result = app.run()
     finally:

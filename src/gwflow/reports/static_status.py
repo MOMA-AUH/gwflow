@@ -3,6 +3,8 @@
 import shlex
 from collections import Counter
 from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Literal
 
 import click
 from rich import box
@@ -33,6 +35,25 @@ from gwflow.reports.task_status import (
 )
 
 _LIFECYCLE_NAMES = {"gwflow_prepare": "[preparation]", "gwflow_complete": "[completion]"}
+
+
+@dataclass
+class _StatusLine:
+    kind: Literal["task", "job", "context"]
+    label: str
+    state: str = ""
+    progress: Text = field(default_factory=Text)
+    detail: str = ""
+
+    def cells(self, target_column):
+        labels = [Text(self.label)]
+        if target_column:
+            labels.insert(0 if self.kind == "job" else 1, Text())
+        return [*labels, Text(self.state), self.progress, Text(self.detail)]
+
+    @property
+    def style(self):
+        return "dim" if self.kind == "context" else STATE_STYLES[self.state][1]
 
 
 class Report(ReportOutput):
@@ -223,27 +244,65 @@ class Report(ReportOutput):
             click.echo("  " + shlex.join(self.hints("recover", name)), color=False, file=self.stream)
         self.status_line("Recovery records your assertion; it submits no jobs and does not establish success.")
 
-    def status(self, rows, total, *, expand=False):
+    def _connector(self, last):
+        if self.plain:
+            return "`- " if last else "|- "
+        return "└─ " if last else "├─ "
+
+    def _status_rows(self, rows, tree, expand):
+        # selected_rows already orders dependencies with declaration-order ties.
+        # Preserve that order among siblings, then walk each subtree together.
+        children = {"": []}
+
+        def add_path(name):
+            if name in children:
+                return
+            parent = name.rpartition("/")[0] if tree else ""
+            add_path(parent)
+            children[parent].append(name)
+            children[name] = []
+
+        visible = {row.task.name: row for row in rows}
+        for name in visible:
+            add_path(name)
+
+        def branch(parent, indent, completing=False):
+            siblings = children[parent]
+            for index, name in enumerate(siblings):
+                last = index == len(siblings) - 1 and not completing
+                row = visible.get(name)
+                label = (indent + self._connector(last) if parent else "") + name
+                if row is None:
+                    yield _StatusLine("context", label + " (context)")
+                else:
+                    yield _StatusLine("task", label, row.state, self.progress(row.completed, row.total), row.detail)
+                guide = "   " if last else ("|  " if self.plain else "│  ")
+                prefix = indent + guide if parent else ""
+                jobs = list(self._status_jobs(row)) if expand and row else []
+                for job, state in jobs[:-1]:
+                    yield _StatusLine("job", prefix + job, state)
+                if children[name]:
+                    yield from branch(name, prefix, completing=bool(jobs))
+                if jobs:
+                    job, state = jobs[-1]
+                    yield _StatusLine("job", prefix + job, state)
+
+        yield from branch("", "")
+
+    def status(self, rows, total, *, expand=False, tree=False):
         self.status_line(summary(rows, total), style="bold cyan")
         if not rows:
             self.status_line("No Tasks selected.")
             return
-        if context := ancestor_context(row.task.name for row in rows):
+        if not tree and (context := ancestor_context(row.task.name for row in rows)):
             self.status_line(context, style="dim")
-        headers = ["Task", *(["Target"] if expand else []), "State", "Jobs completed", "Detail"]
-        entries = []
-        for row in rows:
-            cells = [row.task.name, *([""] if expand else []), row.state,
-                     self.progress(row.completed, row.total), row.detail]
-            entries.append((cells, row.state))
-            if expand:
-                for name, state in self._status_jobs(row):
-                    entries.append((["", name, state, "", ""], state))
+        target_column = expand and not tree
+        headers = ["Task / Target" if tree and expand else "Task", *(["Target"] if target_column else []),
+                   "State", "Jobs completed", "Detail"]
         headers = [Text(value) for value in headers]
-        entries = [([value if isinstance(value, Text) else Text(value) for value in cells], state)
-                   for cells, state in entries]
-        widths = [max(cells[index].cell_len for cells in [headers, *(cells for cells, _ in entries)])
-                  for index in range(len(headers))]
+        entries = list(self._status_rows(rows, tree, expand))
+        table = [entry.cells(target_column) for entry in entries]
+        widths = [max(cell.cell_len for cell in column) for column in zip(headers, *table, strict=True)]
         if not self.terminal or sum(widths) + 2 * (len(widths) - 1) <= self.console.width:
             def line(cells):
                 text = Text("  ").join(value + " " * (width - value.cell_len)
@@ -251,27 +310,41 @@ class Report(ReportOutput):
                 text.rstrip()
                 return text
             self.status_line(line(headers), style="bold")
-            for cells, state in entries:
-                self.status_line(line(cells), style=STATE_STYLES[state][1])
+            for entry, cells in zip(entries, table, strict=True):
+                self.status_line(line(cells), style=entry.style)
             return
-        for index, row in enumerate(rows):
+
+        self._stacked_status(entries, tree)
+
+    def _stacked_status(self, entries, tree):
+        def identifier(value, style=""):
+            if tree:
+                # Let the terminal wrap the name and connector as a unit.
+                self.console.print(Text(value, style="" if self.plain else style), soft_wrap=True)
+            else:
+                self.status_line(value, style=style)
+
+        for index, entry in enumerate(entries):
+            if entry.kind == "context":
+                identifier(entry.label, style=entry.style)
+                continue
+            if entry.kind == "job":
+                identifier(entry.label if tree else "  " + entry.label)
+                self.status_line("    State: " + entry.state, style=entry.style)
+                continue
             if index:
                 self.status_line("")
-            self.status_line(row.task.name, style="bold")
-            self.status_line("  State: " + row.state, style=STATE_STYLES[row.state][1])
-            self.status_line(Text("  Jobs completed: ") + self.progress(row.completed, row.total))
-            if row.detail:
-                self.status_line("  " + row.detail)
-            if expand:
-                for name, state in self._status_jobs(row):
-                    self.status_line("  " + name)
-                    self.status_line("    State: " + state, style=STATE_STYLES[state][1])
+            identifier(entry.label, style="bold")
+            self.status_line("  State: " + entry.state, style=entry.style)
+            self.status_line(Text("  Jobs completed: ") + entry.progress)
+            if entry.detail:
+                self.status_line("  " + entry.detail)
 
     def _status_jobs(self, row):
         names = lifecycle_jobs(ordered_targets(row.task.structure))
         for index, local in enumerate(names):
             last = index == len(names) - 1
-            branch = ("`- " if last else "|- ") if self.plain else ("└─ " if last else "├─ ")
+            branch = self._connector(last)
             label = f" {_LIFECYCLE_NAMES[local]}" if local in _LIFECYCLE_NAMES else ""
             yield branch + public_job_name(row.task.name, local) + label, row.jobs[local]
 
