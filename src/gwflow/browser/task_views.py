@@ -23,18 +23,22 @@ from gwflow.browser.widgets import (
     JobPrompt,
     ProgressColumns,
     TaskPrompt,
+    TreeGroupPrompt,
     VimScroll,
     job_state_text,
     state_text,
     task_summary,
 )
 from gwflow.display.progress import progress_display
-from gwflow.reports.task_status import ACTIVE, ancestor_context, ancestor_names, bracket_children, task_children
+from gwflow.reports.task_status import (
+    ACTIVE, GroupSummary, StatusTree, ancestor_context, bracket_children, group_progress, show_group_jobs,
+)
 
 
 class GroupsView(BrowserView):
-    def __init__(self):
+    def __init__(self, *, explicit=True):
         super().__init__(["Groups"])
+        self.explicit = explicit
         self.groups = []
 
     def compose(self) -> ComposeResult:
@@ -47,6 +51,7 @@ class GroupsView(BrowserView):
                                max((len(f"{len(group['members'])}/{len(group['members'])}")
                                     for group in self.snapshot['groups']), default=3))
         tasks = {task["name"]: task for task in self.snapshot["tasks"]}
+        show_jobs = show_group_jobs(self.explicit, (task.get("in_composition") for task in tasks.values()))
         for group in self.snapshot["groups"]:
             members = [tasks[name] for name in group["members"]]
             matching = sum(self.app.matches(task) for task in members)
@@ -54,10 +59,11 @@ class GroupsView(BrowserView):
                 continue
             self.groups.append(group)
             counts = Counter("active" if task["state"] in ACTIVE else task["state"] for task in members)
+            jobs = group_progress(group["members"], self.snapshot["progress"]) if show_jobs else None
             options.append(Option(GroupPrompt(group["label"], counts, len(members),
                                               matching if (self.app.statuses or
                                                            self.app.name_query) else None,
-                                              columns),
+                                              columns, jobs),
                                   id="group:" + group["key"]))
         yield self.listing(options, columns, "Groups")
         yield self.footer()
@@ -81,6 +87,8 @@ class TaskItem:
     label: str
     task: dict | None
     job: dict | None = None
+    group: GroupSummary | None = None
+    group_prefix: str = ""
 
     @property
     def identifier(self):
@@ -89,6 +97,8 @@ class TaskItem:
     def option(self, columns, progress):
         if self.job:
             prompt = JobPrompt(self.job, columns, self.label)
+        elif self.group:
+            prompt = TreeGroupPrompt(self.group, columns, self.group_prefix)
         elif self.task is None:
             prompt = Text(self.label + " (context)", style="dim")
         else:
@@ -141,7 +151,11 @@ class TasksView(BrowserView):
         states = [state_text(task['state']).cell_len for task in visible]
         states.extend(job_state_text(item.job).cell_len for item in self.items if item.job)
         progress = [self.snapshot["progress"][task["name"]] for task in visible]
-        columns = ProgressColumns(max((cell_len(item.label) for item in self.items), default=8),
+        for item in self.items:
+            if item.group:
+                states.append(len(item.group.reuse))
+                progress.append(item.group.jobs)
+        columns = ProgressColumns(max((cell_len(item.group_prefix + item.label) for item in self.items), default=8),
                                   max((len(f"{counts.completed}/{counts.total}") for counts in progress), default=3),
                                   progress_label="Progress", state_width=max(states, default=5),
                                   name_label="Instance" if show_keys else "Name",
@@ -200,12 +214,24 @@ class TreeView(TasksView):
         super().__init__(show_jobs=show_jobs)
         self.open_branches: set[str] = set()
         self.tasks = None
+        self.focused_task = None
+
+    def observe_snapshot(self):
+        task, _ = self.selection()
+        self.focused_task = task["name"] if task else None
+        return True
 
     def prepare_list(self, tasks):
-        self.child_names = task_children(tasks)
+        states = {task["name"]: task["state"] for task in self.snapshot["tasks"]}
+        self.hierarchy = StatusTree(states, self.snapshot["progress"], tasks,
+                                    groups=self.snapshot.get("groups", ()),
+                                    sibling_dependencies=self.snapshot.get("sibling_dependencies", {}))
         if self.tasks is None:
             matches = (name for name, task in tasks.items() if self.show_jobs or task.get("explicit_match"))
-            self.open_branches = ancestor_names(matches)
+            self.open_branches = self.hierarchy.ancestors(matches)
+        elif self.focused_task in tasks:
+            # A new group may have appeared above a previously visible Task.
+            self.open_branches.update(self.hierarchy.ancestors([self.focused_task]))
         self.tasks = tasks
 
     def footer(self):
@@ -216,10 +242,14 @@ class TreeView(TasksView):
 
     def task_items(self, tasks, show_keys):
         def branch(parent, indent):
-            for name in self.child_names[parent]:
+            for name in self.hierarchy.children[parent]:
                 task = tasks.get(name)
-                marker = ("▾ " if name in self.open_branches else "▸ ") if self.child_names[name] else "  "
-                yield TaskItem(name, indent + marker + name.rpartition("/")[2], task)
+                marker = ("▾ " if name in self.open_branches else "▸ ") if self.hierarchy.children[name] else "  "
+                group = self.hierarchy.groups.get(name)
+                if group:
+                    yield TaskItem(name, group.label, None, group=group, group_prefix=indent + marker + "[group] ")
+                else:
+                    yield TaskItem(name, indent + marker + name.rpartition("/")[2], task)
                 jobs = task["jobs"] if self.show_jobs and task else ()
                 rows = [TaskItem(name, indent + "    " + job["local"], task, job) for job in jobs]
                 subtree = branch(name, indent + "  ") if name in self.open_branches else ()
@@ -227,24 +257,29 @@ class TreeView(TasksView):
 
         yield from branch("", "")
 
+    def on_option_list_option_selected(self, event):
+        if self.items[event.option_index].group:
+            self.action_branch("space")
+
     def action_branch(self, key):
         listing = self.focused
         if not isinstance(listing, OptionList) or listing.highlighted is None:
             return
         item = self.items[listing.highlighted]
         name = item.name
-        children = self.child_names[name]
+        children = self.hierarchy.children[name]
         if key == "e":
-            self.open_branches.update(parent for parent, names in self.child_names.items() if parent and names)
+            self.open_branches.update(parent for parent, names in self.hierarchy.children.items() if parent and names)
         elif key == "c":
             self.open_branches.clear()
-            name = name.partition("/")[0]
+            while parent := self.hierarchy.parents[name]:
+                name = parent
         elif item.job:
             if key == "left":
                 listing.highlighted = listing.get_option_index(task_id(name))
             return
         elif key == "left" and (not children or name not in self.open_branches):
-            parent = name.rpartition("/")[0]
+            parent = self.hierarchy.parents[name]
             if parent:
                 listing.highlighted = listing.get_option_index(task_id(parent))
             return

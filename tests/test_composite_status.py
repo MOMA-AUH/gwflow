@@ -23,6 +23,161 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
         (self.work / "a.txt").write_text("pear\napple\npear\n")
         (self.work / "b.txt").write_text("pear\nbanana\napple\n")
 
+    def repeated_baskets(self):
+        workflow = self.work / "workflow.py"
+        definitions = workflow.read_text().split("gwf = Workflow()")[0]
+        workflow.write_text(definitions.replace("alias=name", "key=name") +
+                            'gwf = Workflow()\n'
+                            'gwf.task(Baskets("a.txt", "b.txt"), key="west")\n'
+                            'gwf.task(Sort("a.txt"), alias="Sample", key="A")\n'
+                            'gwf.task(Baskets("a.txt", "b.txt"), alias="Baskets", key="east")\n')
+
+    def test_static_tree_groups_selected_siblings_before_filtering(self):
+        self.repeated_baskets()
+        self.run_complete("Baskets__west")
+        tree = self.cli("status", "--tree")
+        self.assertIn("7 of 7 Tasks selected", tree)
+        self.assertEqual([" ".join(line.split()) for line in tree.splitlines() if "/" in line], [
+            "[group] Baskets 8/16 1/2 reusable",
+            "|- Baskets__west reusable 8/8 work present",
+            "| `- [group] Sort 6/6 2/2 reusable",
+            "| |- Baskets__west/Sort__A reusable 3/3 work present",
+            "| `- Baskets__west/Sort__B reusable 3/3 work present",
+            "`- Baskets__east pending 0/8",
+            "`- [group] Sort 0/6 0/2 reusable",
+            "|- Baskets__east/Sort__A pending 0/3",
+            "`- Baskets__east/Sort__B pending 0/3",
+            "Sample__A pending 0/3",
+        ])
+        filtered = self.cli("status", "--tree", "--status", "pending")
+        self.assertRegex(filtered, r"\[group\] Baskets\s+8/16\s+1/2 reusable")
+        self.assertNotIn("Baskets__west", filtered)
+        singletons = self.cli("status", "--tree", "*/Sort__A")
+        self.assertNotIn("[group]", singletons)
+        self.assertIn("Baskets__east/Sort__A", singletons)
+        self.assertIn("Baskets__west/Sort__A", singletons)
+
+    async def test_keyboard_groups_keep_repeated_local_names_under_the_right_parent(self):
+        self.repeated_baskets()
+        self.run_complete("Baskets__west")
+        app = self.browser(tree=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            text = await self.shown(app, pilot, "selected Tasks")
+            self.assertRegex(text, r"▸ \[group\] Baskets\s+8/16.*1/2 reusable")
+            self.assertIn("Sample__A", text)
+            self.assertNotIn("Baskets__west", text)
+            await pilot.resize_terminal(40, 12)
+            await pilot.pause()
+            self.assertIn("8/16", visible_text(app))
+            self.assertIn("1/2 reusable", visible_text(app))
+            await pilot.resize_terminal(120, 40)
+            await pilot.press("right", "right", "space", "down", "right")
+            self.assertRegex(visible_text(app), r"▾ \[group\] Sort\s+6/6.*2/2 reusable")
+            await pilot.press("right", "enter")
+            self.assertIn("Baskets__west/Sort__A", visible_text(app))
+            self.assertIn("Jobs completed: 3/3", visible_text(app))
+            await pilot.press("escape", "left", "left", "down", "right", "right", "enter")
+            self.assertRegex(visible_text(app), r"▾ \[group\] Sort\s+0/6.*0/2 reusable")
+            await pilot.press("right", "enter")
+            self.assertIn("Baskets__east/Sort__A", visible_text(app))
+            self.assertIn("Jobs completed: 0/3", visible_text(app))
+            await pilot.press("escape", "c", "e", "down", "enter")
+            self.assertIn("Tasks > Baskets__west", visible_text(app))
+            self.assertIn("Jobs completed: 2/2", visible_text(app))
+            await pilot.press("q")
+
+    def test_grouped_progress_counts_nested_instances_of_one_factory_only_once(self):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().split("gwf = Workflow()")[0] + """
+@task_template
+def Batch(source, nested=False):
+    task = CompositeTask(inputs=[source])
+    task.task(Batch(source) if nested else Sort(source))
+    return task
+
+gwf = Workflow()
+gwf.task(Batch("a.txt", nested=True), key="west")
+gwf.task(Batch("b.txt"), key="east")
+gwf.task(Batch("a.txt"), alias="Extra")
+""")
+        self.run_complete("Batch__west/Batch")
+        overview = self.cli("status", "Batch__*", "*/Batch", "--grouped")
+        self.assertIn("5 of 7 Tasks selected", overview)
+        self.assertRegex(overview, r"(?m)^Sort\s+1/2\s+1 pending.*3/6\b")
+        self.assertRegex(overview, r"(?m)^Batch\s+1/3\s+2 pending.*5/12\b")
+        self.assertNotIn("Extra", overview)
+        narrow = self.terminal_cli("status", "Batch__*", "--grouped", "--static",
+                                   width=40, no_color=True).stdout
+        self.assertIn("5/12", narrow)
+        self.assertIn("3/6", narrow)
+
+    async def test_grouped_shortcut_combines_selected_children_across_parents(self):
+        self.repeated_baskets()
+        self.run_complete("Baskets__east/Sort__A")
+        app = self.browser(tree=True, selectors=("*/Sort__?",))
+        async with app.run_test(size=(120, 40)) as pilot:
+            tree = await self.shown(app, pilot, "selected Tasks")
+            self.assertEqual(tree.count("▾ [group] Sort"), 2)
+            self.assertNotIn("Sample__A", tree)
+            await pilot.press("enter")
+            self.assertIn("Baskets__west/Sort__A", visible_text(app))
+            await pilot.press("g")
+            groups = visible_text(app)
+            self.assertIn("Showing 4 of 4 selected Tasks", groups)
+            self.assertRegex(groups, r"Sort\s+1/4.*3/12\b")
+            self.assertNotIn("Baskets", groups)
+            await pilot.press("enter")
+            members = visible_text(app)
+            self.assertRegex(members, r"Baskets__west/Sort__A\s+0/3")
+            self.assertRegex(members, r"Baskets__east/Sort__A\s+3/3")
+            await pilot.press("down", "down", "enter")
+            self.assertIn("Baskets__east/Sort__A", visible_text(app))
+            self.assertIn("Jobs completed: 3/3", visible_text(app))
+            await pilot.press("q")
+
+    async def test_adding_a_sibling_on_refresh_keeps_the_focused_task_reachable(self):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text() + '\ngwf.task(Sort("a.txt"), key="A")\n')
+        app = self.browser(tree=True, selectors=("Sort__*",))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "Sort__A")
+            workflow.write_text(workflow.read_text() + 'gwf.task(Sort("b.txt"), key="B")\n')
+            await pilot.press("r")
+            tree = await self.shown(app, pilot, "Showing 2 of 2 selected Tasks")
+            self.assertIn("▾ [group] Sort", tree)
+            await pilot.press("enter")
+            self.assertIn("Tasks > Sort__A", visible_text(app))
+            await pilot.press("q")
+
+    async def test_nested_group_keeps_its_marker_and_progress_after_resize(self):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().split("gwf = Workflow()")[0] + """
+@task_template
+def Box(source, depth):
+    task = CompositeTask(inputs=[source])
+    if depth:
+        task.task(Box(source, depth - 1))
+    else:
+        for key in ("A", "B"):
+            task.task(Sort(source), alias="FruitSamples", key=key)
+    return task
+
+gwf = Workflow()
+gwf.task(Box("a.txt", 8))
+""")
+        app = self.browser(tree=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "selected Tasks")
+            await pilot.press("e", "end", "left")
+            self.assertIn("▾ [group] FruitSamples", visible_text(app))
+            await pilot.resize_terminal(40, 12)
+            await pilot.press("space")
+            tree = visible_text(app)
+            self.assertIn("▸ [group] FruitSamples", tree)
+            self.assertIn("0/2 reusable", tree)
+            self.assertIn("0/6", tree)
+            await pilot.press("q")
+
     def test_conflicting_views_are_usage_errors_including_structured_json(self):
         conflict = self.cli_result("status", "--tree", "--grouped", success=False)
         self.assertEqual(conflict.returncode, 2)

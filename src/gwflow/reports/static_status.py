@@ -24,26 +24,33 @@ from gwflow.reports.task_status import (
     ATTENTION,
     DIAGNOSTIC_JOBS,
     NEXT_ACTIONS,
+    StatusTree,
     TaskProgress,
     ancestor_context,
     blocking_detail,
     bracket_children,
     format_reason,
+    group_progress,
     job_diagnostics,
     observed_jobs,
     overview_counts,
     required_followup,
     subtree_progress,
     summary,
-    task_children,
 )
 
 _LIFECYCLE_NAMES = {"gwflow_prepare": "[preparation]", "gwflow_complete": "[completion]"}
 
 
+def _row_progress(rows):
+    return subtree_progress(
+        TaskProgress(name=row.task.name, completed=row.completed, total=row.total, detail=row.detail)
+        for row in rows)
+
+
 @dataclass
 class _StatusLine:
-    kind: Literal["task", "job", "context"]
+    kind: Literal["task", "job", "context", "group"]
     label: str
     state: str = ""
     progress: Text = field(default_factory=Text)
@@ -57,6 +64,8 @@ class _StatusLine:
 
     @property
     def style(self):
+        if self.kind == "group":
+            return "bold cyan"
         return "dim" if self.kind == "context" else STATE_STYLES[self.state][1]
 
 
@@ -83,7 +92,7 @@ class Report(ReportOutput):
                 labels.append(Text(f"{symbol} {label}", style=style))
         return Text(", ").join(labels)
 
-    def overview(self, groups, rows, total, *, matching=None):
+    def overview(self, groups, rows, total, *, matching=None, show_jobs=False):
         def render(text):
             if self.plain:
                 self.status_line(text.plain)
@@ -96,16 +105,16 @@ class Report(ReportOutput):
         counts = overview_counts(rows)
         render(self._state_counts(counts))
         selected = {row.task.name: row for row in rows}
-        visible = [(group, [selected[name] for name in group.members if name in selected]) for group in groups]
-        visible = [(group, members) for group, members in visible if members and (
-            matching is None or any(row.task.name in matching for row in members))]
+        visible = [group for group in groups if matching is None or not matching.isdisjoint(group.members)]
         if not visible:
             self.status_line("No Tasks match the filter." if rows else "No Tasks selected.")
             return
-        width = max(5, *(Text(group.label).cell_len for group, _ in visible))
+        width = max(5, *(Text(group.label).cell_len for group in visible))
         self.status_line("")
+        progress = _row_progress(rows) if show_jobs else {}
         entries = []
-        for group, members in visible:
+        for group in visible:
+            members = [selected[name] for name in group.members]
             counts = overview_counts(members)
             fraction = self.progress(counts['reusable'], len(members))
             if not self.plain:
@@ -117,26 +126,37 @@ class Report(ReportOutput):
                 if other.plain:
                     other += Text("; ")
                 other += Text(f"{count} Task{'s match' if count != 1 else ' matches'} the filter")
-            entries.append((group.label, fraction, other))
-        fraction_width = max(8, *(fraction.cell_len for _, fraction, _ in entries))
+            jobs = Text()
+            if show_jobs:
+                counts = group_progress(group.members, progress)
+                jobs = self.progress(counts.completed, counts.total)
+            entries.append((group.label, fraction, other, jobs))
+        fraction_width = max(8, *(fraction.cell_len for _, fraction, _, _ in entries))
+        states_width = max(len("Other states"), *(other.cell_len for _, _, other, _ in entries))
         heading = f"{'Group':<{width}}  {'Reusable':>{fraction_width}}  Other states"
+        if show_jobs:
+            heading += " " * (states_width - len("Other states") + 2) + "Jobs completed"
         lines = []
-        for label, fraction, other in entries:
+        for label, fraction, other, jobs in entries:
             line = Text(label + " " * (width - Text(label).cell_len + 2 + fraction_width - fraction.cell_len))
             line += fraction
-            if other.plain:
+            if other.plain or show_jobs:
                 line += Text("  ") + other
+            if show_jobs:
+                line += Text(" " * (states_width - other.cell_len + 2)) + jobs
             lines.append(line)
         if not self.terminal or max(Text(heading).cell_len, *(line.cell_len for line in lines)) <= self.console.width:
             self.status_line(heading, style="bold")
             for line in lines:
                 render(line)
         else:
-            for index, (label, fraction, other) in enumerate(entries):
+            for index, (label, fraction, other, jobs) in enumerate(entries):
                 if index:
                     self.status_line("")
                 self.status_line(label, style="bold")
                 render(Text("  Reusable: ") + fraction)
+                if show_jobs:
+                    render(Text("  Jobs completed: ") + jobs)
                 if other.plain:
                     render(Text("  Other states: ") + other)
 
@@ -255,15 +275,21 @@ class Report(ReportOutput):
 
     def _status_rows(self, rows, tree, expand, progress):
         visible = {row.task.name: row for row in rows}
-        children = task_children(visible) if tree else {"": list(visible)}
+        children = tree.children if tree else {"": list(visible)}
 
         def branch(parent, indent, completing=False):
             siblings = children[parent]
             for index, name in enumerate(siblings):
                 last = index == len(siblings) - 1 and not completing
                 row = visible.get(name)
-                label = (indent + self._connector(last) if parent else "") + name
-                if row is None:
+                prefix = indent + self._connector(last) if parent else ""
+                label = prefix + name
+                if tree and name in tree.groups:
+                    group = tree.groups[name]
+                    yield _StatusLine("group", prefix + "[group] " + group.label,
+                                      progress=self.progress(group.jobs.completed, group.jobs.total),
+                                      detail=group.reuse)
+                elif row is None:
                     yield _StatusLine("context", label + " (context)")
                 else:
                     counts = progress[name]
@@ -281,7 +307,7 @@ class Report(ReportOutput):
 
         yield from branch("", "")
 
-    def status(self, rows, total, *, expand=False, tree=False, selected=None):
+    def status(self, rows, total, *, expand=False, tree=None, selected=None):
         self.status_line(summary(rows, total), style="bold cyan")
         if not rows:
             self.status_line("No Tasks selected.")
@@ -292,10 +318,11 @@ class Report(ReportOutput):
         headers = ["Task / Target" if tree and expand else "Task", *(["Target"] if target_column else []),
                    "State", "Jobs completed", "Detail"]
         headers = [Text(value) for value in headers]
-        progress = subtree_progress(
-            TaskProgress(name=row.task.name, completed=row.completed, total=row.total, detail=row.detail)
-            for row in (rows if selected is None else selected))
-        entries = list(self._status_rows(rows, tree, expand, progress))
+        selected = rows if selected is None else selected
+        progress = _row_progress(selected)
+        hierarchy = StatusTree({row.task.name: row.state for row in selected}, progress,
+                               {row.task.name for row in rows}, **tree) if tree else None
+        entries = list(self._status_rows(rows, hierarchy, expand, progress))
         table = [entry.cells(target_column) for entry in entries]
         widths = [max(cell.cell_len for cell in column) for column in zip(headers, *table, strict=True)]
         if not self.terminal or sum(widths) + 2 * (len(widths) - 1) <= self.console.width:
@@ -329,8 +356,9 @@ class Report(ReportOutput):
                 continue
             if index:
                 self.status_line("")
-            identifier(entry.label, style="bold")
-            self.status_line("  State: " + entry.state, style=entry.style)
+            identifier(entry.label, style=entry.style if entry.kind == "group" else "bold")
+            if entry.kind != "group":
+                self.status_line("  State: " + entry.state, style=entry.style)
             self.status_line(Text("  Jobs completed: ") + entry.progress)
             if entry.detail:
                 self.status_line("  " + entry.detail)

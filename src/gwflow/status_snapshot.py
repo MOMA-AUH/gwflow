@@ -20,8 +20,8 @@ from gwflow.reports.task_status import (
     observed_job_state,
     selected_rows,
     subtree_selection,
-    task_groups,
     task_order,
+    tree_structure,
 )
 from gwflow.storage.submission_lock import submission_guard
 from gwflow.submissions.log_paths import submission_log_paths
@@ -87,9 +87,7 @@ def capture_snapshot(ctx, destination, selectors):
             "total": len(workflow._tasks),
             "tasks": tasks,
             "notices": notices.getvalue().strip(),
-            "groups": [{"label": group.label, "key": group.qualified,
-                        "members": [name for name in group.members if name in names]}
-                       for group in task_groups(workflow, plan)],
+            **tree_structure(workflow, plan, names),
         }
     destination.write_text(json.dumps(snapshot))
 

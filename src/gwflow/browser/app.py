@@ -195,7 +195,7 @@ class StatusBrowser(App[int]):
         if self.tree_view:
             self.show_snapshot_view(TreeView(show_jobs=self.details))
         elif show_overview(self.selectors, grouped=self.grouped, details=self.details):
-            self.show_snapshot_view(GroupsView())
+            self.show_snapshot_view(GroupsView(explicit=self.grouped))
         else:
             self.show_snapshot_view(TasksView(show_jobs=self.details))
 

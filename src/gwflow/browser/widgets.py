@@ -162,9 +162,10 @@ def job_state_text(job):
 
 
 class GroupPrompt:
-    def __init__(self, label, counts, total, matching, columns):
+    def __init__(self, label, counts, total, matching, columns, jobs=None):
         self.label, self.counts, self.total, self.matching = label, counts, total, matching
         self.columns = columns
+        self.jobs = jobs
 
     def __rich_console__(self, console, options):
         states = Text()
@@ -175,6 +176,11 @@ class GroupPrompt:
                 states.append("  ")
             states.append_text(state_text(state))
             states.append(f" {count}")
+        if self.jobs:
+            if states:
+                states.append("  ")
+            completed = "?" if self.jobs.completed is None else self.jobs.completed
+            states.append(f"Jobs {completed}/{self.jobs.total}", style="bold")
         name_width, progress_width = self.columns.widths(options.max_width)
         single_line = options.max_width >= 70 and name_width + progress_width + states.cell_len + 4 <= options.max_width
         if single_line:
@@ -206,24 +212,36 @@ def task_summary(detail):
     return ' · '.join(parts)
 
 
-class TaskPrompt:
-    def __init__(self, task, columns, display_name):
-        self.task, self.columns = task, columns
+class _ProgressPrompt:
+    def __init__(self, display_name, completed, total, state, columns, *, detail="", group_prefix=""):
         self.display_name = display_name
-        self.detail = task_summary(task['detail'])
+        self.completed, self.total = completed, total
+        self.state, self.columns = state, columns
+        self.detail = task_summary(detail)
+        self.group_prefix = group_prefix
+        self.style = "bold cyan" if group_prefix else ""
+
+    def fitted_name(self, width):
+        # Give up indentation before clipping the group label. Always keep
+        # the disclosure arrow and group marker together, even after resize.
+        marker = self.group_prefix.lstrip()
+        available = max(0, width - cell_len(self.display_name))
+        prefix = marker.rjust(min(available, len(self.group_prefix)))
+        return prefix + middle_name(self.display_name, width - len(prefix))
 
     def __rich_console__(self, console, options):
-        task = self.task
-        state = state_text(task["state"])
-        fraction = f"{task['completed']}/{task['total']}"
+        state = self.state
+        completed, total = self.completed, self.total
+        fraction = f"{completed}/{total}"
         name_width, progress_width = self.columns.widths(options.max_width)
         detail_indent = 2
         inline_detail = False
-        if options.max_width >= 70 and name_width + progress_width + state.cell_len + 4 <= options.max_width:
-            name = middle_name(self.display_name, name_width)
-            line = Text(name + " " * (name_width - cell_len(name)) + "  ")
+        if (options.max_width >= 70 and name_width > len(self.group_prefix.lstrip())
+                and name_width + progress_width + state.cell_len + 4 <= options.max_width):
+            name = self.fitted_name(name_width)
+            line = Text(name + " " * (name_width - cell_len(name)) + "  ", style=self.style)
             detail_width = self.columns.inline_detail_width(options.max_width)
-            line.append_text(self.columns.progress(task['completed'], task['total'],
+            line.append_text(self.columns.progress(completed, total,
                                                   bar_width=self.columns.bar_width(options.max_width)))
             line.append("  ")
             line.append_text(state)
@@ -234,14 +252,26 @@ class TaskPrompt:
             detail_indent = name_width + 2
         else:
             width = max(3, min(18, options.max_width - state.cell_len - len(fraction) - 5))
-            line = Text(middle_name(self.display_name, options.max_width) + "\n")
+            line = Text(self.fitted_name(options.max_width) + "\n", style=self.style)
             line.append_text(state)
             line.append("  ")
-            line.append_text(progress_display(task["completed"], task["total"], width))
+            line.append_text(progress_display(completed, total, width))
         if self.detail and not inline_detail:
             for detail_line in Text(self.detail).wrap(console, max(1, options.max_width - detail_indent)):
                 line.append("\n" + " " * detail_indent + detail_line.plain)
         yield line
+
+
+class TaskPrompt(_ProgressPrompt):
+    def __init__(self, task, columns, display_name):
+        super().__init__(display_name, task["completed"], task["total"], state_text(task["state"]), columns,
+                         detail=task["detail"])
+
+
+class TreeGroupPrompt(_ProgressPrompt):
+    def __init__(self, group, columns, prefix):
+        super().__init__(group.label, group.jobs.completed, group.jobs.total, Text(group.reuse), columns,
+                         group_prefix=prefix)
 
 
 class JobPrompt:
