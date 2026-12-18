@@ -19,6 +19,7 @@ from gwflow.reports.task_status import (
     NEXT_ACTIONS,
     observed_job_state,
     selected_rows,
+    subtree_selection,
     task_groups,
     task_order,
 )
@@ -45,8 +46,9 @@ def capture_snapshot(ctx, destination, selectors):
     workflow = load_workflow(ctx, cache_parent=destination.parent)
     with submission_guard(ctx.working_dir, workflow.working_dir):
         hints = command_hints()
-        names = status_selection(workflow, selectors, hints)
-        plan = plan_workflow(workflow, ctx, selectors=names)
+        matches = status_selection(workflow, selectors, hints)
+        plan = plan_workflow(workflow, ctx, selectors=matches)
+        names = subtree_selection(plan, matches)
         rows = selected_rows(workflow, plan, names=names, hints=hints)
         scheduler_dir = plan.store.recorded_scheduler_directory(default=ctx.working_dir)
         tasks = []
@@ -63,6 +65,7 @@ def capture_snapshot(ctx, destination, selectors):
                              "logs": submission_log_paths(scheduler_dir, item.intent) if submission else {}})
             tasks.append({"name": task.name, "instance_key": workflow._naming_at(task.name).key,
                           "in_composition": row.in_composition,
+                          "explicit_match": bool(selectors) and task.name in matches,
                           "attempt": task.attempt['attempt'] if task.attempt else None,
                           "state": row.state, "completed": row.completed,
                           "total": row.total, "detail": row.detail, "jobs": jobs,

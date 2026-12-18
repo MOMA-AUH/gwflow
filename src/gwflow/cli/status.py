@@ -16,7 +16,7 @@ from gwflow.planning.inspection import plan_workflow
 from gwflow.planning.selection import task_selection
 from gwflow.reports.static_status import Report
 from gwflow.reports.status_json import status_document
-from gwflow.reports.task_status import STATES, selected_rows, task_groups, task_order
+from gwflow.reports.task_status import STATES, selected_rows, subtree_selection, task_groups, task_order
 from gwflow.storage.submission_lock import submission_guard
 
 
@@ -55,6 +55,10 @@ def status_selection(workflow, selectors, inspection_command):
 def status(ctx, selectors, statuses, details, plain, static_report, json_report):
     """Show a grouped overview or Task rows selected by names and quoted globs.
 
+    Selecting a Composite Task includes all its descendants. Ancestors of
+    selected children provide context only. With --json, only direct matches
+    are selected.
+
     Group labels summarize Tasks; selectors match Task names. Use '*' to list
     Task rows. A capable terminal opens a cached keyboard browser (minimum
     40 x 12). Use --static for one report or --plain for undecorated output.
@@ -76,6 +80,8 @@ def status(ctx, selectors, statuses, details, plain, static_report, json_report)
     with submission_guard(ctx.working_dir, workflow.working_dir, waiting_message="Waiting for frontend submission bookkeeping..."):
         names = status_selection(workflow, selectors, inspection_command)
         plan = plan_workflow(workflow, ctx, selectors=names)
+        if not json_report:
+            names = subtree_selection(plan, names)
         report = Report(plan.store, plain=plain, hints=inspection_command)
         selected = selected_rows(workflow, plan, names=names, hints=inspection_command)
         rows = [row for row in selected if not statuses or row.state in statuses]

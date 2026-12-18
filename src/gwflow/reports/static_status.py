@@ -22,6 +22,7 @@ from gwflow.reports.task_status import (
     ATTENTION,
     DIAGNOSTIC_JOBS,
     NEXT_ACTIONS,
+    ancestor_context,
     blocking_detail,
     format_reason,
     job_diagnostics,
@@ -227,6 +228,8 @@ class Report(ReportOutput):
         if not rows:
             self.status_line("No Tasks selected.")
             return
+        if context := ancestor_context(row.task.name for row in rows):
+            self.status_line(context, style="dim")
         headers = ["Task", *(["Target"] if expand else []), "State", "Jobs completed", "Detail"]
         entries = []
         for row in rows:
