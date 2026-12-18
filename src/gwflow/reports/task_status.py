@@ -2,7 +2,7 @@
 
 import shlex
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from gwf.backends import BackendStatus
 
@@ -59,6 +59,37 @@ class TaskRow:
             return [self.reason]
         details = self.task.reason_details or []
         return [self.upstream, *details] if self.upstream else details
+
+
+@dataclass
+class SubtreeProgress:
+    completed: int | None
+    total: int
+    unknown: list[tuple[str, str]] = field(default_factory=list)
+
+    def unknown_descendants(self, name):
+        return [f"{task}: {reason}" for task, reason in self.unknown if task != name]
+
+
+def subtree_progress(observations):
+    """Roll up each selected Task once, before filtering the visible rows."""
+    progress = {}
+    for name, completed, total, detail in observations:
+        counts = progress[name] = SubtreeProgress(completed, total)
+        if completed is None:
+            counts.unknown.append((name, detail))
+    # Dependency order places children before their parent. Only composition
+    # contributes to progress, even when siblings also depend on one another.
+    for name, child in progress.items():
+        parent = progress.get(name.rpartition("/")[0])
+        if parent is not None:
+            parent.total += child.total
+            parent.unknown.extend(child.unknown)
+            if parent.completed is None or child.completed is None:
+                parent.completed = None
+            else:
+                parent.completed += child.completed
+    return progress
 
 
 @dataclass

@@ -21,7 +21,7 @@ from gwflow.browser.task_views import GroupsView, TasksView
 from gwflow.browser.widgets import BrowserView, ErrorView, InspectionStatus, Shortcuts
 from gwflow.display.diagnostics import error_message
 from gwflow.display.progress import progress_display
-from gwflow.reports.task_status import show_overview
+from gwflow.reports.task_status import show_overview, subtree_progress
 from gwflow.supervision.inspection_client import InspectionProcess
 
 
@@ -178,6 +178,9 @@ class StatusBrowser(App[int]):
             return
         previous = self.snapshot
         self.snapshot = snapshot
+        if snapshot is not None:
+            snapshot["progress"] = subtree_progress(
+                (task["name"], task["completed"], task["total"], task["detail"]) for task in snapshot["tasks"])
         if previous is not None and snapshot is not None:
             self.navigation_notice = ""
             await self.update_views()

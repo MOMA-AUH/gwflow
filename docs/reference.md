@@ -692,7 +692,8 @@ not count toward current progress. Once their outcome is known to be inactive,
 they disappear from the array. The array does not enumerate earlier attempts
 or every historical submission.
 
-Progress counts current computation targets plus preparation and completion jobs.
+JSON progress counts only the Task's own current computation targets and
+lifecycle jobs. A Composite Task therefore has two jobs in its JSON total.
 It excludes removed jobs and work that must repeat. Unknown completion counts
 use null. Full counts can accompany blocked or deferred Tasks and do not prove
 Reuse. A Next action describes a plan. Scope blockers and later reassessment can
@@ -1042,6 +1043,16 @@ output correctness, or eligibility for Reuse. Fresh attempts start at zero.
 Retries retain valid steps and exclude invalidated dependents; Repair reopens
 completion. Reusable Tasks stay fully complete after work cleanup. Deferred
 Tasks may retain full prior progress while awaiting upstream result recovery.
+
+Human-readable Composite Task rows show **Subtree progress**. Each job counts
+once, including the Task's own preparation and completion and all jobs of its
+descendants. A sibling that reads another child's outputs adds only its own
+jobs. Overlapping selectors and state filters leave these totals unchanged.
+For example, children at `100/100` and `0/2` with parent jobs at `1/2` give
+`101/104`. If a child's progress is unknown, the parent shows `?/104`.
+Open Task details or use static `--details` to see the parent's own progress
+and the Qualified Task name and reason for each unknown contribution.
+
 Every Task state retains a progress bar in formatted reports. Unknown completion
 appears as `?/N` with a stationary hatched bar and a concrete explanation, such
 as image unavailability or an unresolved submission. It is distinct from known

@@ -97,14 +97,16 @@ class TasksView(BrowserView):
         name_widths = [cell_len(name) for name in names]
         if self.expanded:
             name_widths.extend(cell_len(job['local']) + 2 for task in tasks for job in task['jobs'])
+        progress = [self.snapshot["progress"][task["name"]] for task in tasks]
         columns = ProgressColumns(max(name_widths, default=8),
-                                  max((len(f"{task['completed']}/{task['total']}") for task in tasks), default=3),
+                                  max((len(f"{counts.completed}/{counts.total}") for counts in progress), default=3),
                                   progress_label="Progress", state_width=max(states, default=5),
                                   name_label="Instance" if show_keys else "Name",
                                   detail_width=max((cell_len(task_summary(task['detail'])) for task in tasks), default=0))
         options = []
-        for task, name in zip(tasks, names):
-            options.append(Option(TaskPrompt(task, columns, name), id="task:" + task["name"]))
+        for task, name, counts in zip(tasks, names, progress, strict=True):
+            row = dict(task, completed=counts.completed, total=counts.total)
+            options.append(Option(TaskPrompt(row, columns, name), id="task:" + task["name"]))
             self.items.append((task, None))
             if self.expanded:
                 for job in task["jobs"]:
@@ -166,12 +168,16 @@ class TaskView(BrowserView):
         task = self.observation
         # A long qualified name can be abbreviated in both list and breadcrumb.
         name = task["name"] + "\n" if task.get("in_composition") else ""
-        return Text.assemble(
+        summary = Text.assemble(
             (name, "bold"),
             ("State:", "bold"), " ", state_text(task["state"]),
             ("\nJobs completed:", "bold"), " ", progress_display(task['completed'], task['total']),
             ("\nNext action:", "bold"), f" {task['next_action']}",
         )
+        counts = self.snapshot["progress"][task["name"]]
+        for explanation in counts.unknown_descendants(task["name"]):
+            summary.append("\n" + explanation)
+        return summary
 
     def compose(self) -> ComposeResult:
         task = self.observation
