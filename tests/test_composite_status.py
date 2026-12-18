@@ -10,11 +10,13 @@ import test_managed_recovery
 from fixtures.status_consumer_v1 import consume
 from support import FIXTURES, LocalBackendTestCase
 from terminal_session import TerminalSession
+from test_browser_interaction import visible_text
 
 
 class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
     browser = test_browser_interaction.BrowserInteractionTests.browser
     shown = test_browser_interaction.BrowserInteractionTests.shown
+    inject = test_managed_recovery.ManagedCoordinationTests.inject
 
     def configure_workflow(self, **options):
         shutil.copy(FIXTURES / "fruit.py", self.work / "workflow.py")
@@ -55,6 +57,144 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
         session.wait_for("0/1", timeout=3)
         session.send("q")
         self.assertEqual(session.finish(), 0, session.text)
+
+    def test_interactive_tree_starts_collapsed_and_reuses_one_inspection(self):
+        self.run_complete("Market/Baskets/A")
+        self.run_complete("Market")
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text() +
+                            "\nwith open('workflow-imports', 'a') as stream: stream.write('import\\n')\n")
+        session = TerminalSession([self.executable, "-b", "recovery_fixture", "status", "--tree"],
+                                  cwd=self.work, env=self.inject(record_status=True))
+        self.addCleanup(session.close)
+        session.wait_for("Showing 5 of 5 selected Tasks")
+        session.wait_for("13/13")
+        session.wait_for("q Quit")
+        self.assertIn("Market", session.text)
+        self.assertNotIn("Baskets", session.text)
+        self.assertNotIn("Count", session.text)
+        captured = (self.work / "backend-observations.jsonl").read_bytes()
+        self.assertTrue(captured)
+        session.wait_for("8/8", after=session.send(" "))
+        session.wait_for("3/3", after=session.send("e"))
+        session.wait_for("Jobs completed: 3/3", after=session.send("jj\r"))
+        session.wait_for("Public job:", after=session.send("\r"))
+        session.send("q")
+        self.assertEqual(session.finish(), 0, session.text)
+        self.assertEqual((self.work / "workflow-imports").read_text(), "import\n")
+        self.assertEqual((self.work / "backend-observations.jsonl").read_bytes(), captured)
+
+    async def test_interactive_tree_reveals_and_focuses_direct_matches(self):
+        for selectors, selected, focused in (
+            (("*/Baskets",), 3, "Market/Baskets"),
+            (("*/A",), 1, "Market/Baskets/A"),
+            (("Market", "*/A"), 5, "Market"),
+        ):
+            with self.subTest(selectors=selectors):
+                app = self.browser(tree=True, selectors=selectors)
+                async with app.run_test(size=(80, 24)) as pilot:
+                    text = await self.shown(app, pilot, "selected Tasks")
+                    self.assertIn(f"Showing {selected} of {selected} selected Tasks", text)
+                    if "Market" not in selectors:
+                        self.assertIn("Market (context)", text)
+                        self.assertNotIn("Count", text)
+                    if selected == 3:
+                        self.assertRegex(text, r"Baskets\s+0/8\b")
+                        self.assertNotIn("0/3", text)
+                    elif selected == 1:
+                        self.assertIn("Baskets (context)", text)
+                        self.assertRegex(text, r"\bA\s+0/3\b")
+                        self.assertEqual(text.count("0/3"), 1)
+                    else:
+                        self.assertRegex(text, r"\bA\s+0/3\b")
+                        self.assertEqual(text.count("0/3"), 3)
+                    self.assertNotIn("Market/Baskets", text)
+                    await pilot.press("enter")
+                    details = await self.shown(app, pilot, "Jobs completed:")
+                    self.assertIn("Tasks > " + focused, details)
+                    await pilot.press("q")
+
+    async def test_arrow_keys_and_space_explore_one_branch_at_a_time(self):
+        app = self.browser(tree=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "0/13")
+            await pilot.press("right")
+            text = visible_text(app)
+            self.assertRegex(text, r"Baskets\s+0/8\b")
+            self.assertRegex(text, r"Count\s+0/3\b")
+            self.assertEqual(text.count("0/3"), 1)
+            await pilot.press("right", "space")
+            text = visible_text(app)
+            self.assertEqual(re.findall(r"(\w+)\s+0/\d+", text), ["Market", "Baskets", "A", "B", "Count"])
+            self.assertNotIn("Market/", text)
+            await pilot.press("right", "enter")
+            self.assertIn("Market/Baskets/A", visible_text(app))
+            await pilot.press("escape", "left", "enter")
+            details = visible_text(app)
+            self.assertIn("Market/Baskets", details)
+            self.assertIn("Jobs completed: 0/2", details)
+            self.assertIn("gwflow_prepare", details)
+            self.assertIn("gwflow_complete", details)
+            await pilot.press("escape", "left")
+            self.assertEqual(visible_text(app).count("0/3"), 1)
+            await pilot.press("left", "space")
+            self.assertNotIn("Baskets", visible_text(app))
+            await pilot.press("q")
+
+    async def test_tree_expand_and_collapse_all_keep_jobs_hidden_and_keys_contextual(self):
+        app = self.browser(tree=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await self.shown(app, pilot, "0/13")
+            await pilot.press("e")
+            text = visible_text(app)
+            self.assertEqual(text.count("0/3"), 3)
+            self.assertNotIn("gwflow_prepare", text)
+            self.assertIn("Space Toggle", text)
+            await pilot.press("right", "right", "question_mark")
+            help_text = visible_text(app)
+            self.assertIn("expand all", help_text)
+            self.assertIn("collapse all", help_text)
+            await pilot.press("escape", "f", "space", "c", "enter")
+            self.assertIn("State: all", visible_text(app))
+            self.assertEqual(visible_text(app).count("0/3"), 3)
+            await pilot.press("c")
+            self.assertNotIn("Baskets", visible_text(app))
+            await pilot.press("enter")
+            self.assertIn("Tasks > Market", visible_text(app))
+            await pilot.press("escape", "right")
+            self.assertEqual(visible_text(app).count("0/3"), 1)
+            await pilot.press("g")
+            self.assertIn("Reusable", visible_text(app))
+            await pilot.press("q")
+
+    async def test_detailed_tree_brackets_children_and_opens_their_jobs_and_logs(self):
+        app = self.browser(tree=True, details=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            text = await self.shown(app, pilot, "0/13")
+            prepare, complete = "gwflow_prepare", "gwflow_complete"
+            self.assertEqual(re.findall(r"\b(Market|Baskets|A|B|Count|gwflow_prepare|gwflow_complete|sort|count)\b",
+                                        text), [
+                "Market", prepare,
+                "Baskets", prepare, "A", prepare, "sort", complete, "B", prepare, "sort", complete, complete,
+                "Count", prepare, "count", complete, complete,
+            ])
+            await pilot.press("right", "right", "down", "down", "enter")
+            self.assertIn("Market/Baskets/A > sort", visible_text(app))
+            self.assertIn("Observed state:", visible_text(app))
+            await pilot.press("escape", "l")
+            self.assertIn("Task: Market/Baskets/A", visible_text(app))
+            self.assertIn("stdout", visible_text(app))
+            await pilot.press("escape", "left", "enter")
+            self.assertIn("Jobs completed: 0/3", visible_text(app))
+            self.assertIn("History", visible_text(app))
+            await pilot.press("escape", "c")
+            collapsed = visible_text(app)
+            self.assertNotIn("Baskets", collapsed)
+            self.assertEqual(collapsed.count(prepare), 1)
+            self.assertEqual(collapsed.count(complete), 1)
+            await pilot.press("e", "end", "enter")
+            self.assertIn("Market__gwflow_complete", visible_text(app))
+            await pilot.press("q")
 
     def test_plain_and_redirected_trees_expand_contiguous_subtrees_in_declaration_order(self):
         workflow = self.work / "workflow.py"

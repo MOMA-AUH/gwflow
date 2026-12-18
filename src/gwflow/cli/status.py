@@ -49,7 +49,7 @@ def status_selection(workflow, selectors, inspection_command):
 @click.command(name="status", cls=StatusCommand)
 @click.argument("selectors", nargs=-1)
 @click.option("-s", "--status", "statuses", multiple=True, type=_StatusChoice(STATES))
-@click.option("--tree", is_flag=True, help="Print one fully expanded composition tree.")
+@click.option("--tree", is_flag=True, help="Browse the Task hierarchy. Static reports expand all branches.")
 @click.option("--grouped", is_flag=True, help="Show the grouped overview within the selection.")
 @click.option("--static", "static_report", is_flag=True, help="Print one formatted report; --plain takes precedence.")
 @click.option("--json", "json_report", is_flag=True, help="Print one machine-readable JSON status report.")
@@ -62,9 +62,12 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
     are selected. Text rows count all jobs in a Composite Task's subtree.
     Task details and JSON show the Task's own progress.
     Use at most one of --tree and --grouped for text output.
-    With --tree, --details shows preparation before children and completion
-    after them. With --grouped,
-    --details opens expanded Task rows as usual.
+
+    With --tree, the browser opens only the paths to explicit matches.
+    Use Right and Left to explore, Space to toggle a branch, e to expand all,
+    and c to collapse all. Enter opens details and Esc returns. Add --details
+    to expand branches and show preparation before children and completion
+    after them. With --grouped, --details opens expanded Task rows as usual.
 
     Group labels summarize Tasks; selectors match Task names. Use '*' to list
     Task rows. A capable terminal opens a cached keyboard browser (minimum
@@ -76,12 +79,12 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
         raise click.UsageError("--json cannot be combined with --plain, --static, --tree or --grouped.")
     if tree and grouped:
         raise click.UsageError("--tree and --grouped cannot be combined.")
-    if (not (json_report or plain or static_report or tree)
+    if (not (json_report or plain or static_report)
             and supports_decoration(sys.stdout) and supports_keyboard(sys.stdin)):
         width, height = os.get_terminal_size(sys.stdout.fileno())
         if width >= 40 and height >= 12:
             from gwflow.browser.app import run_browser
-            raise click.exceptions.Exit(run_browser(ctx, selectors, statuses, details, grouped=grouped))
+            raise click.exceptions.Exit(run_browser(ctx, selectors, statuses, details, grouped=grouped, tree=tree))
         click.echo("Terminal too small for interactive status (minimum 40 × 12); using plain static output.", err=True)
         plain = True
         click.get_current_context().params["plain"] = True

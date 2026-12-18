@@ -30,9 +30,9 @@ def visible_text(app):
 class BrowserInteractionTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
     configure_workflow = test_graphs.TaskGraphTests.configure_workflow
 
-    def browser(self, *, selectors=(), statuses=(), details=False):
+    def browser(self, *, selectors=(), statuses=(), details=False, tree=False):
         app = StatusBrowser((['--file', str(self.work / 'workflow.py') + ':gwf', '--backend', 'local'], selectors),
-                            selectors=selectors, statuses=statuses, details=details)
+                            selectors=selectors, statuses=statuses, details=details, tree=tree)
         self.addCleanup(app.close_inspection)
         return app
 

@@ -34,6 +34,7 @@ from gwflow.reports.task_status import (
     required_followup,
     subtree_progress,
     summary,
+    task_children,
 )
 
 _LIFECYCLE_NAMES = {"gwflow_prepare": "[preparation]", "gwflow_complete": "[completion]"}
@@ -252,21 +253,8 @@ class Report(ReportOutput):
         return "└─ " if last else "├─ "
 
     def _status_rows(self, rows, tree, expand, progress):
-        # selected_rows already orders dependencies with declaration-order ties.
-        # Preserve that order among siblings, then walk each subtree together.
-        children = {"": []}
-
-        def add_path(name):
-            if name in children:
-                return
-            parent = name.rpartition("/")[0] if tree else ""
-            add_path(parent)
-            children[parent].append(name)
-            children[name] = []
-
         visible = {row.task.name: row for row in rows}
-        for name in visible:
-            add_path(name)
+        children = task_children(visible) if tree else {"": list(visible)}
 
         def branch(parent, indent, completing=False):
             siblings = children[parent]
@@ -288,7 +276,7 @@ class Report(ReportOutput):
                 jobs = list(self._status_jobs(row)) if expand and row else []
                 for job, state in jobs[:-1]:
                     yield _StatusLine("job", prefix + job, state)
-                if children[name]:
+                if children.get(name):
                     yield from branch(name, prefix, completing=bool(jobs))
                 if jobs:
                     job, state = jobs[-1]

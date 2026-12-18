@@ -1,6 +1,7 @@
 """Browse groups, Tasks and their current jobs."""
 
 from collections import Counter
+from dataclasses import dataclass
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -28,7 +29,7 @@ from gwflow.browser.widgets import (
     task_summary,
 )
 from gwflow.display.progress import progress_display
-from gwflow.reports.task_status import ACTIVE, ancestor_context
+from gwflow.reports.task_status import ACTIVE, ancestor_context, ancestor_names, task_children
 
 
 class GroupsView(BrowserView):
@@ -70,6 +71,14 @@ class GroupsView(BrowserView):
                                        group_key=group["key"]))
 
 
+@dataclass
+class TaskItem:
+    name: str
+    label: str
+    task: dict | None
+    job: dict | None = None
+
+
 class TasksView(BrowserView):
     def __init__(self, members=None, breadcrumb=None, group=None, *, expanded=False, group_key=None):
         super().__init__(breadcrumb or ["Tasks"])
@@ -77,51 +86,63 @@ class TasksView(BrowserView):
         self.group_key = group_key
         self.items = []
 
+    def prepare_list(self, tasks):
+        if self.group is None:
+            return ancestor_context(tasks)
+
+    def task_items(self, tasks, show_keys):
+        for name, task in tasks.items():
+            label = (task.get('instance_key', name) or '(no key)') if show_keys else name
+            yield TaskItem(name, label, task)
+            if self.expanded:
+                for job in task["jobs"]:
+                    yield TaskItem(name, "  " + job["local"], task, job)
+
     def compose(self) -> ComposeResult:
-        self.items = []
         yield self.heading()
         yield self.scope()
         yield from self.notices()
-        tasks = [task for task in self.snapshot['tasks'] if self.app.matches(task)
-                 and (self.members is None or task['name'] in self.members)]
-        if self.group is None and (context := ancestor_context(task['name'] for task in tasks)):
+        tasks = {task["name"]: task for task in self.snapshot['tasks'] if self.app.matches(task)
+                 and (self.members is None or task['name'] in self.members)}
+        if context := self.prepare_list(tasks):
             yield Static(Text(context, style="dim", no_wrap=True))
+        options, columns = self.task_options(tasks)
+        yield self.listing(options, columns, self.group if self.group is not None else "Selected Tasks")
+        yield self.footer()
+
+    def task_options(self, tasks):
         # Instance keys are captured from naming metadata: neither a qualified
         # group label nor splitting a name on '__' reliably identifies the key.
         # Children of different parents can have the same local name and key.
         show_keys = self.group is not None and not any(map(is_child_name, self.members))
-        names = [(task.get('instance_key', task['name']) or '(no key)') if show_keys
-                 else task['name'] for task in tasks]
-        states = [state_text(task['state']).cell_len for task in tasks]
-        if self.expanded:
-            states.extend(job_state_text(job).cell_len for task in tasks for job in task['jobs'])
-        name_widths = [cell_len(name) for name in names]
-        if self.expanded:
-            name_widths.extend(cell_len(job['local']) + 2 for task in tasks for job in task['jobs'])
-        progress = [self.snapshot["progress"][task["name"]] for task in tasks]
-        columns = ProgressColumns(max(name_widths, default=8),
+        self.items = list(self.task_items(tasks, show_keys))
+        visible = [item.task for item in self.items if item.task and not item.job]
+        states = [state_text(task['state']).cell_len for task in visible]
+        states.extend(job_state_text(item.job).cell_len for item in self.items if item.job)
+        progress = [self.snapshot["progress"][task["name"]] for task in visible]
+        columns = ProgressColumns(max((cell_len(item.label) for item in self.items), default=8),
                                   max((len(f"{counts.completed}/{counts.total}") for counts in progress), default=3),
                                   progress_label="Progress", state_width=max(states, default=5),
                                   name_label="Instance" if show_keys else "Name",
-                                  detail_width=max((cell_len(task_summary(task['detail'])) for task in tasks), default=0))
+                                  detail_width=max((cell_len(task_summary(task['detail'])) for task in visible), default=0))
         options = []
-        for task, name, counts in zip(tasks, names, progress, strict=True):
-            row = dict(task, completed=counts.completed, total=counts.total)
-            options.append(Option(TaskPrompt(row, columns, name), id="task:" + task["name"]))
-            self.items.append((task, None))
-            if self.expanded:
-                for job in task["jobs"]:
-                    options.append(Option(JobPrompt(job, columns), id="job:" + job["name"]))
-                    self.items.append((task, job))
-        yield self.listing(options, columns, self.group if self.group is not None else "Selected Tasks")
-        yield self.footer()
+        for item in self.items:
+            if item.job:
+                options.append(Option(JobPrompt(item.job, columns, item.label), id="job:" + item.job["name"]))
+            elif item.task is None:
+                options.append(Option(Text(item.label + " (context)", style="dim"), id="task:" + item.name))
+            else:
+                counts = self.snapshot["progress"][item.name]
+                row = dict(item.task, completed=counts.completed, total=counts.total)
+                options.append(Option(TaskPrompt(row, columns, item.label), id="task:" + item.name))
+        return options, columns
 
     def on_mount(self):
         listing = self.query_one(OptionList)
         self.set_focus(listing)
         if self.group is None:
-            for index, (task, job) in enumerate(self.items):
-                if job is None and task.get("explicit_match"):
+            for index, item in enumerate(self.items):
+                if item.task and item.job is None and item.task.get("explicit_match"):
                     listing.highlighted = index
                     break
 
@@ -132,7 +153,10 @@ class TasksView(BrowserView):
 
     def selection(self):
         index = self.query_one(OptionList).highlighted
-        return self.items[index] if index is not None and index < len(self.items) else (None, None)
+        if index is not None and index < len(self.items):
+            item = self.items[index]
+            return item.task, item.job
+        return None, None
 
     def observe_snapshot(self):
         if self.group is None:
@@ -147,10 +171,85 @@ class TasksView(BrowserView):
         return True
 
     def on_option_list_option_selected(self, event):
-        task, job = self.items[event.option_index]
+        item = self.items[event.option_index]
+        task, job = item.task, item.job
+        if task is None:
+            return
         breadcrumb = [*self.breadcrumb, task["name"]]
         self.app.push_screen(TaskView(task, breadcrumb) if job is None
                              else JobView(task, job, [*breadcrumb, job["local"]]))
+
+
+class TreeView(TasksView):
+    BINDINGS = [Binding(key, f"branch('{key}')", show=False) for key in ("right", "left", "space", "e", "c")]
+
+    def __init__(self, *, expanded):
+        super().__init__(expanded=expanded)
+        self.opened: set[str] = set()
+        self.tasks = None
+
+    def prepare_list(self, tasks):
+        self.child_names = task_children(tasks)
+        if self.tasks is None:
+            self.opened = ancestor_names(name for name, task in tasks.items()
+                                         if self.expanded or task.get("explicit_match"))
+        self.tasks = tasks
+
+    def footer(self):
+        logs = [('l', 'Logs')] if self.expanded else []
+        return self.shortcut_bar(('Enter', 'Open'), ('←→', 'Branches'), ('↑↓/jk', 'Select'), ('Space', 'Toggle'),
+                                 *logs, ('e', 'Expand all'), ('c', 'Collapse all'), ('/', 'Search'), ('f', 'Filter'),
+                                 ('r', 'Refresh'), ('g', 'Groups'))
+
+    def task_items(self, tasks, show_keys):
+        def branch(parent, indent):
+            for name in self.child_names[parent]:
+                task = tasks.get(name)
+                marker = ("▾ " if name in self.opened else "▸ ") if self.child_names[name] else "  "
+                yield TaskItem(name, indent + marker + name.rpartition("/")[2], task)
+                jobs = task["jobs"] if self.expanded and task else []
+                for job in jobs[:-1]:
+                    yield TaskItem(name, indent + "    " + job["local"], task, job)
+                if name in self.opened:
+                    yield from branch(name, indent + "  ")
+                if jobs:
+                    yield TaskItem(name, indent + "    " + jobs[-1]["local"], task, jobs[-1])
+
+        yield from branch("", "")
+
+    def action_branch(self, key):
+        listing = self.focused
+        if not isinstance(listing, OptionList) or listing.highlighted is None:
+            return
+        item = self.items[listing.highlighted]
+        name = item.name
+        children = self.child_names[name]
+        if key == "e":
+            self.opened.update(parent for parent, names in self.child_names.items() if parent and names)
+        elif key == "c":
+            self.opened.clear()
+            name = name.partition("/")[0]
+        elif item.job:
+            if key == "left":
+                listing.highlighted = listing.get_option_index("task:" + name)
+            return
+        elif key == "left" and (not children or name not in self.opened):
+            parent = name.rpartition("/")[0]
+            if parent:
+                listing.highlighted = listing.get_option_index("task:" + parent)
+            return
+        elif key == "right" and children and name in self.opened:
+            listing.highlighted = listing.get_option_index("task:" + children[0])
+            return
+        elif children:
+            self.opened.symmetric_difference_update({name})
+        else:
+            return
+        options, columns = self.task_options(self.tasks)
+        self.query_one(".list-columns", Static).update(columns)
+        listing.set_options(options)
+        focus = "job:" + item.job["name"] if item.job and item.name == name else "task:" + name
+        listing.highlighted = listing.get_option_index(focus)
 
 
 class TaskView(BrowserView):

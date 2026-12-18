@@ -17,7 +17,7 @@ from gwflow.browser.history import HistoricalJobView
 from gwflow.browser.job_details import JobDetailsView
 from gwflow.browser.log_view import LogView, StreamChooser
 from gwflow.browser.menus import HelpView, ResizeView, SearchView, StateFilterView
-from gwflow.browser.task_views import GroupsView, TasksView
+from gwflow.browser.task_views import GroupsView, TasksView, TreeView
 from gwflow.browser.widgets import BrowserView, ErrorView, InspectionStatus, Shortcuts
 from gwflow.display.diagnostics import error_message
 from gwflow.display.progress import progress_display
@@ -85,12 +85,13 @@ class StatusBrowser(App[int]):
                 Binding("slash", "search", "Search"), Binding("f", "filter", "Filter"),
                 Binding("question_mark", "help", "Help")]
 
-    def __init__(self, arguments, *, selectors=(), statuses=(), details=False, grouped=False):
+    def __init__(self, arguments, *, selectors=(), statuses=(), details=False, grouped=False, tree=False):
         super().__init__()
         self.no_color = False
         self.arguments = arguments
         self.selectors, self.statuses, self.details = selectors, statuses, details
         self.grouped = grouped
+        self.tree_view = tree
         self.name_query = ""
         self.inspection = None
         self.snapshot: dict | None = None
@@ -191,8 +192,12 @@ class StatusBrowser(App[int]):
         if self.snapshot is None:
             self.show_snapshot_view(ErrorView(self.failure, self.captured_output))
             return
-        overview = show_overview(self.selectors, grouped=self.grouped, details=self.details)
-        self.show_snapshot_view(GroupsView() if overview else TasksView(expanded=self.details))
+        if self.tree_view:
+            self.show_snapshot_view(TreeView(expanded=self.details))
+        elif show_overview(self.selectors, grouped=self.grouped, details=self.details):
+            self.show_snapshot_view(GroupsView())
+        else:
+            self.show_snapshot_view(TasksView(expanded=self.details))
 
     async def update_views(self):
         """Reconcile navigation with the current captured selection and filters."""
@@ -287,13 +292,13 @@ class StatusBrowser(App[int]):
         super()._handle_exception(error)
 
 
-def run_browser(ctx, selectors, statuses, details, *, grouped=False):
+def run_browser(ctx, selectors, statuses, details, *, grouped=False, tree=False):
     options = ctx.inspection_options()
     root = click.get_current_context().find_root()
     if root.get_parameter_source("verbose") == click.core.ParameterSource.COMMANDLINE:
         options.extend(("--verbose", root.params["verbose"]))
     arguments = options, selectors
-    app = StatusBrowser(arguments, selectors=selectors, statuses=statuses, details=details, grouped=grouped)
+    app = StatusBrowser(arguments, selectors=selectors, statuses=statuses, details=details, grouped=grouped, tree=tree)
     try:
         result = app.run()
     finally:
