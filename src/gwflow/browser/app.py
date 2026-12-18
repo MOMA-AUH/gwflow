@@ -21,6 +21,7 @@ from gwflow.browser.task_views import GroupsView, TasksView
 from gwflow.browser.widgets import BrowserView, ErrorView, InspectionStatus, Shortcuts
 from gwflow.display.diagnostics import error_message
 from gwflow.display.progress import progress_display
+from gwflow.reports.task_status import show_overview
 from gwflow.supervision.inspection_client import InspectionProcess
 
 
@@ -186,7 +187,7 @@ class StatusBrowser(App[int]):
         if self.snapshot is None:
             self.show_snapshot_view(ErrorView(self.failure, self.captured_output))
             return
-        overview = (self.grouped or not self.selectors) and not self.details
+        overview = show_overview(self.selectors, grouped=self.grouped, details=self.details)
         self.show_snapshot_view(GroupsView() if overview else TasksView(expanded=self.details))
 
     async def update_views(self):

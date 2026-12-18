@@ -16,7 +16,7 @@ from gwflow.planning.inspection import plan_workflow
 from gwflow.planning.selection import task_selection
 from gwflow.reports.static_status import Report
 from gwflow.reports.status_json import status_document
-from gwflow.reports.task_status import STATES, selected_rows, subtree_selection, task_groups, task_order
+from gwflow.reports.task_status import STATES, selected_rows, show_overview, subtree_selection, task_groups, task_order
 from gwflow.storage.submission_lock import submission_guard
 
 
@@ -59,8 +59,9 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
 
     Selecting a Composite Task includes all its descendants. Ancestors of
     selected children provide context only. With --json, only direct matches
-    are selected. Choose one of --tree and --grouped for text output only.
-    With --tree, --details puts jobs around child Tasks. With --grouped,
+    are selected. Use at most one of --tree and --grouped for text output.
+    With --tree, --details shows preparation before children and completion
+    after them. With --grouped,
     --details opens expanded Task rows as usual.
 
     Group labels summarize Tasks; selectors match Task names. Use '*' to list
@@ -95,11 +96,14 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
         if json_report:
             return status_document(rows, task_order(workflow, plan), details=details)
         total = len(workflow._tasks)
-        if not tree and (grouped or not selectors) and not details:
+        if not tree and show_overview(selectors, grouped=grouped, details=details):
             report.overview(task_groups(workflow, plan), selected, total,
                             matching={row.task.name for row in rows} if statuses else None)
             scope = selectors or ("*",)
-            report.attention(rows, inspection_command("status", *scope))
+            command = inspection_command("status", *scope)
+            if static_report:
+                command.append("--static")
+            report.attention(rows, command)
             report.status_line("\nGroups summarize Tasks; selectors match Task names.")
             click.echo("  " + shlex.join(inspection_command("status", *scope, "--static")), color=False)
         else:

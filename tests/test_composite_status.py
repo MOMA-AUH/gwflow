@@ -42,6 +42,11 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Market/Count", overview)
         self.assertIn("gwflow status '*/Baskets' --static", overview)
 
+    def test_grouped_attention_keeps_explicit_static_output_and_scope(self):
+        (self.work / "b.txt").unlink()
+        overview = self.cli("status", "--grouped", "--static", "*/Baskets")
+        self.assertIn("gwflow status '*/Baskets' --static --status blocked", overview)
+
     def test_explicit_groups_open_the_browser_within_the_selected_scope(self):
         session = TerminalSession([self.executable, "status", "*/Baskets", "--grouped"],
                                   cwd=self.work, size=(120, 30))
@@ -87,6 +92,15 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
             self.assertIn("   ├─ Market/Baskets/A", output)
             self.assertIn("   └─ Market/Baskets/B", output)
             self.assertRegex(output, r"0/3\s+\[›+\]")
+
+    def test_narrow_tree_keeps_connectors_attached_to_long_identifiers(self):
+        workflow = self.work / "workflow.py"
+        alias = "Watermelon__sample0123456"
+        workflow.write_text(workflow.read_text().replace("alias=name", f"alias='{alias}' if name == 'A' else name"))
+        output = self.terminal_cli("status", "--tree", "--details", "--static",
+                                   width=40, no_color=True).stdout
+        self.assertIn("│  ├─ Market/Baskets/" + alias, output)
+        self.assertIn("│  │  ├─ child_6_Market_7_Baskets_1_B__sort", output)
 
     def test_tree_details_bracket_children_with_the_owning_lifecycle_jobs(self):
         output = self.cli("status", "--tree", "Market", "--details")

@@ -3,6 +3,8 @@
 import shlex
 from collections import Counter
 from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Literal
 
 import click
 from rich import box
@@ -33,6 +35,25 @@ from gwflow.reports.task_status import (
 )
 
 _LIFECYCLE_NAMES = {"gwflow_prepare": "[preparation]", "gwflow_complete": "[completion]"}
+
+
+@dataclass
+class _StatusLine:
+    kind: Literal["task", "job", "context"]
+    label: str
+    state: str = ""
+    progress: Text = field(default_factory=Text)
+    detail: str = ""
+
+    def cells(self, target_column):
+        labels = [Text(self.label)]
+        if target_column:
+            labels.insert(0 if self.kind == "job" else 1, Text())
+        return [*labels, Text(self.state), self.progress, Text(self.detail)]
+
+    @property
+    def style(self):
+        return "dim" if self.kind == "context" else STATE_STYLES[self.state][1]
 
 
 class Report(ReportOutput):
@@ -250,17 +271,21 @@ class Report(ReportOutput):
             for index, name in enumerate(siblings):
                 last = index == len(siblings) - 1 and not completing
                 row = visible.get(name)
-                yield (indent + self._connector(last) if parent else "") + name, row, None
+                label = (indent + self._connector(last) if parent else "") + name
+                if row is None:
+                    yield _StatusLine("context", label + " (context)")
+                else:
+                    yield _StatusLine("task", label, row.state, self.progress(row.completed, row.total), row.detail)
                 guide = "   " if last else ("|  " if self.plain else "│  ")
                 prefix = indent + guide if parent else ""
                 jobs = list(self._status_jobs(row)) if expand and row else []
                 for job, state in jobs[:-1]:
-                    yield prefix + job, None, state
+                    yield _StatusLine("job", prefix + job, state)
                 if children[name]:
                     yield from branch(name, prefix, completing=bool(jobs))
                 if jobs:
                     job, state = jobs[-1]
-                    yield prefix + job, None, state
+                    yield _StatusLine("job", prefix + job, state)
 
         yield from branch("", "")
 
@@ -274,21 +299,10 @@ class Report(ReportOutput):
         target_column = expand and not tree
         headers = ["Task / Target" if tree and expand else "Task", *(["Target"] if target_column else []),
                    "State", "Jobs completed", "Detail"]
-        entries = []
-        for name, row, state in self._status_rows(rows, tree, expand):
-            if row is not None:
-                cells = [name, *([""] if target_column else []), row.state,
-                         self.progress(row.completed, row.total), row.detail]
-                entries.append((cells, row.state))
-            elif state is not None:
-                entries.append(([*([""] if target_column else []), name, state, "", ""], state))
-            else:
-                entries.append(([name + " (context)", "", "", ""], None))
         headers = [Text(value) for value in headers]
-        entries = [([value if isinstance(value, Text) else Text(value) for value in cells], state)
-                   for cells, state in entries]
-        widths = [max(cells[index].cell_len for cells in [headers, *(cells for cells, _ in entries)])
-                  for index in range(len(headers))]
+        entries = list(self._status_rows(rows, tree, expand))
+        table = [entry.cells(target_column) for entry in entries]
+        widths = [max(cell.cell_len for cell in column) for column in zip(headers, *table, strict=True)]
         if not self.terminal or sum(widths) + 2 * (len(widths) - 1) <= self.console.width:
             def line(cells):
                 text = Text("  ").join(value + " " * (width - value.cell_len)
@@ -296,25 +310,35 @@ class Report(ReportOutput):
                 text.rstrip()
                 return text
             self.status_line(line(headers), style="bold")
-            for cells, state in entries:
-                self.status_line(line(cells), style=STATE_STYLES[state][1] if state else "dim")
+            for entry, cells in zip(entries, table, strict=True):
+                self.status_line(line(cells), style=entry.style)
             return
-        for index, (cells, state) in enumerate(entries):
-            name, *target, _, progress, detail = cells
-            if state is None:
-                self.status_line(name.plain, style="dim")
+
+        self._stacked_status(entries, tree)
+
+    def _stacked_status(self, entries, tree):
+        def identifier(value, style=""):
+            if tree:
+                # Let the terminal wrap the name and connector as a unit.
+                self.console.print(Text(value, style="" if self.plain else style), soft_wrap=True)
+            else:
+                self.status_line(value, style=style)
+
+        for index, entry in enumerate(entries):
+            if entry.kind == "context":
+                identifier(entry.label, style=entry.style)
                 continue
-            if not progress.plain:
-                self.status_line("  " + target[0].plain if target else name.plain)
-                self.status_line("    State: " + state, style=STATE_STYLES[state][1])
+            if entry.kind == "job":
+                identifier(entry.label if tree else "  " + entry.label)
+                self.status_line("    State: " + entry.state, style=entry.style)
                 continue
             if index:
                 self.status_line("")
-            self.status_line(name.plain, style="bold")
-            self.status_line("  State: " + state, style=STATE_STYLES[state][1])
-            self.status_line(Text("  Jobs completed: ") + progress)
-            if detail.plain:
-                self.status_line("  " + detail.plain)
+            identifier(entry.label, style="bold")
+            self.status_line("  State: " + entry.state, style=entry.style)
+            self.status_line(Text("  Jobs completed: ") + entry.progress)
+            if entry.detail:
+                self.status_line("  " + entry.detail)
 
     def _status_jobs(self, row):
         names = lifecycle_jobs(ordered_targets(row.task.structure))
