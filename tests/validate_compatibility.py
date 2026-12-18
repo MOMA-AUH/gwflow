@@ -261,6 +261,23 @@ class CompletedCompatibilityTests(InstalledCompatibilityTests):
                      "computation_counts": dict(self.trace()), "retained_consumer": "hello\nhello\nhello\n",
                      "unowned_results_preserved": True})
 
+        # Work cleanup by the earlier release cannot explain a lost Retained output.
+        lost = self.work / "results/cleaned/text.txt"
+        lost.unlink()
+        preview = self.cli("run", "cleaned", "--dry-run")
+        self.assertRegex(preview, r"Task cleaned\s+Run\s")
+        self.assertFalse(lost.exists())
+        self.assertIn("Submitted 3 jobs across 1 Task", self.run_complete("cleaned"))
+        restored = self.task_attempts()
+        self.assertEqual({name for name in names if attempts[name] != restored[name]}, {"cleaned"})
+        self.assertEqual(lost.read_text(), "hello\n")
+        self.assert_runtime("cleaned", "candidate")
+        self.assertEqual(self.trace(), Counter(completed=1, recovered=1, cleaned=2, consumer=1))
+        self.assertNoSubmissions(self.cli("run", "cleaned"))
+        self.record({"lost_after_work_cleanup": "cleaned",
+                     "old_attempt": attempts["cleaned"], "new_attempt": restored["cleaned"],
+                     "computation_counts": dict(self.trace())})
+
     def assert_runtime(self, task, side):
         runtime = json.loads((self.work / "results" / task / "runtime.json").read_text())
         self.assertEqual(runtime["prefix"], self.installations[side]["prefix"])

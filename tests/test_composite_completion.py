@@ -289,15 +289,25 @@ gwf.task(Left(pair.outputs["report"], trace=trace("Outside")), alias="Outside")
         self.cli("clean", "Pair/Left", "--delete")
         self.assertNoSubmissions(self.cli("run"))
         self.assertFalse(self.left.exists())
-        self.change_join_command()
         return before
+
+    def test_forced_join_regenerates_cleaned_left_without_running_audit(self):
+        before = self.cleaned_shared_left()
+        self.assert_join_before_audit(before, "--force")
 
     def test_selected_join_leaves_audit_to_notice_left_replacement_on_its_next_selection(self):
         before = self.cleaned_shared_left()
-        preview = self.cli("run", "Pair/Join", "--dry-run")
+        self.change_join_command()
+        self.assert_join_before_audit(before)
+
+    def assert_join_before_audit(self, before, *options):
+        preview = self.cli("run", "Pair/Join", *options, "--dry-run")
         self.assertIn("Pair/Join needs cleaned output Pair/Left.text", preview)
         self.assertIn("Execution scope: 3 Tasks", preview)
-        self.assertIn("Submitted 6 jobs across 2 Tasks", self.run_complete("Pair/Join"))
+        self.assertIn("Would submit 6 jobs across 2 Tasks", preview)
+        self.assertEqual(self.attempts(), before)
+        self.assertFalse(self.left.exists())
+        self.assertIn("Submitted 6 jobs across 2 Tasks", self.run_complete("Pair/Join", *options))
         self.assert_replaced(before, "Pair/Left", "Pair/Join")
         self.assertEqual(self.left.stat().st_mtime_ns, self.timestamp)
         self.assertEqual(self.trace(), {"Left": 2, "Right": 1, "Join": 2, "Audit": 1})
@@ -309,6 +319,7 @@ gwf.task(Left(pair.outputs["report"], trace=trace("Outside")), alias="Outside")
 
     def test_selected_audit_and_join_share_one_replacement_of_left(self):
         before = self.cleaned_shared_left()
+        self.change_join_command()
         selectors = ("Pair/Audit", "Pair/Join")
         preview = self.cli("run", *selectors, "--dry-run", "--details")
         self.assertRegex(preview, r"Task Pair/Audit\s+Run\s+producer Pair/Left will start a fresh attempt")

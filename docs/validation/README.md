@@ -166,6 +166,30 @@ filesystem tests use `/dev/shm` when available and report a skip if no writable
 second filesystem is available. Review skips when recording validation scope;
 they do not establish runtime or filesystem evidence.
 
+### Installed composite workflows
+
+After the local installation above, run these checks from the repository root.
+
+```sh
+python -m unittest discover -s tests -p test_packaged_pair.py -v
+python -m unittest discover -s tests -p 'test_composite*.py' -v
+python -m unittest discover -s tests -p test_exposed_outputs.py -v
+```
+
+The [packaged Pair example](../operating.md#run-the-packaged-pair-example)
+runs on local workers. Its tests compare dry runs with submissions, JSON
+attempt IDs, log history and computation traces. They check Join's single
+installed report by inventory, link count and local device and inode. Batch
+IDs distinguish the two files from a fresh Left attempt. The nested workflow
+checks shared and independent inputs across two Pair instances.
+
+The other tests exercise qualified selection, waits, reader protection,
+Completion and recovery with local workers, controlled Slurm commands and
+interruptions during cleanup, compaction and installation. Live Slurm
+testing remains [maintainer-led](#maintainer-led-hpc-testing). The separate
+[pinned upgrade comparisons](compatibility/README.md#journey-and-evidence)
+cover ordinary workflows with all affected jobs confirmed inactive at handoff.
+
 ## Container setup
 
 Use Linux and deployment-provided Apptainer 1.5.4 on `PATH`. Prepare all three

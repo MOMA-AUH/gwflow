@@ -63,6 +63,12 @@ enclosing composite or downstream readers. Exact names and case-sensitive
 globs match whole Qualified Task names, with overlapping selections counted
 once. Preview uses the same selection and reports the full Execution scope.
 
+For an ordinary run, selecting a composite includes every child needed for
+its Completion, including children with no exposed outputs. This applies at
+each level. [Wait](0017-wait-without-advancing-the-workflow.md) observes the
+same scope with fixed attempts. Status shows only selected rows, so a
+composite row can explain a blocking child without listing the whole subtree.
+
 The CLI omits `--force-task`, `--no-deps`, and `--group`. Selection and `--force` are the only controls for choosing execution scope and requesting fresh computation; forcing one producer and then continuing the broader workflow takes separate invocations. This deliberately favors a lean command interface over the convenience of separate execution and force selections in one invocation.
 
 The separate `explain` command is removed. `run --dry-run` is the sole execution preview, using the same Task selectors and force semantics as `run`, with `--details` available for deeper diagnostics. Keeping preview within the run command avoids overlapping command interfaces.

@@ -20,7 +20,7 @@ A distinct instance of a Task's lifecycle, encompassing preparation, computation
 The set of whole Tasks considered for execution by a run, including selected Tasks and their required upstream dependencies.
 
 **Task selector**:
-A Task name or Task-name pattern used to choose whole Tasks for a command.
+A Qualified Task name or case-sensitive pattern matched against whole Qualified Task names. A wildcard can span multiple levels.
 
 **Selected Tasks**:
 The Tasks directly chosen for a command, before any required upstream dependencies are included. For `run --force`, selecting a Composite Task also selects all its descendants.
@@ -113,7 +113,7 @@ A file used only within an ordinary Task that need not be retained after success
 Accepting a completed Task without repeating computation while its tracked definition, inputs, producer attempts, and retained outputs remain valid. Reuse survives removal of internal intermediates. Confirmed cleanup of an Internal Retained output preserves Reuse of that installation and its completed readers.
 
 **Repair**:
-Restoring missing or changed retained outputs from a Task's valid existing work without rerunning its computation.
+Restoring an ordinary Task's entire Retained output set from valid checked work on the same Task attempt. Repair can recover damage or supply a cleaned file to a new reader. Marking the work for removal gives up this option.
 
 **Deferral**:
 Postponing further handling of a Task until upstream retained outputs have been recovered and its external-input state can be reassessed. Proceeding requires a later workflow invocation.
