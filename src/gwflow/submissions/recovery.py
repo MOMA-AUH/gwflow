@@ -11,7 +11,7 @@ from gwflow.attempts.submission_records import identity, read_intent, read_recov
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.display.diagnostics import report_error
 from gwflow.inspection import observation_cache
-from gwflow.submissions.activity_checks import replacement_attempts, replacement_observations
+from gwflow.submissions.activity_checks import replacement_observations
 from gwflow.submissions.observations import (
     mark_unresolved_slurm_failures,
     observe_admitting_slurm,
@@ -29,7 +29,7 @@ class RecoveryOutcome:
 
 def resolve_submissions(store, attempt, backend, ctx):
     unresolved = []
-    for source in replacement_attempts(store, attempt):
+    for source in store.replacement_attempts(attempt):
         # An inactivity assertion cannot repair a missing current intent.
         for local in lifecycle_jobs(source["executions"]):
             read_intent(store, source, local)

@@ -107,31 +107,18 @@ def require_compatible_activity(jobs, backend_name):
                                     "submissions: " + ", ".join(foreign))
 
 
-def replacement_attempts(store, attempt):
-    """Include predecessors until the selected initialization has finished."""
-    checked = set()
-    while attempt is not None:
-        if attempt["attempt"] in checked:
-            raise WorkflowError("Cyclic previous-attempt initialization evidence")
-        checked.add(attempt["attempt"])
-        yield attempt
-        if store.read(attempt, "ready.json", "ready") is not None:
-            break
-        attempt = store.initialization_previous(attempt)
-
-
 def consumer_activity(store, backend, ctx, *, producers=None, attempts=None):
     """Recorded bindings protect producers even when a consumer is not loaded."""
     consumers = {}
     protected = None
     if producers is not None:
         protected = {(producer["task"], producer["attempt"]) for current in producers
-                     for producer in replacement_attempts(store, current)}
+                     for producer in store.replacement_attempts(current)}
         if not protected:
             return consumers
     current = store.recorded_tasks() if attempts is None else attempts
     for selected in current:
-        for attempt in replacement_attempts(store, selected):
+        for attempt in store.replacement_attempts(selected):
             bindings = [binding for binding in attempt["producers"].items()
                         if protected is None or binding in protected]
             if not bindings:
@@ -180,7 +167,7 @@ def retry_activity(attempt, consumers):
 def replacement_activity(store, attempt, backend, ctx, consumers):
     """Observe the attempt and any previous results protected by initialization."""
     observed = ReplacementActivity([], {})
-    for source in replacement_attempts(store, attempt):
+    for source in store.replacement_attempts(attempt):
         jobs = activity(store, source, backend, ctx, transition=attempt)
         observed.submissions.extend(jobs)
         for name, bound in consumers.get((source["task"], source["attempt"]), {}).items():
