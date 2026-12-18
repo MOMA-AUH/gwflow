@@ -109,6 +109,7 @@ look for dependencies across suites. It runs all tests in one process in
 discovery order, independent of the mapping.
 
 ```sh
+export GWFLOW_TEST_BIOINFORMATICS=1
 python tests/ci_suite.py local --theme status
 python tests/ci_suite.py local
 ```

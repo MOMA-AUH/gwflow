@@ -180,12 +180,15 @@ class CiSuiteTests(unittest.TestCase):
             {"timings": [timing]}, {"timings": [timing, timing]},
             {"timings": [{**timing, "seconds": -1}, original["timings"][1]]},
             {"timings": [{**timing, "outcome": "failed"}, original["timings"][1]]},
+            {"runtime": {**original["runtime"], "schema_version": True}},
             *({"runtime": {**original["runtime"], field: "changed"}}
               for field in ("artifact", "manifest", "source_commit", "fixtures", "fixture_versions")),
         ):
             with self.subTest(changes=changes):
                 path.write_text(json.dumps({**original, **changes}))
                 self.verify(success=False)
+        path.write_text('{"status":"failed",' + json.dumps(original)[1:])
+        self.verify(success=False)
 
     def test_equal_counts_and_full_combined_inventory_cannot_hide_swapped_tests(self):
         self.run_themes()
@@ -215,7 +218,7 @@ class CiSuiteTests(unittest.TestCase):
                 return f"fixture.Case.test_{self.index}"
 
         tests = [Case(index) for index in range(80)]
-        identity = {"source_commit": "a" * 40, "manifest": {"sha256": "b" * 64}}
+        identity = {"schema_version": 1, "source_commit": "a" * 40, "manifest": {"sha256": "b" * 64}}
         record = {"status": "passed", "runtime": identity,
                   "timings": [{"test": test.id(), "seconds": 0.1, "outcome": "passed"} for test in tests],
                   "tests": [test.id() for test in tests], "run": len(tests), "skipped": 0}

@@ -19,16 +19,26 @@ IDENTITY_FIELDS = ("schema_version", "platform", "source_commit", "artifact", "m
 THEMES = ("composite", "status", "execution", "storage", "planning")
 
 
+def read_record(path: Path) -> dict:
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        if len(fields) != len(pairs):
+            raise ValueError(f"Duplicate evidence fields in {path}")
+        return fields
+
+    return json.loads(path.read_text(), object_pairs_hook=unique_fields)
+
+
 def runtime_identity(record: dict) -> dict:
     return {field: record[field] for field in IDENTITY_FIELDS}
 
 
 def check_runtime(conda: str, bundle: Path, prefix: Path, source: Path) -> dict:
-    expected = json.loads((bundle / "runtime.json").read_text())
+    expected = read_record(bundle / "runtime.json")
     with tempfile.TemporaryDirectory(prefix="gwflow-ci-capture-") as directory:
         output = Path(directory) / "capture"
         capture(conda, prefix, bundle / expected["artifact"]["filename"], source, output)
-        actual = json.loads((output / "runtime.json").read_text())
+        actual = read_record(output / "runtime.json")
     if runtime_identity(actual) != runtime_identity(expected):
         raise ValueError("CI runtime or source differs from the shared build")
     return runtime_identity(actual)
@@ -108,6 +118,7 @@ class TimedResult(unittest.TextTestResult):
 def verify_record(tests: list, record: dict, identity: dict) -> None:
     expected = Counter(test.id() for test in tests)
     if (not expected or record["status"] != "passed" or record["runtime"] != identity
+            or type(record["runtime"]["schema_version"]) is not int
             or type(record["run"]) is not int or record["run"] != len(tests)
             or type(record["skipped"]) is not int or record["skipped"] != 0
             or not isinstance(record["tests"], list) or Counter(record["tests"]) != expected
@@ -129,7 +140,7 @@ def aggregate(records: Path, tests: list, groups: dict[str, list], identity: dic
         path = records / f"conda-suite-{theme}/suite.json"
         if list(path.parent.iterdir()) != [path]:
             raise ValueError(f"Expected only {path} in the {theme} artifact")
-        record = json.loads(path.read_text())
+        record = read_record(path)
         if record["theme"] != theme:
             raise ValueError(f"Wrong theme in {path}")
         verify_record(selected, record, identity)
@@ -140,6 +151,11 @@ def aggregate(records: Path, tests: list, groups: dict[str, list], identity: dic
         raise ValueError("Combined suite must cover each discovered test ID exactly once")
     return {"status": "passed", "runtime": identity, "tests": discovered,
             "run": len(timings), "skipped": 0, "timings": timings}
+
+
+def write_record(output: Path, record: dict) -> None:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(record, indent=2) + "\n")
 
 
 def main() -> None:
@@ -178,8 +194,7 @@ def main() -> None:
             if args.records is None:
                 parser.error("verify requires --records")
             summary = aggregate(args.records, tests, groups, identity)
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(json.dumps(summary, indent=2) + "\n")
+            write_record(args.output, summary)
             print(f"All {len(tests)} discovered tests covered by {len(groups)} passing suites")
             return
         if args.theme is None:
@@ -195,8 +210,7 @@ def main() -> None:
         record = {"status": "passed" if passed else "failed", "runtime": identity,
                   "theme": args.theme, "tests": identifiers, "run": result.testsRun,
                   "skipped": len(result.skipped), "timings": result.timings}
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(record, indent=2) + "\n")
+        write_record(args.output, record)
         if record["status"] != "passed":
             parser.exit(1, "CI suite failed or skipped required coverage\n")
     except (ValueError, OSError, KeyError, TypeError) as error:
