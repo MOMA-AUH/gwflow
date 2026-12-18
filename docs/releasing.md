@@ -79,12 +79,14 @@ job to pass. A failed, cancelled, or unexpectedly skipped job fails both checks.
 Ordinary pushes to `master` do not repeat PR qualification. See the
 [PR selection rules](validation/README.md#pull-request-checks).
 
-Full qualification builds the candidate Conda package once. One job,
-`Conda tests` (`conda-suite`), runs the complete installed test suite, including real
-Apptainer tests. A separate job, `containers`, runs container acceptance against
-the same package and runtime. The reusable workflow's `conda` job requires the
-build, fixtures, suite, and container jobs to pass. It checks that every
-discovered test ran exactly once in the expected runtime with zero skips.
+Full qualification builds the candidate Conda package once. Five parallel
+[Conda suites](validation/README.md#installed-test-suite) run all installed
+tests, including real Apptainer tests. A separate job, `containers`, runs
+container acceptance against the same package and runtime. The reusable
+workflow's `conda` job requires the build, fixtures, all five suites and
+container acceptance to pass. It independently discovers the tests and
+checks that every test ran exactly once in its assigned suite in the
+expected runtime with zero skips.
 The [two- and four-shard comparison](validation/ci-shards/README.md) records
 historical timing measurements. For failed jobs, see the
 [artifact retention and rerun instructions](validation/README.md#artifact-retention-and-reruns).

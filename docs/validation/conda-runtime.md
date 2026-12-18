@@ -14,7 +14,7 @@ Release capture follows the full installed-package tests. The caller must enforc
 this order. The tool does not certify an earlier test run.
 
 CI first makes an unqualified transfer capture of the built package and selected
-dependencies. Four test groups restore those exact builds in separate prefixes.
+dependencies. [Five suites](README.md#installed-test-suite) restore those exact builds in separate prefixes.
 Each group checks its runtime before and after its tests and records the shared
 source, package, manifest, and fixture identities. This transfer capture alone is
 not release qualification. The `conda` job requires all groups and container
@@ -29,6 +29,7 @@ building another package. Ordinary master pushes do not repeat qualification.
 CI builds the three Apptainer fixture images in a separate preparation job.
 Every test group and container acceptance job downloads the same images and
 makes sure that their source identities and checksums match before use.
+Each suite checks them again after execution.
 These images do not change the qualified package or dependency manifest.
 Each consumer still installs the Apptainer runtime and enables real container
 and bioinformatics execution. Failed preparation or image verification prevents
@@ -181,7 +182,7 @@ The Conda CI job also uses `tests/validate_conda_runtime.py` to test controlled
 missing and corrupt HTTP downloads with empty caches before real qualification.
 Raw logs stay under ignored `build/validation/conda-runtime/`.
 The `conda-runtime-evidence` artifact contains the manifest, capture record, and
-qualification summary and the test-group coverage records. The complete
+qualification summary and the combined suite coverage record. The complete
 `gwflow-conda-release` artifact retains the package and qualified release bundle. These CI artifacts do not establish a published stable release.
 The [release procedure](../releasing.md) consumes the complete qualified bundle
 from successful release qualification at the exact tagged commit. It retains

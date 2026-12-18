@@ -149,6 +149,19 @@ class CiChangesTests(unittest.TestCase):
         self.command("simulation-gate", "--run", "", "--needs", "{}", success=False)
         self.command("simulation-gate", "--run", "true", "--needs", "{}", success=False)
 
+    def test_conda_gate_requires_all_prerequisites_including_the_suite_matrix(self):
+        needs = {job: {"result": "success"} for job in ("build", "prepare-fixtures", "conda-suite", "containers")}
+        self.command("conda-gate", "--needs", json.dumps(needs))
+        for job in needs:
+            for result in ("failure", "cancelled", "skipped", None):
+                with self.subTest(job=job, result=result):
+                    changed = dict(needs)
+                    if result is None:
+                        del changed[job]
+                    else:
+                        changed[job] = {"result": result}
+                    self.command("conda-gate", "--needs", json.dumps(changed), success=False)
+
     def test_required_gate_rejects_failed_cancelled_or_unexpectedly_skipped_jobs(self):
         for mode, selected, unselected in (("docs", "documentation", "qualification"),
                                             ("full", "qualification", "documentation")):

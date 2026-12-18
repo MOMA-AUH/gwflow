@@ -79,18 +79,57 @@ use the pull request classification.
 
 ### Installed test suite
 
-CI runs the complete discovered installed-package test suite in one job.
-The coverage gate requires every discovered test exactly once, the same runtime
-identity, and no skipped tests. Per-test timings remain in the `conda-suite`
-artifact. If the suite fails, rerun its job and the aggregate through GitHub
-Actions while the transfer artifacts remain available.
+Every full qualification runs five Conda jobs in parallel. Each restores the
+same build and checks the installed runtime and shared Apptainer fixtures
+before and after its tests. The [module assignments](../../tests/ci_suites.toml)
+apply both locally and in CI.
+
+| Theme | Responsibility |
+| --- | --- |
+| `composite` | Composite Tasks and packaged workflows |
+| `status` | Status, monitoring and CLI presentation |
+| `execution` | Execution, schedulers and containers |
+| `storage` | Storage, cleanup and recovery |
+| `planning` | Planning, Task lifecycle and package infrastructure |
+
+Each `conda-suite-<theme>` artifact contains `suite.json` with the theme,
+test IDs, counts, per-test timings and outcomes, skips and runtime identity. The final
+`conda` job independently discovers the full suite in the verified installation.
+It requires one passing record per theme, matching runtime and membership,
+and every discovered test ID timed exactly once with zero skips. The combined
+`suite.json` in `conda-runtime-evidence` lists `tests` in sequential discovery
+order and `timings` from the five jobs.
+
+To reproduce a failure, check out the tested revision, follow
+[local installation](#local-checks) and [container setup](#container-setup),
+and [enable the bioinformatics example](#bioinformatics-example).
+For a failure in `conda-suite-status`, run the first command. Substitute
+another theme from the table for other failures. Use the second command to
+look for dependencies across suites. It runs all tests in one process in
+discovery order, independent of the mapping.
+
+```sh
+export GWFLOW_TEST_BIOINFORMATICS=1
+python tests/ci_suite.py local --theme status
+python tests/ci_suite.py local
+```
+
+Local runs report unavailable fixtures as skips under normal unittest rules.
+CI rejects skips. In Actions, rerun the failed job and its dependents while
+the [transfer artifacts](#artifact-retention-and-reruns) remain available.
+
+New tests in an assigned module inherit its theme. When adding, renaming or
+moving a module, list its import name (including `test_`, without `.py`)
+exactly once in `tests/ci_suites.toml`. Choose by responsibility and keep
+each theme nonempty. Named runs validate all assignments against discovery.
+Review the per-test timings when rebalancing, move whole modules explicitly,
+and run the affected themes and sequential suite to check for order effects.
 
 Manual dispatch of `ci.yml` selects the full pipeline and all release-process
 simulations. It does not authorize release publication.
 
 The [November 18, 2026 comparison](ci-shards/README.md) preserves historical
-measurements of the former two/four-shard configuration. Sharding and its
-configuration options have been removed in favor of a single suite job.
+measurements of the former two/four-shard configuration.
 
 ### Release-process simulations
 
@@ -130,7 +169,7 @@ separate, with the exact input keys and branch access rules described below.
 Consumers still require the recorded source and run identities and checksums.
 
 Diagnostic artifacts retain their existing retention policy. These include
-`installed-source-evidence`, `conda-suite`, `container-acceptance-evidence`,
+`installed-source-evidence`, `conda-suite-<theme>`, `container-acceptance-evidence`,
 `conda-runtime-evidence`, and `gwflow-publication-evidence`.
 The qualified `gwflow-conda-release` bundle keeps its 90-day retention for
 release qualification and publication. Published release attachments remain

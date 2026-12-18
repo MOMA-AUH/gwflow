@@ -119,9 +119,23 @@ jobs:
       source: ${{ inputs.source }}
 
   conda-suite:
-    name: Conda tests
+    name: Conda tests (${{ matrix.name }})
     needs: [build, prepare-fixtures]
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - theme: composite
+            name: Composite Tasks and packaged workflows
+          - theme: status
+            name: Status, monitoring and CLI presentation
+          - theme: execution
+            name: Execution, schedulers and containers
+          - theme: storage
+            name: Storage, cleanup and recovery
+          - theme: planning
+            name: Planning, Task lifecycle and package infrastructure
     steps:
       - uses: actions/checkout@v7
         with:
@@ -129,19 +143,26 @@ jobs:
       - uses: ./.github/actions/restore-ci-runtime
         with:
           containers: "true"
-      - name: Run the full installed Conda suite
+      - name: Run the installed Conda suite
         shell: bash -l {0}
+        env:
+          THEME: ${{ matrix.theme }}
         run: |
-          conda run -p "$RUNNER_TEMP/gwflow-smoke" python tests/ci_suite.py run \
+          conda run -p "$RUNNER_TEMP/gwflow-smoke" python tests/ci_suite.py run --theme "$THEME" \
             --bundle "$RUNNER_TEMP/ci-runtime" --prefix "$RUNNER_TEMP/gwflow-smoke" \
             --output build/validation/ci-suite/suite.json
+      - name: Recheck shared Apptainer fixtures after the suite
+        if: always()
+        run: |
+          python3 tests/ci_fixtures.py verify \
+            --bundle "$RUNNER_TEMP/container-fixtures" --run-id "$GITHUB_RUN_ID"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           overwrite: true
-          name: conda-suite
+          name: conda-suite-${{ matrix.theme }}
           path: build/validation/ci-suite/suite.json
-          if-no-files-found: warn
+          if-no-files-found: error
 
   containers:
     needs: [build, prepare-fixtures]
@@ -174,14 +195,13 @@ jobs:
     needs: [build, prepare-fixtures, conda-suite, containers]
     runs-on: ubuntu-24.04
     steps:
-      - name: Require every Conda prerequisite to pass
-        env:
-          PREREQUISITE_RESULTS: ${{ toJSON(needs) }}
-        run: |
-          python -c 'import json, os; results = json.loads(os.environ["PREREQUISITE_RESULTS"]); assert all(job["result"] == "success" for job in results.values()), results'
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.source }}
+      - name: Require every Conda prerequisite to pass
+        env:
+          PREREQUISITE_RESULTS: ${{ toJSON(needs) }}
+        run: python3 tests/ci_changes.py conda-gate --needs "$PREREQUISITE_RESULTS"
       - name: Select release-process simulation coverage
         id: simulations
         shell: bash
@@ -195,15 +215,18 @@ jobs:
       - uses: ./.github/actions/restore-ci-runtime
       - uses: actions/download-artifact@v8
         with:
-          name: conda-suite
-          path: build/validation/ci-suite
+          pattern: conda-suite-*
+          path: build/validation/ci-suite/records
+          merge-multiple: false
       - name: Verify complete suite coverage in the exact runtime
         shell: bash -l {0}
         run: |
           conda run -p "$RUNNER_TEMP/gwflow-smoke" python tests/ci_suite.py verify \
             --bundle "$RUNNER_TEMP/ci-runtime" --prefix "$RUNNER_TEMP/gwflow-smoke" \
-            --record build/validation/ci-suite/suite.json
-          conda run -p "$RUNNER_TEMP/gwflow-smoke" python tests/release_smoke.py
+            --records build/validation/ci-suite/records --output build/validation/ci-suite/suite.json
+      - name: Smoke-test the verified runtime
+        shell: bash -l {0}
+        run: conda run -p "$RUNNER_TEMP/gwflow-smoke" python tests/release_smoke.py
       - name: Select checkout-pinned compatibility baselines
         id: compatibility
         shell: bash -l {0}
