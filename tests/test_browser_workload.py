@@ -3,6 +3,7 @@
 import asyncio
 import gc
 from pathlib import Path
+import time
 import unittest
 import weakref
 import xml.etree.ElementTree as ET
@@ -16,6 +17,41 @@ from test_browser_interaction import visible_text
 
 
 class BrowserWorkloadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_subtree_progress_weights_jobs_and_explains_unknown_contributions(self):
+        unknown = False
+
+        def snapshot():
+            def task(name, state, completed, total, detail=""):
+                names = ["gwflow_prepare", *(f"step_{i}" for i in range(total - 2)), "gwflow_complete"]
+                jobs = []
+                for i, local in enumerate(names):
+                    observed = "unknown" if completed is None else "completed" if i < completed else "pending"
+                    jobs.append(dict(local=local, name=f"{name}__{local}", state=observed,
+                                     observed_state=observed, requires_repetition=False))
+                return dict(name=name, state=state, completed=completed, total=total,
+                            detail=detail, reason=detail or "captured workload", next_action="Inspect", jobs=jobs,
+                            in_composition=True, explicit_match=name == "Batch")
+
+            tasks = [task("Batch/Align", "reusable", 100, 100),
+                     task("Batch/Index", "blocked", None, 2, "progress unavailable: unresolved submission")
+                     if unknown else task("Batch/Index", "pending", 0, 2),
+                     task("Batch", "blocked" if unknown else "pending", 1, 2)]
+            return dict(finished=time.time(), total=3, tasks=tasks)
+
+        app = CapturedBrowser(snapshot_factory=snapshot, selectors=("Batch",))
+        async with app.run_test(size=(120, 32)) as pilot:
+            await pilot.pause()
+            self.assertRegex(visible_text(app), r"Batch\s+101/104\b")
+            unknown = True
+            await pilot.press("r")
+            self.assertRegex(visible_text(app), r"Batch\s+\?/104 \[/+\]")
+            await pilot.press("enter")
+            details = visible_text(app)
+            self.assertIn("Jobs completed: 1/2", details)
+            self.assertRegex(details, r"Batch/Index.*unresolved submission")
+            self.assertEqual(app.acquisitions, 2)
+            await pilot.press("q")
+
     async def test_job_fields_stay_compact_and_only_log_streams_receive_focus(self):
         app = CapturedBrowser(selectors=('*',))
         async with app.run_test(size=(80, 24)) as pilot:

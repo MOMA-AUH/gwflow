@@ -59,7 +59,9 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
 
     Selecting a Composite Task includes all its descendants. Ancestors of
     selected children provide context only. With --json, only direct matches
-    are selected. Use at most one of --tree and --grouped for text output.
+    are selected. Text rows count all jobs in a Composite Task's subtree.
+    Task details and JSON show the Task's own progress.
+    Use at most one of --tree and --grouped for text output.
     With --tree, --details shows preparation before children and completion
     after them. With --grouped,
     --details opens expanded Task rows as usual.
@@ -107,5 +109,5 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
             report.status_line("\nGroups summarize Tasks; selectors match Task names.")
             click.echo("  " + shlex.join(inspection_command("status", *scope, "--static")), color=False)
         else:
-            report.status(rows, total, expand=details, tree=tree)
+            report.status(rows, total, expand=details, tree=tree, selected=selected)
         report.workflow_notices(task_order(workflow, plan), rows)

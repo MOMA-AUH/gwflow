@@ -104,6 +104,9 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
 
     def test_tree_details_bracket_children_with_the_owning_lifecycle_jobs(self):
         output = self.cli("status", "--tree", "Market", "--details")
+        self.assertRegex(output, r"(?m)^Market\s+pending\s+0/13\s+Own jobs: 0/2")
+        self.assertRegex(output, r"Market/Baskets\s+pending\s+0/8\s+Own jobs: 0/2")
+        self.assertEqual(output.count("Own jobs:"), 2)
         baskets = "child_6_Market_7_Baskets"
         count = "child_6_Market_5_Count"
         self.assertEqual(re.findall(r"\b((?:child_6_Market|Market)\w*) +(?:\[\w+\] +)?pending", output), [
@@ -130,6 +133,31 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
                     "Market", "Market/Baskets", "Market/Baskets/A", "Market/Baskets/B", "Market/Count",
                 ])
 
+    async def test_unknown_subtree_details_identify_each_unassessed_basket(self):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().replace(
+            'outputs=["sorted"]', 'outputs=["sorted"], image="missing.sif"'))
+        output = self.cli("status", "Market", "*/A", "--tree", "--details")
+        market = next(line for line in output.splitlines() if line.startswith("Market "))
+        self.assertRegex(market, r"blocked\s+\?/13\s+Own jobs: 0/2")
+        for name in ("Market/Baskets/A", "Market/Baskets/B"):
+            self.assertRegex(market, name + r": .*image unavailable")
+        formatted = self.terminal_cli("status", "Market", "--tree", "--static",
+                                      width=120, no_color=True).stdout
+        self.assertRegex(formatted, r"\?/13\s+\[/+\]")
+
+        app = self.browser(selectors=("Market",))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "selected Tasks")
+            await pilot.press("enter", "shift+tab", "home")
+            details = test_browser_interaction.visible_text(app)
+            self.assertIn("Jobs completed: 0/2", details)
+            self.assertIn("Market/Baskets/B: image unavailable", details)
+            await pilot.resize_terminal(40, 12)
+            await pilot.press("home")
+            self.assertIn("Jobs completed: 0/2", test_browser_interaction.visible_text(app))
+            await pilot.press("q")
+
     def test_child_shows_ancestor_context_without_inspecting_unrelated_siblings(self):
         (self.work / "b.txt").unlink()
         child = self.cli("status", "Market/Baskets/A", "--plain", "--details")
@@ -151,6 +179,7 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
             text = await self.shown(app, pilot, "selected Tasks")
             self.assertIn("Showing 3 of 3 selected Tasks", text)
             self.assertIn("Ancestor Tasks: Market", text)
+            self.assertRegex(text, r"Market/Baskets\s+0/8\b")
             self.assertIn("Market/Baskets/B", text)
             self.assertNotIn("Market/Count", text)
             await pilot.press("enter")
@@ -172,9 +201,27 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
 
     def test_market_reuses_the_selected_basket_and_counts_both_lists(self):
         self.assertIn("Submitted 3 jobs across 1 Task", self.run_complete("Market/Baskets/A"))
+        first = consume(self.cli_result("status", "*/A", "--json").stdout, details=False, exit_code=0)
+        attempt = first["tasks"][0]["attempt_id"]
+        self.assertIsNotNone(attempt)
+        partial = self.cli("status", "Market", "*/Baskets", "*/A", "--tree", "--status", "pending")
+        self.assertRegex(partial, r"(?m)^Market\s+pending\s+3/13\b")
+        self.assertRegex(partial, r"Market/Baskets\s+pending\s+3/8\b")
+        self.assertNotIn("Market/Baskets/A", partial)
         self.assertIn("Submitted 10 jobs across 4 Tasks", self.run_complete("Market"))
         output = self.cli("status", "Market", "--plain")
         self.assertIn("5 reusable", output)
+        self.assertRegex(output, r"(?m)^Market\s+reusable\s+13/13\b")
+        self.assertRegex(output, r"Market/Baskets\s+reusable\s+8/8\b")
+        self.assertCountEqual(re.findall(r"(Market/\S+)\s+reusable\s+3/3\b", output),
+                              ["Market/Baskets/A", "Market/Baskets/B", "Market/Count"])
+        report = consume(self.cli_result("status", "--json").stdout, details=False, exit_code=0)
+        tasks = {row["name"]: row for row in report["tasks"]}
+        self.assertEqual(tasks["Market/Baskets/A"]["attempt_id"], attempt)
+        for name in ("Market", "Market/Baskets"):
+            self.assertEqual(tasks[name]["progress"], {"completed": 2, "total": 2})
+        details = self.cli("status", "Market", "--details", "--plain")
+        self.assertEqual(details.count("Own jobs: 2/2"), 2)
         counts = self.work / "results/Market/Count/counts.txt"
         self.assertEqual(counts.read_text().split(), ["2", "apple", "1", "banana", "3", "pear"])
 
@@ -262,7 +309,7 @@ gwf.task(Left("results/Pair__A/Join/diagnostics.txt"), alias="Outside")
         self.assertRegex(preview, r"Task Pair__A\s+Run\s+.*" + re.escape(left))
         self.assertIn("State: blocked; Jobs completed: 0/2", preview)
         plain = self.cli("status", pair, "--plain", "--status", "blocked")
-        self.assertRegex(plain, r"(?m)^Pair__A\s+blocked\s+0/2.*" + re.escape(left))
+        self.assertRegex(plain, r"(?m)^Pair__A\s+blocked\s+\?/13.*" + re.escape(left))
         self.assertNotIn("Pair__B", plain)
         join = pair + "/Join"
         row, = self.status(join)["tasks"]
@@ -300,7 +347,7 @@ gwf.task(Left("results/Pair__A/Join/diagnostics.txt"), alias="Outside")
         self.assertEqual([job["submission_name"] for job in row["jobs"]],
                          [job["submission_name"] for job in active[pair]["jobs"]])
         self.assertTrue(all(job["state"] in {"failed", "canceled"} for job in row["jobs"]))
-        self.assertRegex(self.cli("status", pair, "--plain"), r"(?m)^Pair__A\s+failed\s+0/2.*Pair__A/Join failed")
+        self.assertRegex(self.cli("status", pair, "--plain"), r"(?m)^Pair__A\s+failed\s+9/13.*Pair__A/Join failed")
         self.assertRegex(self.cli("run", pair, "--dry-run"), r"Task Pair__A\s+Retry\s+.*Pair__A/Join failed")
 
         (self.work / "results/Pair__A/Right/value.txt").unlink()
@@ -350,7 +397,7 @@ gwf.task(Left("results/Pair__A/Join/diagnostics.txt"), alias="Outside")
         workflow = self.work / "workflow.py"
         key = "x" * 28
         workflow.write_text(workflow.read_text().replace('"A", "B"', f'"sample42", "{key}"'))
-        for name, progress in (("Pair__sample42/Inner/Left.v1__A__B", "0/3"), ("Pair__" + key, "0/2")):
+        for name, progress in (("Pair__sample42/Inner/Left.v1__A__B", "0/3"), ("Pair__" + key, "0/13")):
             with self.subTest(name=name):
                 session = TerminalSession([self.executable, "status", name], cwd=self.work, size=(40, 32))
                 self.addCleanup(session.close)
@@ -374,7 +421,7 @@ gwf.task(Left("results/Pair__A/Join/diagnostics.txt"), alias="Outside")
         self.assertEqual(rows[pair]["progress"], {"completed": 1, "total": 2})
         self.assertIn("composite Completion", rows[pair]["reason"]["message"])
         plain = self.cli("status", pair, "--details", "--plain")
-        self.assertRegex(plain, r"(?m)^Pair__A\s+failed\s+1/2.*composite Completion")
+        self.assertRegex(plain, r"(?m)^Pair__A\s+failed\s+12/13.*Own jobs: 1/2.*composite Completion")
         preview = self.cli("run", pair, "--dry-run")
         self.assertRegex(preview, r"Task Pair__A\s+Continue\s+.*composite Completion")
         self.assertIn("Would submit 1 job across 1 Task", preview)
@@ -410,6 +457,9 @@ gwf.task(Left("results/Pair__A/Join/diagnostics.txt"), alias="Outside")
             self.assertEqual((row["name"], row["state"], row["next_action"]), (name, "deferred", "defer"))
             self.assertIn(right, row["reason"]["message"])
             self.assertIn(right, self.cli("status", name, "--plain"))
+        repair = self.cli("status", pair, "--details", "--plain")
+        self.assertRegex(repair, r"(?m)^Pair__A/Right\s+repairable\s+2/3")
+        self.assertRegex(repair, r"(?m)^Pair__A\s+deferred\s+12/13\s+Own jobs: 2/2")
         self.assertFalse(result.exists())
         self.run_with_fault(right, "child_7_Pair__A_5_Right__gwflow_complete", gate_after_manifest=True)
         try:

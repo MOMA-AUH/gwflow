@@ -12,7 +12,7 @@ from rich.console import Group
 from rich.table import Table
 from rich.text import Text
 
-from gwflow.authoring.dependency_graph import ordered_targets
+from gwflow.authoring.dependency_graph import is_composite, ordered_targets
 from gwflow.authoring.names import public_job_name
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.display.activity import activity, live_report
@@ -24,6 +24,7 @@ from gwflow.reports.task_status import (
     ATTENTION,
     DIAGNOSTIC_JOBS,
     NEXT_ACTIONS,
+    TaskProgress,
     ancestor_context,
     blocking_detail,
     format_reason,
@@ -31,6 +32,7 @@ from gwflow.reports.task_status import (
     observed_jobs,
     overview_counts,
     required_followup,
+    subtree_progress,
     summary,
 )
 
@@ -249,7 +251,7 @@ class Report(ReportOutput):
             return "`- " if last else "|- "
         return "└─ " if last else "├─ "
 
-    def _status_rows(self, rows, tree, expand):
+    def _status_rows(self, rows, tree, expand, progress):
         # selected_rows already orders dependencies with declaration-order ties.
         # Preserve that order among siblings, then walk each subtree together.
         children = {"": []}
@@ -275,7 +277,12 @@ class Report(ReportOutput):
                 if row is None:
                     yield _StatusLine("context", label + " (context)")
                 else:
-                    yield _StatusLine("task", label, row.state, self.progress(row.completed, row.total), row.detail)
+                    counts = progress[name]
+                    detail = row.detail
+                    if expand and is_composite(row.task.structure):
+                        parts = [f"Own jobs: {row.progress}", detail, *counts.unknown_descendants(name)]
+                        detail = "; ".join(filter(None, parts))
+                    yield _StatusLine("task", label, row.state, self.progress(counts.completed, counts.total), detail)
                 guide = "   " if last else ("|  " if self.plain else "│  ")
                 prefix = indent + guide if parent else ""
                 jobs = list(self._status_jobs(row)) if expand and row else []
@@ -289,7 +296,7 @@ class Report(ReportOutput):
 
         yield from branch("", "")
 
-    def status(self, rows, total, *, expand=False, tree=False):
+    def status(self, rows, total, *, expand=False, tree=False, selected=None):
         self.status_line(summary(rows, total), style="bold cyan")
         if not rows:
             self.status_line("No Tasks selected.")
@@ -300,7 +307,10 @@ class Report(ReportOutput):
         headers = ["Task / Target" if tree and expand else "Task", *(["Target"] if target_column else []),
                    "State", "Jobs completed", "Detail"]
         headers = [Text(value) for value in headers]
-        entries = list(self._status_rows(rows, tree, expand))
+        progress = subtree_progress(
+            TaskProgress(name=row.task.name, completed=row.completed, total=row.total, detail=row.detail)
+            for row in (rows if selected is None else selected))
+        entries = list(self._status_rows(rows, tree, expand, progress))
         table = [entry.cells(target_column) for entry in entries]
         widths = [max(cell.cell_len for cell in column) for column in zip(headers, *table, strict=True)]
         if not self.terminal or sum(widths) + 2 * (len(widths) - 1) <= self.console.width:

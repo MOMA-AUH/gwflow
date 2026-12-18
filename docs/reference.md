@@ -692,7 +692,8 @@ not count toward current progress. Once their outcome is known to be inactive,
 they disappear from the array. The array does not enumerate earlier attempts
 or every historical submission.
 
-Progress counts current computation targets plus preparation and completion jobs.
+JSON progress counts only the Task's own current computation targets and
+lifecycle jobs. A Composite Task therefore has two jobs in its JSON total.
 It excludes removed jobs and work that must repeat. Unknown completion counts
 use null. Full counts can accompany blocked or deferred Tasks and do not prove
 Reuse. A Next action describes a plan. Scope blockers and later reassessment can
@@ -877,8 +878,10 @@ scrolling vertically, with a thin separator underneath. History has no read-time
 All table headings use the same shaded background. History's Job column aligns
 with its panel title and the Jobs table's Name column.
 
-Tab switches between Jobs and History. Each panel scrolls independently; use
-Up/Down or j/k to select an entry and Enter to open its Job and Logs panels.
+Tab moves between Jobs and History. Each panel scrolls independently.
+Use Up/Down or j/k to select an entry and Enter to open its Job and Logs panels.
+For Tasks in a composition, Tab also reaches the detail pane. Press Home
+there to see the Task's own progress, then use Up/Down or j/k to scroll.
 Historical submissions use the same layout and stream controls as current jobs:
 Up/Down, j/k, or Tab selects stdout/stderr and Enter opens the log. Historical
 details show the recorded state and remain tied to the selected submission across
@@ -1042,6 +1045,16 @@ output correctness, or eligibility for Reuse. Fresh attempts start at zero.
 Retries retain valid steps and exclude invalidated dependents; Repair reopens
 completion. Reusable Tasks stay fully complete after work cleanup. Deferred
 Tasks may retain full prior progress while awaiting upstream result recovery.
+
+Human-readable Composite Task rows show **Subtree progress**. Each job counts
+once, including the Task's own preparation and completion and all jobs of its
+descendants. A sibling that reads another child's outputs adds only its own
+jobs. Overlapping selectors and state filters leave these totals unchanged.
+For example, children at `100/100` and `0/2` with parent jobs at `1/2` give
+`101/104`. If a child's progress is unknown, the parent shows `?/104`.
+Open Task details or use static `--details` to see the parent's own progress
+and the Qualified Task name and reason for each unknown contribution.
+
 Every Task state retains a progress bar in formatted reports. Unknown completion
 appears as `?/N` with a stationary hatched bar and a concrete explanation, such
 as image unavailability or an unresolved submission. It is distinct from known
@@ -1066,14 +1079,15 @@ failures of superseded submissions do not override current successful completion
 A known failure or cancellation of the selected completion submission requires
 a completion retry, even when retained outputs are valid.
 
-A Composite Task counts only its own preparation and Completion jobs.
-Each child reports its own jobs in a separate row. A blocked, failed or
-canceled child can determine the composite's state in that priority order.
+A Composite Task owns only its preparation and Completion jobs. Each child
+reports its jobs in a separate row. A blocked, failed or canceled child can
+determine the composite's state in that priority order.
 The Next action and its reason code still describe the plan for the
 composite itself. For example, before the first run a missing child image
-can leave Pair `blocked` with `0/2` jobs complete. In JSON, `next_action`
-remains `run` and `attempt_id` remains null. The reason names the child and
-the workflow notice identifies which Task prevents submission.
+can leave a 13-job Pair `blocked` at `?/13` with `0/2` own jobs complete.
+In JSON, progress remains `0/2`, `next_action` remains `run` and `attempt_id`
+remains null. The reason names the child and the workflow notice identifies
+which Task prevents submission.
 
 `--details` places each Task's preparation, computation, and completion jobs below
 its row. Child rows show job names and states. In a static report, this does not
