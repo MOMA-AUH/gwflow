@@ -136,6 +136,8 @@ def inspect(store, attempt):
            or record is not None and owned_files.same_directory(identity, record["replaces"]))
     if identity is not None and not (installed or old):
         raise WorkflowError("Cannot establish ownership of installed transfer results")
+    if old:
+        output_cleanup.check_replacement(store, attempt)
     if record is not None and owned_files.exists(Path(record["staging"])):
         if not owned_files.same_directory(owned_files.identity(Path(record["staging"])), record["staged_identity"]):
             raise WorkflowError("Transfer staging ownership changed")

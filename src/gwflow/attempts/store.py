@@ -662,12 +662,18 @@ class Store:
         paths = [item["path"] for item in attempt["structure"]["retained"].values()]
         if completion is None or not valid_metadata(completion.get("outputs"), paths):
             return ["Completion has no valid retained metadata"]
+        cleaned = {}
+        if "/" in attempt["task"] and self.exists(attempt, "output-cleanup.json"):
+            cleaned = output_cleanup.InstallationCleanup(self, attempt, self.completion_manifest(attempt)).files
         changes = []
         for relative in paths:
             path = self.result_dir(attempt) / relative
             try:
                 if not owned_files.exists(path):
-                    changes.append(f"missing retained output: {path}")
+                    if cleaned.get(relative, {}).get("state") == "removed":
+                        changes.append(f"restore cleaned output: {path}")
+                    else:
+                        changes.append(f"missing retained output: {path}")
                     continue
                 observed = owned_files.metadata(self.result_dir(attempt), [relative])[relative]
                 previous = completion["outputs"][relative]
@@ -832,6 +838,18 @@ class Store:
             raise WorkflowError("Missing previous-attempt evidence for initialization")
         return record
 
+    def replacement_attempts(self, attempt):
+        """Include predecessors until the selected initialization has finished."""
+        checked = set()
+        while attempt is not None:
+            if attempt["attempt"] in checked:
+                raise WorkflowError("Cyclic previous-attempt initialization evidence")
+            checked.add(attempt["attempt"])
+            yield attempt
+            if self.read(attempt, "ready.json", "ready") is not None:
+                break
+            attempt = self.initialization_previous(attempt)
+
     def finish_initialization(self, attempt, check_result_removal):
         record = self.initialization(attempt)
         if record["result_identity"] is not None:
@@ -854,6 +872,7 @@ class Store:
         if destination is not None and owned_files.exists(destination):
             if record["result_identity"] is None:
                 raise WorkflowError("Unexpected unowned results appeared during initialization")
+            output_cleanup.check_replacement(self, attempt)
             owned_files.remove_directory(destination, record["result_identity"])
         owned_files.mkdir(self.workspace(attempt))
         for local in ordered_targets(attempt["structure"]):

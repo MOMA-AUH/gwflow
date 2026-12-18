@@ -114,15 +114,36 @@ def detached(path, entry):
 
 def check_replacement(store, attempt):
     """A fresh attempt or Repair must not discard an unresolved installation."""
-    if "/" not in attempt["task"] or not store.exists(attempt, "output-cleanup.json"):
+    if "/" not in attempt["task"]:
+        return
+    # A fresh selection may still be removing a predecessor's installation.
+    # Follow the same ownership chain that protects its recorded readers.
+    for owner in store.replacement_attempts(attempt):
+        _check_installation(store, owner)
+
+
+def _check_installation(store, attempt):
+    if "repair_from" in attempt and not store.exists(attempt, "completion.json"):
+        # Selecting Repair suspends Completion, but the old installation can
+        # still be on disk. Its cleanup evidence protects it until removal.
+        repair = store.repair_intent(attempt)
+        destination = store.result_dir(attempt)
+        if not owned_files.exists(destination) or not owned_files.same_directory(
+                owned_files.identity(destination), repair["result_identity"]):
+            return
+        attempt = {**attempt, "operation": repair["previous"]}
+    if not store.exists(attempt, "output-cleanup.json"):
         return
     try:
         cleanup = InstallationCleanup(store, attempt, store.completion_manifest(attempt))
-        if (not owned_files.exists(cleanup.directory)
-                and all(entry["state"] == "removed" for entry in cleanup.files.values())):
-            # Nothing to remove. Loss of the entire result set after confirmed
-            # cleanup still permits ordinary recovery without adopting any path.
-            return
-        cleanup.removed()
+        for relative, entry in cleanup.files.items():
+            path = cleanup.directory / relative
+            # Removal can stop after deleting the empty parent of a cleaned
+            # file, including the result directory itself. A substitute parent
+            # still needs the ordinary identity check.
+            if entry["state"] == "removed" and not owned_files.exists(path.parent):
+                continue
+            if detached(path, entry) and entry["state"] != "removed":
+                raise WorkflowError("repeat clean --delete to finish removal")
     except (WorkflowError, OSError) as error:
         raise WorkflowError(f"Unresolved output cleanup for {attempt['task']}: {error}") from error

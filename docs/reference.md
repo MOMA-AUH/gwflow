@@ -1922,6 +1922,23 @@ Slurm must still report a mandatory `afterok` dependency, directly or through
 pending jobs, on the running Completion. A changed or cleared dependency that
 allows the consumer to start independently keeps the old results protected.
 
+Suppose cleanup removed Join's diagnostics and stopped before marking its
+work for removal. The absent diagnostics alone allow Reuse. If the summary
+is damaged later, `gwflow run Outside --dry-run --details` distinguishes the
+damaged summary from the cleaned file. Repair requires checked work for
+**both** files and restores them together. Readers of either file protect
+the whole installation. This includes earlier Submissions of Outside even
+if its declaration has been removed. After an interruption between removal
+and installation, the worker checks for readers again before installing.
+
+The cleanup record still describes the previous installation. Restored
+diagnostics stay until another explicit cleanup. Compare the attempt IDs
+in `gwflow status --json '*'` and the Submissions in
+`gwflow logs Pair/Join --history`. A successful Repair keeps Join's attempt
+and adds a new Completion Submission. If work cleanup has already started,
+even intact leftover files cannot supply Repair. Join needs a fresh attempt,
+and Outside must recompute when next selected.
+
 If the required work or its success evidence is missing or invalid, run starts a
 fresh attempt and recomputes. Changed commands also require fresh computation
 instead of Repair or continuation of interrupted finishing. Consumers with an
