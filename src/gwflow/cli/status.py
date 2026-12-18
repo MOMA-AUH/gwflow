@@ -71,7 +71,9 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
     instances across parents. Groups show reusable instances and count each
     job once across their members' subtrees.
 
-    With --tree, the browser opens only the paths to explicit matches.
+    With --tree, the browser opens paths to explicit matches. Search (/)
+    and state filters (f or --status) reveal matching paths. Clear both to
+    restore the previous expansion. Press r to refresh the snapshot.
     Use Right and Left to explore, Space to toggle a branch, e to expand all,
     and c to collapse all. Enter opens details and Esc returns. Add --details
     to expand branches and show preparation before children and completion

@@ -2,6 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, cast
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -33,6 +34,9 @@ from gwflow.display.progress import progress_display
 from gwflow.reports.task_status import (
     ACTIVE, GroupSummary, StatusTree, ancestor_context, bracket_children, group_progress, show_group_jobs,
 )
+
+if TYPE_CHECKING:
+    from gwflow.browser.app import StatusBrowser
 
 
 class GroupsView(BrowserView):
@@ -166,6 +170,9 @@ class TasksView(BrowserView):
     def on_mount(self):
         listing = self.query_one(OptionList)
         self.set_focus(listing)
+        self.highlight_match(listing)
+
+    def highlight_match(self, listing):
         if self.group is None:
             for index, item in enumerate(self.items):
                 if item.task and item.job is None and item.task.get("explicit_match"):
@@ -215,23 +222,80 @@ class TreeView(TasksView):
         self.open_branches: set[str] = set()
         self.tasks = None
         self.focused_task = None
+        self.filters = None
+        self.before_filters = None
 
-    def observe_snapshot(self):
-        task, _ = self.selection()
-        self.focused_task = task["name"] if task else None
-        return True
+    def active_filters(self):
+        browser = cast("StatusBrowser", self.app)
+        if browser.statuses or browser.name_query:
+            return browser.statuses, browser.name_query
+
+    def capture_navigation(self) -> dict:
+        listing = self.query_one(OptionList)
+        path = []
+        if listing.highlighted is not None:
+            name = self.items[listing.highlighted].name
+            while name:
+                path.append(name)
+                name = self.hierarchy.parents[name]
+        return dict(super().capture_navigation(), path=path, height=listing.virtual_size.height)
+
+    async def refresh_contents(self, navigation=None):
+        navigation = self.capture_navigation() if navigation is None else navigation
+        filters = self.active_filters()
+        if filters and not self.filters:
+            self.before_filters = self.open_branches, navigation
+        elif not filters and self.before_filters is not None:
+            self.open_branches, previous = self.before_filters
+            if previous is None:
+                navigation["initial"] = True
+                navigation["path"] = []
+            else:
+                navigation = previous
+            self.before_filters = None
+        self.focused_task = navigation["path"][0] if navigation["path"] else None
+        await super().refresh_contents(navigation)
+
+    def restore_navigation(self, saved):
+        super().restore_navigation(saved)
+        listing = self.query_one(OptionList)
+        if saved.get("initial"):
+            listing.highlighted = 0 if self.items else None
+            self.highlight_match(listing)
+            return
+        identifier, index, offset = saved["rows"][0]
+        if not listing.highlighted_option or listing.highlighted_option.id != identifier:
+            # A removed job or Task may have been replaced at exactly the old index.
+            rows = {item.name: i for i, item in enumerate(self.items) if not item.job}
+            for name in saved["path"]:
+                if name in rows:
+                    listing.highlighted = rows[name]
+                    break
+        elif listing.highlighted != index and offset.y:
+            # Earlier insertions can shift a Task by several lines at narrow widths.
+            delta = listing.virtual_size.height - saved["height"]
+            listing.scroll_to(y=offset.y + delta, animate=False, immediate=True)
+            listing.scroll_to_highlight()
 
     def prepare_list(self, tasks):
         states = {task["name"]: task["state"] for task in self.snapshot["tasks"]}
         self.hierarchy = StatusTree(states, self.snapshot["progress"], tasks,
                                     groups=self.snapshot.get("groups", ()),
                                     sibling_dependencies=self.snapshot.get("sibling_dependencies", {}))
+        filters = self.active_filters()
         if self.tasks is None:
-            matches = (name for name, task in tasks.items() if self.show_jobs or task.get("explicit_match"))
+            matches = (task["name"] for task in self.snapshot["tasks"] if self.show_jobs or task.get("explicit_match"))
             self.open_branches = self.hierarchy.ancestors(matches)
-        elif self.focused_task in tasks:
+            if filters:
+                self.before_filters = self.open_branches, None
+        if filters and filters != self.filters:
+            self.open_branches = self.hierarchy.ancestors(tasks)
+        elif filters and self.tasks is not None:
+            self.open_branches.update(self.hierarchy.ancestors(tasks.keys() - self.tasks.keys()))
+        if self.focused_task in self.hierarchy.children:
             # A new group may have appeared above a previously visible Task.
             self.open_branches.update(self.hierarchy.ancestors([self.focused_task]))
+        self.filters = filters
         self.tasks = tasks
 
     def footer(self):
