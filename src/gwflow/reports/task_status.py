@@ -61,34 +61,45 @@ class TaskRow:
         return [self.upstream, *details] if self.upstream else details
 
 
+@dataclass(frozen=True, kw_only=True)
+class TaskProgress:
+    name: str
+    completed: int | None
+    total: int
+    detail: str
+
+
 @dataclass
 class SubtreeProgress:
     completed: int | None
     total: int
-    unknown: list[tuple[str, str]] = field(default_factory=list)
+    unknown: list[TaskProgress] = field(default_factory=list)
 
     def unknown_descendants(self, name):
-        return [f"{task}: {reason}" for task, reason in self.unknown if task != name]
+        return [f"{task.name}: {task.detail}" for task in self.unknown if task.name != name]
+
+    def include(self, child):
+        self.total += child.total
+        self.unknown.extend(child.unknown)
+        if self.completed is None or child.completed is None:
+            self.completed = None
+        else:
+            self.completed += child.completed
 
 
 def subtree_progress(observations):
     """Roll up each selected Task once, before filtering the visible rows."""
     progress = {}
-    for name, completed, total, detail in observations:
-        counts = progress[name] = SubtreeProgress(completed, total)
-        if completed is None:
-            counts.unknown.append((name, detail))
+    for task in observations:
+        counts = progress[task.name] = SubtreeProgress(task.completed, task.total)
+        if task.completed is None:
+            counts.unknown.append(task)
     # Dependency order places children before their parent. Only composition
     # contributes to progress, even when siblings also depend on one another.
     for name, child in progress.items():
         parent = progress.get(name.rpartition("/")[0])
         if parent is not None:
-            parent.total += child.total
-            parent.unknown.extend(child.unknown)
-            if parent.completed is None or child.completed is None:
-                parent.completed = None
-            else:
-                parent.completed += child.completed
+            parent.include(child)
     return progress
 
 

@@ -22,6 +22,7 @@ from gwflow.browser.widgets import (
     JobPrompt,
     ProgressColumns,
     TaskPrompt,
+    VimScroll,
     job_state_text,
     state_text,
     task_summary,
@@ -157,6 +158,7 @@ class TaskView(BrowserView):
     DEFAULT_CSS = """
     TaskView .jobs-panel { min-height: 3; max-height: 50%; }
     TaskView .jobs-panel:focus-within { border: round $accent; }
+    TaskView #task-content:focus { border-left: wide $accent; }
     TaskView.compact .reason-evidence { max-height: 5; }
     """
 
@@ -185,7 +187,7 @@ class TaskView(BrowserView):
         with VerticalScroll(id='task-notices', classes='notice-pane', can_focus=False) as notices:
             notices.display = bool(self.snapshot.get('notices'))
             yield Static(Text(self.snapshot.get('notices', ''), style='yellow'))
-        with VerticalScroll(can_focus=False):
+        with VimScroll(id="task-content", can_focus=bool(task.get("in_composition"))):
             with Vertical(classes="detail-panel") as panel:
                 panel.border_title = "Task"
                 yield Static(self.summary(), id='task-summary')

@@ -24,6 +24,7 @@ from gwflow.reports.task_status import (
     ATTENTION,
     DIAGNOSTIC_JOBS,
     NEXT_ACTIONS,
+    TaskProgress,
     ancestor_context,
     blocking_detail,
     format_reason,
@@ -306,8 +307,9 @@ class Report(ReportOutput):
         headers = ["Task / Target" if tree and expand else "Task", *(["Target"] if target_column else []),
                    "State", "Jobs completed", "Detail"]
         headers = [Text(value) for value in headers]
-        progress = subtree_progress((row.task.name, row.completed, row.total, row.detail)
-                                    for row in (rows if selected is None else selected))
+        progress = subtree_progress(
+            TaskProgress(name=row.task.name, completed=row.completed, total=row.total, detail=row.detail)
+            for row in (rows if selected is None else selected))
         entries = list(self._status_rows(rows, tree, expand, progress))
         table = [entry.cells(target_column) for entry in entries]
         widths = [max(cell.cell_len for cell in column) for column in zip(headers, *table, strict=True)]

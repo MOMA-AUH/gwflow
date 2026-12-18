@@ -133,7 +133,7 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
                     "Market", "Market/Baskets", "Market/Baskets/A", "Market/Baskets/B", "Market/Count",
                 ])
 
-    def test_unknown_subtree_details_identify_each_unassessed_basket(self):
+    async def test_unknown_subtree_details_identify_each_unassessed_basket(self):
         workflow = self.work / "workflow.py"
         workflow.write_text(workflow.read_text().replace(
             'outputs=["sorted"]', 'outputs=["sorted"], image="missing.sif"'))
@@ -145,6 +145,18 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
         formatted = self.terminal_cli("status", "Market", "--tree", "--static",
                                       width=120, no_color=True).stdout
         self.assertRegex(formatted, r"\?/13\s+\[/+\]")
+
+        app = self.browser(selectors=("Market",))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "selected Tasks")
+            await pilot.press("enter", "shift+tab", "home")
+            details = test_browser_interaction.visible_text(app)
+            self.assertIn("Jobs completed: 0/2", details)
+            self.assertIn("Market/Baskets/B: image unavailable", details)
+            await pilot.resize_terminal(40, 12)
+            await pilot.press("home")
+            self.assertIn("Jobs completed: 0/2", test_browser_interaction.visible_text(app))
+            await pilot.press("q")
 
     def test_child_shows_ancestor_context_without_inspecting_unrelated_siblings(self):
         (self.work / "b.txt").unlink()
