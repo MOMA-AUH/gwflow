@@ -376,15 +376,44 @@ def subtree_selection(plan, matches):
     return selected
 
 
+def task_children(names):
+    """Keep dependency order among siblings and include paths to selected descendants."""
+    children = {"": []}
+
+    def add_path(name):
+        if name in children:
+            return
+        parent = name.rpartition("/")[0]
+        add_path(parent)
+        children[parent].append(name)
+        children[name] = []
+
+    for name in names:
+        add_path(name)
+    return children
+
+
+def bracket_children(jobs, children):
+    """Keep preparation and computation before the subtree, Completion after it."""
+    yield from jobs[:-1]
+    yield from children
+    yield from jobs[-1:]
+
+
+def ancestor_names(names):
+    ancestors = set()
+    for name in names:
+        parent = name.rpartition("/")[0]
+        while parent and parent not in ancestors:
+            ancestors.add(parent)
+            parent = parent.rpartition("/")[0]
+    return ancestors
+
+
 def ancestor_context(names):
     """Derive missing ancestors from Qualified Task names without inspecting them."""
     visible = set(names)
-    ancestors = set()
-    for name in visible:
-        parent = name.rpartition("/")[0]
-        while parent and parent not in visible and parent not in ancestors:
-            ancestors.add(parent)
-            parent = parent.rpartition("/")[0]
+    ancestors = ancestor_names(visible) - visible
     if ancestors:
         return "Ancestor Tasks: " + ", ".join(sorted(ancestors))
     return ""

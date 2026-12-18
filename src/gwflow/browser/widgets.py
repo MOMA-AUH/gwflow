@@ -245,25 +245,25 @@ class TaskPrompt:
 
 
 class JobPrompt:
-    def __init__(self, job, columns):
+    def __init__(self, job, columns, display_name=None):
         self.job, self.columns = job, columns
+        self.display_name = display_name or job["local"]
 
     def __rich_console__(self, console, options):
         state = job_state_text(self.job)
-        name = self.job["local"]
-        name_style = "italic grey70" if name in ("gwflow_prepare", "gwflow_complete") else ""
+        name_style = "italic grey70" if self.job["local"] in ("gwflow_prepare", "gwflow_complete") else ""
         if isinstance(self.columns, ProgressColumns):
             # Expanded jobs share their parent Task's state column.
             name_width, progress_width = self.columns.widths(options.max_width)
-            indent, gap = "  ", progress_width + 4
+            gap = progress_width + 4
         else:
             name_width = self.columns.width(options.max_width)
-            indent, gap = "", 2
+            gap = 2
         if name_width + gap + state.cell_len <= options.max_width:
-            name = indent + middle_name(name, name_width - len(indent))
+            name = middle_name(self.display_name, name_width)
             yield Text.assemble((name, name_style), " " * (name_width - cell_len(name) + gap), state)
         else:
-            yield Text.assemble((indent + middle_name(name, options.max_width - len(indent)), name_style), "\n", state)
+            yield Text.assemble((middle_name(self.display_name, options.max_width), name_style), "\n", state)
 
 
 def failure_summary(failure):
@@ -385,7 +385,7 @@ class BrowserView(Screen):
     def observe_snapshot(self):
         return True
 
-    def selection(self):
+    def selection(self) -> tuple[dict | None, dict | None]:
         return None, None
 
     def on_mount(self):

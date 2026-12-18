@@ -27,6 +27,7 @@ from gwflow.reports.task_status import (
     TaskProgress,
     ancestor_context,
     blocking_detail,
+    bracket_children,
     format_reason,
     job_diagnostics,
     observed_jobs,
@@ -34,6 +35,7 @@ from gwflow.reports.task_status import (
     required_followup,
     subtree_progress,
     summary,
+    task_children,
 )
 
 _LIFECYCLE_NAMES = {"gwflow_prepare": "[preparation]", "gwflow_complete": "[completion]"}
@@ -252,21 +254,8 @@ class Report(ReportOutput):
         return "└─ " if last else "├─ "
 
     def _status_rows(self, rows, tree, expand, progress):
-        # selected_rows already orders dependencies with declaration-order ties.
-        # Preserve that order among siblings, then walk each subtree together.
-        children = {"": []}
-
-        def add_path(name):
-            if name in children:
-                return
-            parent = name.rpartition("/")[0] if tree else ""
-            add_path(parent)
-            children[parent].append(name)
-            children[name] = []
-
         visible = {row.task.name: row for row in rows}
-        for name in visible:
-            add_path(name)
+        children = task_children(visible) if tree else {"": list(visible)}
 
         def branch(parent, indent, completing=False):
             siblings = children[parent]
@@ -285,14 +274,10 @@ class Report(ReportOutput):
                     yield _StatusLine("task", label, row.state, self.progress(counts.completed, counts.total), detail)
                 guide = "   " if last else ("|  " if self.plain else "│  ")
                 prefix = indent + guide if parent else ""
-                jobs = list(self._status_jobs(row)) if expand and row else []
-                for job, state in jobs[:-1]:
-                    yield _StatusLine("job", prefix + job, state)
-                if children[name]:
-                    yield from branch(name, prefix, completing=bool(jobs))
-                if jobs:
-                    job, state = jobs[-1]
-                    yield _StatusLine("job", prefix + job, state)
+                jobs = self._status_jobs(row) if expand and row else ()
+                lines = [_StatusLine("job", prefix + job, state) for job, state in jobs]
+                subtree = branch(name, prefix, completing=bool(lines)) if children.get(name) else ()
+                yield from bracket_children(lines, subtree)
 
         yield from branch("", "")
 

@@ -788,14 +788,21 @@ and a plain static report.
 | `gwflow status '*'` or any explicit Task selectors | Flat selected Task rows |
 | `gwflow status --details` with or without selectors | Selected Tasks expanded with their jobs |
 
-Use `--tree` to print a single report with every selected branch expanded.
-For example, `gwflow status Pair/Inner --tree --details` shows Pair as context
-and lists Inner and its children by Qualified Task name. Context ancestors
-contribute no jobs or selected Tasks. Siblings appear in dependency order,
-with declaration order breaking ties. Preparation precedes children and
-Completion follows them. Ordinary computation jobs appear between their
-own preparation and completion jobs. Use `--plain` or redirect the report
-for an undecorated tree with ASCII connectors.
+Use `--tree` to browse the Task hierarchy. The browser starts with top-level
+Tasks collapsed and opens the paths to explicit matches. For example,
+`gwflow status Pair/Inner --tree` shows Pair as context and focuses Inner.
+Right reveals its children. The tree uses local names. Enter opens details
+with the full Qualified Task name. Context ancestors contribute no jobs or
+selected Tasks. Siblings appear in dependency order, with declaration order
+breaking ties.
+
+`--tree --details` opens all branches with preparation before children and
+Completion after them. Ordinary computation jobs appear between their own
+preparation and completion jobs. Collapsing a branch hides its descendants
+and keeps its own jobs visible. Static trees always expand every selected
+branch and use Qualified Task names. Use `--tree --static` for one formatted
+report, or `--tree --plain` or redirection for an undecorated report with
+ASCII connectors.
 
 Use `--grouped` to open the existing overview within a selection, for example
 `gwflow status 'Pair/*' --grouped`. Adding `--details` opens expanded Task rows
@@ -830,6 +837,9 @@ Search shows Apply and Cancel because shortcut letters are entered as text.
 | Key | Action |
 | --- | --- |
 | Up / Down or `j` / `k` | Select a row or scroll details |
+| Right / Left in the Task tree | Expand or move to the first child Task / collapse or move to the parent |
+| Space in the Task tree | Toggle the highlighted branch |
+| `e` / `c` in the Task tree | Expand / collapse all branches without changing job visibility |
 | Enter | Open the selected row or activate a control |
 | Esc | Return with focus and scroll position preserved; stay at the root |
 | Tab / Shift+Tab | Move between controls and expandable sections |
