@@ -12,6 +12,7 @@ from gwflow.authoring.dependency_graph import (
     producer_names,
     target_dependencies,
 )
+from gwflow.authoring.names import is_child_name
 from gwflow.authoring.workflow import lifecycle_jobs
 from gwflow.inputs import external_files, logical
 from gwflow.inspection.errors import InspectionBlocker
@@ -211,7 +212,14 @@ def completed_observation(store, observation):
     if is_composite(observation.structure):
         fresh_observation(store, observation, "invalid composite Completion evidence")
         return
+    recover_outputs(store, observation)
+
+
+def recover_outputs(store, observation, demand=None):
     retained_changes = store.retained_changes(observation.attempt)
+    if demand:
+        observation.output_demand = demand
+        retained_changes.insert(0, demand)
     if store.cleanup_record(observation.attempt) is not None:
         # A discarded baseline can explain a change when still readable, but
         # cannot be required to start fresh after explicit cleanup.
@@ -230,7 +238,9 @@ def completed_observation(store, observation):
     except result_recovery.InvalidSources:
         fresh_observation(store, observation, "; ".join(["retained repair sources are unavailable or invalid", *retained_changes]))
         return
-    observation.action, observation.reason = "repair", "restore damaged retained results from checked work under the same attempt"
+    condition = "cleaned" if demand else "damaged"
+    observation.action = "repair"
+    observation.reason = f"restore {condition} retained results from checked work under the same attempt"
     observation.reason_code = "results_need_repair"
     observation.removal = repair.removal
     observation.repeated_jobs.add("gwflow_complete")
@@ -250,14 +260,20 @@ def can_compare_by_logical_identity(store, observation):
         return False
 
 
+def repairing_outputs(store, observation):
+    if observation.action == "repair":
+        return True
+    attempt = observation.attempt
+    if observation.action in ("transfer", "compact"):
+        return store.repair_intent(attempt) is not None
+    return (observation.action == "active" and store.repair_intent(attempt) is not None
+            and not store.compaction_succeeded(attempt))
+
+
 def awaiting_producer_metadata(store, observation):
     if observation.results_awaiting_settlement:
         return False
-    if observation.action in ("blocked", "repair", "transfer", "compact"):
-        return True
-    attempt = observation.attempt
-    return (observation.action == "active" and store.repair_intent(attempt) is not None
-            and not store.compaction_succeeded(attempt))
+    return observation.action in ("blocked", "transfer", "compact") or repairing_outputs(store, observation)
 
 
 def defer_observation(observation, producer):
@@ -267,17 +283,17 @@ def defer_observation(observation, producer):
     observation.reason_code = "upstream_recovery_pending"
 
 
-def check_cleaned_inputs(store, observation, producers):
-    """Reuse of a child cannot promise bytes to a new reader or public alias."""
+def require_cleaned_outputs(store, observation, producers, demands):
+    """Resolve actual reads and public exposures to the ordinary installation."""
     references = []
     if observation.pending and observation.action not in ("compact", "repair", "transfer"):
-        references.extend((value, "input_unavailable") for value in observation.structure["inputs"] if isinstance(value, dict))
-    if "/" not in observation.name and is_composite(observation.structure):
-        references.extend((value, "validation_failed") for value in observation.structure["retained"].values())
-    for reference, code in references:
+        references.extend(value for value in observation.structure["inputs"] if isinstance(value, dict))
+    if not is_child_name(observation.name) and is_composite(observation.structure):
+        references.extend(observation.structure["retained"].values())
+    for reference in references:
         while is_composite((producer := producers[reference["task"]]).structure):
             reference = producer.structure["retained"][reference["output"]]
-        if "/" not in producer.name or producer.action not in ("reuse", "active", "compact"):
+        if not is_child_name(producer.name) or producer.action not in ("reuse", "active", "compact"):
             continue
         path = producer.structure["retained"][reference["output"]]["path"]
         attempt = producer.attempt
@@ -285,8 +301,10 @@ def check_cleaned_inputs(store, observation, producers):
             continue
         cleanup = output_cleanup.InstallationCleanup(store, attempt, store.completion_manifest(attempt))
         if path in cleanup.removed():
-            raise InspectionBlocker(code, f"{observation.name} needs cleaned output {producer.name}.{reference['output']}. "
-                                          f"Run {producer.name} with --force to restore it first.")
+            reason = f"{observation.name} needs cleaned output {producer.name}.{reference['output']}"
+            if producer.action == "active":
+                raise InspectionBlocker("activity_conflict", f"{reason} but its producer is active")
+            demands.setdefault(producer.name, reason)
 
 
 def choose_action(store, observation, observations_by_name, backend, ctx, *, force, check_retry_eligibility):
@@ -306,6 +324,13 @@ def choose_action(store, observation, observations_by_name, backend, ctx, *, for
     active = [item.submission for item in observation.submissions.values() if item.state == "active"]
     change = definition_change(store, observation, observations_by_name,
                                force_option="--force" if force else None, initializing=initializing)
+    if change and not active and not deferred:
+        # A definition change can itself have requested restoration. Preserve
+        # the previous reader until the installation can be checked again.
+        repair = next((producer for producer in producers
+                       if is_child_name(producer.name) and repairing_outputs(store, producer)), None)
+        if repair and store.exists(attempt, "inputs.json"):
+            deferred = repair
     if deferred and not (change and active):
         observation.restart_required = change is not None
         defer_observation(observation, deferred)

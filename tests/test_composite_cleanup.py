@@ -419,24 +419,26 @@ for key in ("A", "B"):
     def test_changed_reader_of_a_cleaned_input_requires_the_actual_file(self):
         source = self.library.read_text()
         self.run_complete()
-        before = self.task_attempts()
-        self.cli("clean", "Pair/Right", "--delete")
         for change, options in (("cat {a}", ("--force",)), ("echo revised; cat {a}", ())):
             with self.subTest(change=change):
+                before = self.task_attempts()
+                self.cli("clean", "Pair/Right", "--delete")
                 self.library.write_text(source.replace("cat {a}", change))
                 if not options:
                     row, = json.loads(self.cli_result("status", "Pair/Join", "--json").stdout)["tasks"]
-                    self.assertEqual(row["next_action"], "blocked")
-                    self.assertEqual(row["reason"]["code"], "input_unavailable")
-                for flags in (("--dry-run",), ()):
-                    rejected = self.cli("run", "Pair/Join", *options, *flags, success=False)
-                    self.assertIn("Pair/Join needs cleaned output Pair/Right.text", rejected)
-                    self.assertNoSubmissions(rejected)
+                    self.assertEqual(row["next_action"], "run")
+                    self.assertEqual(row["reason"]["code"], "definition_requires_refresh")
+                preview = self.cli("run", "Pair/Join", *options, "--dry-run", "--details")
+                self.assertIn("Pair/Join needs cleaned output Pair/Right.text", preview)
+                self.assertIn("Would submit 6 jobs across 2 Tasks", preview)
                 self.assertEqual(self.summary.read_text(), "hello\nextra\n")
                 self.assertFalse(self.right.exists())
-        self.library.write_text(source)
-        self.assertNoSubmissions(self.cli("run"))
-        self.assertEqual(self.task_attempts(), before)
+                self.assertIn("Submitted 6 jobs across 2 Tasks", self.run_complete("Pair/Join", *options))
+                self.assertEqual(self.right.read_text(), "extra\n")
+                self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+                after = self.task_attempts()
+                self.assertEqual({name for name in after if before[name] != after[name]}, {"Pair/Right", "Pair/Join"})
+                self.assertIn("Submitted 2 jobs across 1 Task", self.run_complete("Pair"))
 
     def test_cleaned_inputs_preserve_logical_identity_and_ordinary_input_checks(self):
         data = self.work / "data.txt"
@@ -454,32 +456,66 @@ for key in ("A", "B"):
         self.assertNoSubmissions(self.cli("run"))
         self.assertEqual(self.task_attempts(), attempts)
         self.library.write_text(switched.replace('identity="one"', 'identity="two"'))
-        self.assertIn("cleaned output", self.cli("run", "Pair/Join", success=False))
+        preview = self.cli("run", "Pair/Join", "--dry-run", "--details")
+        self.assertIn("logical", preview)
+        self.assertIn("Would submit 11 jobs across 4 Tasks", preview)
         self.library.write_text(switched)
         (self.work / "input.txt").write_text("revised\n")
-        changed = self.cli("run", "Pair", success=False)
+        changed = self.cli("run", "Pair", "--dry-run", "--details")
         self.assertIn("Pair/Join needs cleaned output Pair/Right.text", changed)
         self.assertNoSubmissions(changed)
         self.assertFalse(self.left.exists())
         self.assertFalse(self.right.exists())
         self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.assertIn("Submitted 13 jobs across 5 Tasks", self.run_complete("Pair"))
+        self.assertEqual(self.summary.read_text(), "revised\nextra\n")
 
-    def test_promoted_or_newly_consumed_cleaned_output_blocks_new_jobs(self):
-        source = self.library.read_text()
+    def add_diagnostic_reader(self):
+        self.library.write_text(self.library.read_text().replace('    task.retain("report",', '''
+    task.task(Left(join.outputs["diagnostics"]), alias="Late")
+    task.retain("report",'''))
+
+    def test_new_reader_of_cleaned_diagnostics_does_not_need_pair_completion(self):
         self.run_complete()
         self.cli("clean", "Pair/Join", "--delete")
-        for declaration in (
-                'task.retain("other", source=join.outputs["diagnostics"])',
-                'task.task(Left(join.outputs["diagnostics"]), alias="Late")'):
-            with self.subTest(declaration=declaration):
-                self.library.write_text(source.replace('    task.retain("report",', f'    {declaration}\n    task.retain("report",'))
-                preview = self.cli("run", "Pair", "--dry-run", success=False)
-                self.assertIn("cleaned output", preview)
-                rejected = self.cli("run", "Pair", success=False)
-                self.assertNoSubmissions(rejected)
-                self.assertFalse(self.diagnostics.exists())
-                self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.add_diagnostic_reader()
+        preview = self.cli("run", "Pair/Late", "--dry-run", "--details")
+        self.assertIn("Pair/Late needs cleaned output Pair/Join.diagnostics", preview)
+        self.assertIn("Would submit 6 jobs across 2 Tasks", preview)
+        self.assertFalse(self.diagnostics.exists())
+        self.assertIn("Submitted 6 jobs across 2 Tasks", self.run_complete("Pair/Late"))
+        self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
+        self.assertEqual((self.results / "Late/value.txt").read_text(), "12 summary\n")
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.assertIn("Submitted 2 jobs across 1 Task", self.run_complete("Pair"))
+
+    def test_new_public_alias_restores_left_through_inner_without_restoring_an_unrelated_branch(self):
+        source = self.library.read_text().replace('    task.retain("report",', '''
+    task.task(Left(source), alias="Audit")
+    task.retain("report",''')
         self.library.write_text(source)
+        self.run_complete()
+        before = self.task_attempts()
+        self.cli("clean", "Pair", "--delete")
+        audit = self.results / "Audit/value.txt"
+        self.assertNoSubmissions(self.cli("run", "Pair/Inner/Left.v1__A__B"))
+        self.assertNoSubmissions(self.cli("run"))
+        self.library.write_text(source.replace('    task.retain("report",', '''
+    task.retain("published", source=inner.outputs["value"])
+    task.retain("report",'''))
+        preview = self.cli("run", "Pair", "--dry-run", "--details")
+        self.assertIn("Pair needs cleaned output Pair/Inner/Left.v1__A__B.text", preview)
+        self.assertIn("Pair/Join needs cleaned output Pair/Right.text", preview)
+        self.assertIn("Would submit 13 jobs across 5 Tasks", preview)
+        for path in (self.left, self.right, self.diagnostics, audit):
+            self.assertFalse(path.exists())
+        self.assertIn("Submitted 13 jobs across 5 Tasks", self.run_complete("Pair"))
+        self.assertEqual(self.left.read_text(), "hello\n")
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.assertFalse(audit.exists())
+        after = self.task_attempts()
+        self.assertEqual({name for name in after if before[name] == after[name]}, {"Pair/Audit"})
+        self.assertIn(f"Output {self.left}: Kept — exposed to the Workflow", self.cli("clean", "Pair"))
         self.assertNoSubmissions(self.cli("run"))
 
     def test_unexpected_right_loss_still_uses_repair_after_cleaning_left(self):
@@ -817,9 +853,13 @@ gwf.task(Left(pair.outputs["report"]), alias="Outside")
         self.assertEqual({path: path.read_bytes() for path in installed}, installed)
         self.assertNoSubmissions(self.cli("run", env=env))
         image.write_bytes(b"changed image\n")
-        rejected = self.cli("run", "Pair/Join", env=env, success=False)
-        self.assertIn("cleaned output", rejected)
-        self.assertNoSubmissions(rejected)
+        preview = self.cli("run", "Pair/Join", "--dry-run", "--details", env=env)
+        self.assertIn("cleaned output", preview)
+        self.assertIn("Would submit 11 jobs across 4 Tasks", preview)
+        self.assertIn("Submitted 11 jobs across 4 Tasks", self.cli("run", "Pair/Join", env=env))
+        self.finish()
+        self.assertEqual(self.left.read_text(), "hello\n")
+        self.assertEqual(self.right.read_text(), "extra\n")
         self.assertEqual(self.summary.read_text(), "hello\nextra\n")
 
     def test_only_the_first_private_boundary_must_finish_and_compact(self):

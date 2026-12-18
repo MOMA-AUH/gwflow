@@ -35,6 +35,15 @@ read still requires the file. The cleanup record stays with the installation
 when the Task is replaced. Work cleanup alone never explains an absent
 Retained output.
 
+Restore cleaned outputs on demand from computation, retry or exposure
+to the Workflow. Selecting a completed child or validating a completed
+reader alone creates no demand. Use same-attempt Repair when checked
+work survives for the entire set. Otherwise plan a fresh attempt and
+follow its required inputs upstream. Reassess the affected readers and
+enclosing composites within the Execution scope, including readers of
+other names for the same installation. Outside that scope, a reader
+recognizes the replacement when next selected.
+
 Force retains its activity and ownership checks, removes the selected Task's
 previous results before replacement submission, and does not automatically select
 downstream consumers. Consumers recognize a changed producer attempt when later

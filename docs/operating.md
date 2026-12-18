@@ -298,9 +298,12 @@ also removes eligible Internal Retained outputs. For example,
 `gwflow clean Pair/Join --delete` can remove Join's diagnostics while
 keeping the public summary. After Pair and all readers finish successfully,
 `gwflow clean Pair --delete` can also remove the files Left and Right supplied
-to Join. An unchanged Join remains reusable. A new computation that reads
-either file needs it restored first. See the [output preview](reference.md#composite-cleanup-preview)
-for how to resume an interrupted cleanup.
+to Join. An unchanged Join remains reusable. After editing Join's command,
+use `gwflow run Pair/Join --dry-run --details` to see which cleaned inputs
+need recovery. Running Join restores them automatically. If the preview
+shows Repair and Deferral, run again after Repair finishes to reassess the
+readers. See [composite cleanup](reference.md#composite-cleanup-preview)
+for how to resume an interrupted cleanup and plan recomputation.
 
 When Slurm admitted a Task's jobs, cleanup and forced replacement check those
 Submissions with Slurm even if you select the local backend. A completion job

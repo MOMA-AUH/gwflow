@@ -2057,12 +2057,29 @@ If Left's text was cleaned and Join's summary is later lost, Join can
 still Repair it from its own valid work. The completion job checks the
 same inputs and restores the results without reading Left's text again.
 
-A new read or a public mapping that needs a cleaned file blocks execution
-until the file is restored. For example, before changing Join's command,
-preview `gwflow run Pair/Inner/Left Pair/Right --force --dry-run` and omit
-`--dry-run` to recreate both cleaned inputs. Fresh producer attempts
-invalidate consumers bound to the old attempts when next selected.
-Unrecorded loss or damage still requires ordinary recovery.
+When a new computation or retry needs to read a cleaned file, gwflow
+plans its recovery automatically. The same applies if a new mapping
+exposes the file all the way to the Workflow. Run
+`gwflow run Pair/Join --dry-run --details` after editing Join's command
+to see which inputs need recovery and whose previous results would be
+removed. Omit `--dry-run` to proceed.
+
+* With valid checked work for the whole producer set, Repair restores
+  every output on the same attempt. Readers with an existing Input
+  baseline defer along with their downstream Tasks. Run again after
+  Repair to reassess them. Matching restored metadata still permits Reuse.
+* Once work cleanup starts, even leftover files cannot supply Repair.
+  Missing or invalid work also requires a fresh attempt. gwflow follows
+  the new computation's inputs upstream, reusing available files and
+  regenerating cleaned inputs as needed. Unrecorded loss or damage
+  still follows ordinary recovery rules.
+
+For example, if only Left was cleaned and its work discarded, a changed
+Join needs one fresh Left and can reuse Right. If another selected child
+reads Left, both children use that same replacement. An unselected
+reader stays untouched until its next selection. A fresh producer
+attempt invalidates its bound readers and enclosing composites even
+when the replacement has identical contents and timestamps.
 
 ### Work cleanup
 

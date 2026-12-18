@@ -12,6 +12,7 @@ from support import FIXTURES, LocalBackendTestCase
 
 
 class CompositeRepairTests(LocalBackendTestCase):
+    add_diagnostic_reader = test_composite_cleanup.CompositeCleanupTests.add_diagnostic_reader
     slurm_environment = test_composite_cleanup.CompositeCleanupTests.slurm_environment
     submissions = test_composite_cleanup.CompositeCleanupTests.submissions
     inject = test_composite_cleanup.CompositeCleanupTests.inject
@@ -53,6 +54,112 @@ gwf.task(Left(outside.outputs["text"], trace="echo Last >> {trace}; "), alias="L
         self.clean_diagnostics()
         self.summary.write_text("damaged summary")
         return before
+
+    def test_changed_join_defers_until_rights_cleaned_text_is_repaired(self):
+        self.run_complete()
+        before = self.attempts()
+        self.interrupt_cleanup("compacted_cleanup_before_intent", 114, owner="Pair/Right")
+        self.assertFalse(self.right.exists())
+        self.library.write_text(self.library.read_text().replace("cat {a} {b}", "cat {b} {a}"))
+        preview = self.cli("run", "--dry-run", "--details")
+        self.assertRegex(preview, r"Task Pair/Right\s+Repair\s")
+        for task in ("Pair/Join", "Pair", "Outside", "Last"):
+            self.assertRegex(preview, rf"Task {task}\s+Defer\s")
+        self.assertIn("Would submit 1 job across 1 Task", preview)
+        self.assertIn("Submitted 1 job across 1 Task", self.run_complete())
+        self.assertEqual(self.attempts(), before)
+        self.assertEqual(self.right.read_text(), "extra\n")
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.assertEqual(self.trace(), {"Join": 1, "Outside": 1, "Last": 1})
+        self.assertIn("Submitted 11 jobs across 4 Tasks", self.run_complete())
+        self.assertEqual(self.changed_attempts(before), {"Pair/Join", "Pair", "Outside", "Last"})
+        self.assertEqual(self.summary.read_text(), "extra\nhello\n")
+        self.assertEqual(self.trace(), {"Join": 2, "Outside": 2, "Last": 2})
+        self.assertNoSubmissions(self.cli("run"))
+
+    def test_promoted_diagnostics_resume_whole_set_repair_without_regenerating_join_inputs(self):
+        self.run_complete()
+        before = self.attempts()
+        self.clean_diagnostics()
+        self.cli("clean", "Pair/Inner", "Pair/Right", "--delete")
+        self.library.write_text(self.library.read_text().replace('join.outputs["summary"]', 'join.outputs["diagnostics"]'))
+        self.submit_repair_with_fault(crash_after_results_removal=True, result_directory="Join")
+        self.settle()
+        self.assertFalse(self.summary.exists())
+        self.assertFalse(self.diagnostics.exists())
+        preview = self.cli("run", "--dry-run")
+        for task in ("Pair", "Outside", "Last"):
+            self.assertRegex(preview, rf"Task {task}\s+Defer\s")
+        self.assertIn("Would submit 1 job across 1 Task", preview)
+        self.submit_repair_with_fault(compaction_fault="after-consolidating")
+        self.settle()
+        pending = self.status()
+        self.assertEqual(pending["Pair/Join"]["next_action"], "finish")
+        self.assertEqual(pending["Pair"]["next_action"], "defer")
+        self.assertIn("Submitted 1 job across 1 Task", self.cli("run"))
+        self.settle()
+        self.assertEqual(self.attempts(), before)
+        self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.assertIn("Submitted 8 jobs across 3 Tasks", self.cli("run"))
+        self.settle()
+        self.assertEqual(self.changed_attempts(before), {"Pair", "Outside", "Last"})
+        self.assertEqual((self.work / "results/Last/value.txt").read_text(), "12 summary\n")
+        self.assertEqual(self.trace(), {"Join": 1, "Outside": 2, "Last": 2})
+        self.assertFalse(self.left.exists())
+        self.assertFalse(self.right.exists())
+        self.assertNoSubmissions(self.cli("run"))
+
+    def test_new_reader_retries_after_interrupted_repair_of_cleaned_diagnostics(self):
+        self.run_complete("Pair")
+        before = self.attempts()
+        self.clean_diagnostics()
+        self.add_diagnostic_reader()
+        self.job_fault(crash_after_results_removal=True, result_directory="Join")
+        job = "child_4_Pair_4_Join__gwflow_complete"
+        receipt = self.cli("-b", "recovery_fixture", "run", "Pair/Late", env=self.inject(job_fault=job))
+        self.assertIn("Submitted 4 jobs across 2 Tasks", receipt)
+        self.settle()
+        self.assertFalse(self.diagnostics.exists())
+        self.assertFalse((self.results / "Late/value.txt").exists())
+        interrupted = self.attempts()
+        self.assertIsNotNone(interrupted["Pair/Late"])
+        self.assertEqual(interrupted["Pair/Join"], before["Pair/Join"])
+        self.assertIn("Submitted 4 jobs across 2 Tasks", self.cli("run", "Pair/Late"))
+        self.settle()
+        self.assertEqual(self.attempts(), interrupted)
+        self.assertEqual(self.trace(), {"Join": 1})
+        self.assertEqual((self.results / "Late/value.txt").read_text(), "12 summary\n")
+        self.assertNoSubmissions(self.cli("run", "Pair/Late"))
+
+    def test_demand_for_diagnostics_rechecks_omitted_summary_reader_before_replacement(self):
+        self.run_complete("Pair")
+        before = self.attempts()
+        self.interrupt_cleanup("compacted_cleanup_after_intent", 115)
+        self.assertFalse(self.diagnostics.exists())
+        env = self.slurm_environment()
+        self.cli("-b", "slurm", "run", "Outside", env=env)
+        self.finish()
+        reader = next(job for job in self.submissions() if job["name"].startswith("Outside__write__"))
+        self.workflow.write_text(self.pair_only)
+        self.add_diagnostic_reader()
+        preview = self.cli("run", "Pair/Late", "--dry-run", env=env)
+        self.assertIn("Would remove previous retained results for Tasks: Pair/Join", preview)
+        self.assertIn("Would submit 6 jobs across 2 Tasks", preview)
+        refused = self.gated_replacement("local", env, "Pair/Join", ["Pair/Late"],
+                                         {"squeue": {reader["id"]: {"state": "RUNNING"}}})
+        self.assertIn("Outside", refused)
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.assertFalse(self.diagnostics.exists())
+        blocked = self.cli("run", "Pair/Late", env=env, success=False)
+        self.assertIn("Outside", blocked)
+        self.assertNoSubmissions(blocked)
+        (self.work / "slurm-observations.json").unlink()
+        self.assertIn("Submitted 6 jobs across 2 Tasks", self.cli("run", "Pair/Late", env=env))
+        self.finish()
+        self.assertNotEqual(self.task_attempts(env=env)["Pair/Join"], before["Pair/Join"])
+        self.assertEqual((self.results / "Late/value.txt").read_text(), "12 summary\n")
+        self.assertEqual(self.trace(), {"Join": 2, "Outside": 1})
 
     def submit_repair_with_fault(self, *, slurm_env=None, **options):
         self.job_fault(**options)

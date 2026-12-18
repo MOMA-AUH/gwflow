@@ -253,7 +253,10 @@ def plan_reason(task):
             return concise + "; resolve before proceeding"
         return "validation prevents proceeding; see --details"
     if task.action == "fresh":
-        return task.reason.split(";", 1)[0].split(":", 1)[0] + "; fresh attempt required"
+        cause = task.output_demand or task.reason.split(";", 1)[0].split(":", 1)[0]
+        return cause + "; fresh attempt required"
+    if task.action == "repair" and task.output_demand:
+        return task.output_demand + "; restore from valid work"
     if task.action == "retry":
         reason = "repeat failed, canceled, or invalid jobs; retain valid completed work"
         if needs_later_finish(task):
