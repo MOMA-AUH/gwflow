@@ -27,6 +27,7 @@ from gwflow.reports.task_status import (
     TaskProgress,
     ancestor_context,
     blocking_detail,
+    bracket_children,
     format_reason,
     job_diagnostics,
     observed_jobs,
@@ -273,14 +274,10 @@ class Report(ReportOutput):
                     yield _StatusLine("task", label, row.state, self.progress(counts.completed, counts.total), detail)
                 guide = "   " if last else ("|  " if self.plain else "│  ")
                 prefix = indent + guide if parent else ""
-                jobs = list(self._status_jobs(row)) if expand and row else []
-                for job, state in jobs[:-1]:
-                    yield _StatusLine("job", prefix + job, state)
-                if children.get(name):
-                    yield from branch(name, prefix, completing=bool(jobs))
-                if jobs:
-                    job, state = jobs[-1]
-                    yield _StatusLine("job", prefix + job, state)
+                jobs = self._status_jobs(row) if expand and row else ()
+                lines = [_StatusLine("job", prefix + job, state) for job, state in jobs]
+                subtree = branch(name, prefix, completing=bool(lines)) if children.get(name) else ()
+                yield from bracket_children(lines, subtree)
 
         yield from branch("", "")
 

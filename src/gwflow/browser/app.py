@@ -193,11 +193,11 @@ class StatusBrowser(App[int]):
             self.show_snapshot_view(ErrorView(self.failure, self.captured_output))
             return
         if self.tree_view:
-            self.show_snapshot_view(TreeView(expanded=self.details))
+            self.show_snapshot_view(TreeView(show_jobs=self.details))
         elif show_overview(self.selectors, grouped=self.grouped, details=self.details):
             self.show_snapshot_view(GroupsView())
         else:
-            self.show_snapshot_view(TasksView(expanded=self.details))
+            self.show_snapshot_view(TasksView(show_jobs=self.details))
 
     async def update_views(self):
         """Reconcile navigation with the current captured selection and filters."""

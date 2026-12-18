@@ -393,6 +393,13 @@ def task_children(names):
     return children
 
 
+def bracket_children(jobs, children):
+    """Keep preparation and computation before the subtree, Completion after it."""
+    yield from jobs[:-1]
+    yield from children
+    yield from jobs[-1:]
+
+
 def ancestor_names(names):
     ancestors = set()
     for name in names:

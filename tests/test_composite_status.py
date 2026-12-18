@@ -114,6 +114,17 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
                     self.assertIn("Tasks > " + focused, details)
                     await pilot.press("q")
 
+    async def test_tree_details_reveal_a_long_ordinary_name_beside_a_composite(self):
+        workflow = self.work / "workflow.py"
+        name = "Independent_" + "fruit_" * 14 + "final"
+        workflow.write_text(workflow.read_text() + f'\ngwf.task(Sort("a.txt"), alias="{name}")\n')
+        app = self.browser(tree=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "Independent")
+            await pilot.press("end", "enter", "shift+tab", "home")
+            self.assertIn(name, re.sub(r"\W", "", visible_text(app)))
+            await pilot.press("q")
+
     async def test_arrow_keys_and_space_explore_one_branch_at_a_time(self):
         app = self.browser(tree=True)
         async with app.run_test(size=(80, 24)) as pilot:

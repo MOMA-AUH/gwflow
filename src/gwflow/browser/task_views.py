@@ -29,7 +29,7 @@ from gwflow.browser.widgets import (
     task_summary,
 )
 from gwflow.display.progress import progress_display
-from gwflow.reports.task_status import ACTIVE, ancestor_context, ancestor_names, task_children
+from gwflow.reports.task_status import ACTIVE, ancestor_context, ancestor_names, bracket_children, task_children
 
 
 class GroupsView(BrowserView):
@@ -71,6 +71,10 @@ class GroupsView(BrowserView):
                                        group_key=group["key"]))
 
 
+def task_id(name):
+    return "task:" + name
+
+
 @dataclass
 class TaskItem:
     name: str
@@ -78,11 +82,28 @@ class TaskItem:
     task: dict | None
     job: dict | None = None
 
+    @property
+    def identifier(self):
+        return "job:" + self.job["name"] if self.job else task_id(self.name)
+
+    def option(self, columns, progress):
+        if self.job:
+            prompt = JobPrompt(self.job, columns, self.label)
+        elif self.task is None:
+            prompt = Text(self.label + " (context)", style="dim")
+        else:
+            counts = progress[self.name]
+            row = dict(self.task, completed=counts.completed, total=counts.total)
+            prompt = TaskPrompt(row, columns, self.label)
+        return Option(prompt, id=self.identifier)
+
 
 class TasksView(BrowserView):
-    def __init__(self, members=None, breadcrumb=None, group=None, *, expanded=False, group_key=None):
+    show_full_name_in_details = False
+
+    def __init__(self, members=None, breadcrumb=None, group=None, *, show_jobs=False, group_key=None):
         super().__init__(breadcrumb or ["Tasks"])
-        self.members, self.group, self.expanded = members, group, expanded
+        self.members, self.group, self.show_jobs = members, group, show_jobs
         self.group_key = group_key
         self.items = []
 
@@ -94,7 +115,7 @@ class TasksView(BrowserView):
         for name, task in tasks.items():
             label = (task.get('instance_key', name) or '(no key)') if show_keys else name
             yield TaskItem(name, label, task)
-            if self.expanded:
+            if self.show_jobs:
                 for job in task["jobs"]:
                     yield TaskItem(name, "  " + job["local"], task, job)
 
@@ -125,16 +146,7 @@ class TasksView(BrowserView):
                                   progress_label="Progress", state_width=max(states, default=5),
                                   name_label="Instance" if show_keys else "Name",
                                   detail_width=max((cell_len(task_summary(task['detail'])) for task in visible), default=0))
-        options = []
-        for item in self.items:
-            if item.job:
-                options.append(Option(JobPrompt(item.job, columns, item.label), id="job:" + item.job["name"]))
-            elif item.task is None:
-                options.append(Option(Text(item.label + " (context)", style="dim"), id="task:" + item.name))
-            else:
-                counts = self.snapshot["progress"][item.name]
-                row = dict(item.task, completed=counts.completed, total=counts.total)
-                options.append(Option(TaskPrompt(row, columns, item.label), id="task:" + item.name))
+        options = [item.option(columns, self.snapshot["progress"]) for item in self.items]
         return options, columns
 
     def on_mount(self):
@@ -147,7 +159,7 @@ class TasksView(BrowserView):
                     break
 
     def footer(self):
-        logs = [('l', 'Logs')] if self.expanded else []
+        logs = [('l', 'Logs')] if self.show_jobs else []
         return self.shortcut_bar(('Enter', 'Open'), ('↑↓/jk', 'Select'), *logs, ('/', 'Search'),
                                  ('f', 'Filter'), ('r', 'Refresh'), ('g', 'Groups'))
 
@@ -176,27 +188,28 @@ class TasksView(BrowserView):
         if task is None:
             return
         breadcrumb = [*self.breadcrumb, task["name"]]
-        self.app.push_screen(TaskView(task, breadcrumb) if job is None
+        self.app.push_screen(TaskView(task, breadcrumb, show_name=self.show_full_name_in_details) if job is None
                              else JobView(task, job, [*breadcrumb, job["local"]]))
 
 
 class TreeView(TasksView):
+    show_full_name_in_details = True
     BINDINGS = [Binding(key, f"branch('{key}')", show=False) for key in ("right", "left", "space", "e", "c")]
 
-    def __init__(self, *, expanded):
-        super().__init__(expanded=expanded)
-        self.opened: set[str] = set()
+    def __init__(self, *, show_jobs):
+        super().__init__(show_jobs=show_jobs)
+        self.open_branches: set[str] = set()
         self.tasks = None
 
     def prepare_list(self, tasks):
         self.child_names = task_children(tasks)
         if self.tasks is None:
-            self.opened = ancestor_names(name for name, task in tasks.items()
-                                         if self.expanded or task.get("explicit_match"))
+            matches = (name for name, task in tasks.items() if self.show_jobs or task.get("explicit_match"))
+            self.open_branches = ancestor_names(matches)
         self.tasks = tasks
 
     def footer(self):
-        logs = [('l', 'Logs')] if self.expanded else []
+        logs = [('l', 'Logs')] if self.show_jobs else []
         return self.shortcut_bar(('Enter', 'Open'), ('←→', 'Branches'), ('↑↓/jk', 'Select'), ('Space', 'Toggle'),
                                  *logs, ('e', 'Expand all'), ('c', 'Collapse all'), ('/', 'Search'), ('f', 'Filter'),
                                  ('r', 'Refresh'), ('g', 'Groups'))
@@ -205,15 +218,12 @@ class TreeView(TasksView):
         def branch(parent, indent):
             for name in self.child_names[parent]:
                 task = tasks.get(name)
-                marker = ("▾ " if name in self.opened else "▸ ") if self.child_names[name] else "  "
+                marker = ("▾ " if name in self.open_branches else "▸ ") if self.child_names[name] else "  "
                 yield TaskItem(name, indent + marker + name.rpartition("/")[2], task)
-                jobs = task["jobs"] if self.expanded and task else []
-                for job in jobs[:-1]:
-                    yield TaskItem(name, indent + "    " + job["local"], task, job)
-                if name in self.opened:
-                    yield from branch(name, indent + "  ")
-                if jobs:
-                    yield TaskItem(name, indent + "    " + jobs[-1]["local"], task, jobs[-1])
+                jobs = task["jobs"] if self.show_jobs and task else ()
+                rows = [TaskItem(name, indent + "    " + job["local"], task, job) for job in jobs]
+                subtree = branch(name, indent + "  ") if name in self.open_branches else ()
+                yield from bracket_children(rows, subtree)
 
         yield from branch("", "")
 
@@ -225,30 +235,30 @@ class TreeView(TasksView):
         name = item.name
         children = self.child_names[name]
         if key == "e":
-            self.opened.update(parent for parent, names in self.child_names.items() if parent and names)
+            self.open_branches.update(parent for parent, names in self.child_names.items() if parent and names)
         elif key == "c":
-            self.opened.clear()
+            self.open_branches.clear()
             name = name.partition("/")[0]
         elif item.job:
             if key == "left":
-                listing.highlighted = listing.get_option_index("task:" + name)
+                listing.highlighted = listing.get_option_index(task_id(name))
             return
-        elif key == "left" and (not children or name not in self.opened):
+        elif key == "left" and (not children or name not in self.open_branches):
             parent = name.rpartition("/")[0]
             if parent:
-                listing.highlighted = listing.get_option_index("task:" + parent)
+                listing.highlighted = listing.get_option_index(task_id(parent))
             return
-        elif key == "right" and children and name in self.opened:
-            listing.highlighted = listing.get_option_index("task:" + children[0])
+        elif key == "right" and children and name in self.open_branches:
+            listing.highlighted = listing.get_option_index(task_id(children[0]))
             return
         elif children:
-            self.opened.symmetric_difference_update({name})
+            self.open_branches.symmetric_difference_update({name})
         else:
             return
         options, columns = self.task_options(self.tasks)
         self.query_one(".list-columns", Static).update(columns)
         listing.set_options(options)
-        focus = "job:" + item.job["name"] if item.job and item.name == name else "task:" + name
+        focus = item.identifier if item.name == name else task_id(name)
         listing.highlighted = listing.get_option_index(focus)
 
 
@@ -261,14 +271,15 @@ class TaskView(BrowserView):
     TaskView.compact .reason-evidence { max-height: 5; }
     """
 
-    def __init__(self, task, breadcrumb):
+    def __init__(self, task, breadcrumb, *, show_name):
         super().__init__(breadcrumb)
         self.observation = task
+        self.show_name = show_name or bool(task.get("in_composition"))
 
     def summary(self):
         task = self.observation
         # A long qualified name can be abbreviated in both list and breadcrumb.
-        name = task["name"] + "\n" if task.get("in_composition") else ""
+        name = task["name"] + "\n" if self.show_name else ""
         summary = Text.assemble(
             (name, "bold"),
             ("State:", "bold"), " ", state_text(task["state"]),
@@ -286,7 +297,7 @@ class TaskView(BrowserView):
         with VerticalScroll(id='task-notices', classes='notice-pane', can_focus=False) as notices:
             notices.display = bool(self.snapshot.get('notices'))
             yield Static(Text(self.snapshot.get('notices', ''), style='yellow'))
-        with VimScroll(id="task-content", can_focus=bool(task.get("in_composition"))):
+        with VimScroll(id="task-content", can_focus=self.show_name):
             with Vertical(classes="detail-panel") as panel:
                 panel.border_title = "Task"
                 yield Static(self.summary(), id='task-summary')
