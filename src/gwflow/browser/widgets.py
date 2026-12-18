@@ -311,6 +311,12 @@ class NavigableList(OptionList):
 
     BINDINGS = [Binding("j", "cursor_down", show=False), Binding("k", "cursor_up", show=False)]
 
+    @property
+    def highlighted_line(self):
+        # Textual 8 indexes the first rendered line of each option internally.
+        # Fall back to the row index if that optional layout hint goes away.
+        return getattr(self, "_index_to_line", {}).get(self.highlighted, self.highlighted)
+
 
 class FilterList(SelectionList):
     """State choices whose highlight also moves with the vim keys j and k."""

@@ -538,13 +538,18 @@ class StatusTree:
         self.children = {parent: [name for name in children if name in shown]
                          for parent, children in self.children.items() if not parent or parent in shown}
 
+    def path_to_root(self, name):
+        while name:
+            yield name
+            name = self.parents[name]
+
     def ancestors(self, names):
         ancestors = set()
         for name in names:
-            parent = self.parents[name]
-            while parent and parent not in ancestors:
+            for parent in self.path_to_root(self.parents[name]):
+                if parent in ancestors:
+                    break
                 ancestors.add(parent)
-                parent = self.parents[parent]
         return ancestors
 
 
