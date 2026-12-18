@@ -132,7 +132,7 @@ def unlink(path, **kwargs):
 
 def rmdir(path, **kwargs):
     result = original_rmdir(path, **kwargs)
-    if options.get("crash_after_results_removal") and path == "report":
+    if options.get("crash_after_results_removal") and path == options.get("result_directory", "report"):
         os._exit(105)
     return result
 

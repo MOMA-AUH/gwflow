@@ -74,7 +74,10 @@ def finish(store, attempt):
     recovery = inspect(store, attempt)
     manifest = (recovery.manifest if recovery.action in ("install", "complete")
                 else _prepare(store, attempt, recovery.ownership, recovery.removal))
-    if recovery.removal is None:
+    # A resumed Repair may already have removed the old set. The same
+    # attempt's readers still need protection before the prepared set appears.
+    replacing = recovery.removal is not None or ("repair_from" in attempt and recovery.action != "complete")
+    if not replacing:
         _install(store, attempt, recovery, manifest)
     else:
         directory = store.recorded_scheduler_directory(default=str(store.working_dir))
@@ -104,9 +107,11 @@ def _install(store, attempt, recovery, manifest, *, scheduler_dir=None):
             store.publish(attempt, "installation.json", "installation", operation=attempt["operation"],
                           copy=manifest["copy"], staged_identity=manifest["staged_identity"],
                           destination=manifest["destination"], removal=recovery.removal)
-        if recovery.removal is not None:
+        if scheduler_dir is not None:
             activity_checks.require_installation_inactive(store, attempt, scheduler_dir)
             _check_installation(store, attempt, manifest, repair=repair, installed=False)
+        if recovery.removal is not None:
+            output_cleanup.check_replacement(store, attempt)
             owned_files.remove_directory(store.result_dir(attempt), recovery.removal)
         owned_files.commit_directory(Path(manifest["staging"]), store.result_dir(attempt), expected=manifest["staged_identity"])
     destination_metadata = owned_files.metadata(store.result_dir(attempt), manifest["outputs"])
