@@ -1,6 +1,7 @@
 """Checked composite Completion through installed commands and local workers."""
 
 import json
+import re
 import shutil
 
 import test_managed_recovery
@@ -160,33 +161,84 @@ gwf.task(Pair("input.txt"))
         self.assertEqual({name for name in after if after[name] != before.get(name)}, set(names))
         return after
 
-    def assert_recomputation(self, before, children, expected):
-        names = {"Pair/" + child for child in ("Left", "Right", "Join")}
-        preview = self.cli("run", "Pair", "--dry-run", "--details")
-        for name in names:
-            action = "Run" if name.partition("/")[2] in children else "Reuse"
-            self.assertRegex(preview, rf"Task {name}\s+{action}\s")
-        self.assertEqual(self.task_attempts(), before)
-        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
-        count = "5 jobs across 2 Tasks" if children == {"Join"} else "8 jobs across 3 Tasks"
-        self.assertIn("Would submit " + count, preview)
-        self.assertIn("Submitted " + count, self.run_complete("Pair"))
-        self.assertEqual(self.summary.read_text(), expected)
-        after = self.assert_replaced(before, "Pair", *("Pair/" + child for child in children))
-        rows = json.loads(self.cli_result("status", "--json", *sorted(names)).stdout)["tasks"]
-        self.assertEqual({row["name"]: row["attempt_id"] for row in rows},
-                         {name: after[name] for name in names})
-        self.assertEqual(self.trace(), {child: 2 if child in children else 1 for child in ("Left", "Right", "Join")})
-        self.assertNoSubmissions(self.cli("run"))
+    def attempts(self):
+        rows = json.loads(self.cli_result("status", "--json", "*").stdout)["tasks"]
+        return {row["name"]: row["attempt_id"] for row in rows}
 
-    def test_only_join_recomputes_after_its_command_changes(self):
-        self.run_complete("Pair")
-        before = self.task_attempts()
+    def completed_pair(self, *, clean):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().replace("gwf.task(Pair", "pair = gwf.task(Pair") + """
+gwf.task(Left(pair.outputs["report"], trace=trace("Outside")), alias="Outside")
+""")
+        self.assertIn("Submitted 14 jobs across 5 Tasks", self.run_complete())
+        before = self.attempts()
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        if clean:
+            self.cli("clean", "Pair", "--delete")
+            for name in ("Left/value.txt", "Right/value.txt", "Join/diagnostics.txt"):
+                self.assertFalse((self.work / "results/Pair" / name).exists())
+        return before
+
+    def assert_recomputation(self, before, children, expected, *, original="hello\nextra\n"):
+        refreshed = {"Pair/" + child for child in children}
+        if children:
+            refreshed.update({"Pair", "Outside"})
+        preview = self.cli("run", "--dry-run", "--details")
+        for name in before:
+            action = "Run" if name in refreshed else "Reuse"
+            self.assertRegex(preview, rf"Task {name}\s+{action}\s")
+        self.assertEqual(self.attempts(), before)
+        self.assertEqual(self.summary.read_text(), original)
+        if children:
+            removal = re.search(r"Would remove previous retained results for Tasks: (.+?) when ", preview)
+            self.assertIsNotNone(removal, preview)
+            self.assertCountEqual(removal.group(1).split(", "), refreshed - {"Pair"})
+            self.assertIn("producer Pair will start a fresh attempt", preview)
+        else:
+            self.assertNotIn("Would remove", preview)
+        count = {0: "0 jobs", 1: "8 jobs across 3 Tasks", 2: "11 jobs across 4 Tasks",
+                 3: "14 jobs across 5 Tasks"}[len(children)]
+        self.assertIn("Would submit " + count, preview)
+        receipt = self.run_complete()
+        if children:
+            self.assertIn("Submitted " + count, receipt)
+        else:
+            self.assertNoSubmissions(receipt)
+        self.assertEqual(self.summary.read_text(), expected)
+        self.assertEqual((self.work / "results/Outside/value.txt").read_text(), expected)
+        after = self.attempts()
+        self.assertEqual({name for name in after if after[name] != before[name]}, refreshed)
+        self.assertEqual(self.trace(), {name.split("/")[-1]: 2 if name in refreshed else 1
+                                        for name in before if name != "Pair"})
+        self.assertNoSubmissions(self.cli("run"))
+        return preview
+
+    def test_unchanged_pair_and_outside_reuse_all_attempts(self):
+        self.assert_recomputation(self.completed_pair(clean=False), set(), "hello\nextra\n")
+
+    def test_unchanged_pair_and_outside_leave_cleaned_files_absent(self):
+        self.assert_recomputation(self.completed_pair(clean=True), set(), "hello\nextra\n")
+        for name in ("Left/value.txt", "Right/value.txt", "Join/diagnostics.txt"):
+            self.assertFalse((self.work / "results/Pair" / name).exists())
+
+    def change_join_command(self):
         library = self.work / "library.py"
         library.write_text(library.read_text().replace("cat {a} {b}", "cat {b} {a}"))
-        self.assert_recomputation(before, {"Join"}, "extra\nhello\n")
 
-    def test_only_join_recomputes_after_its_image_changes(self):
+    def test_only_join_recomputes_after_its_command_changes(self):
+        before = self.completed_pair(clean=False)
+        self.change_join_command()
+        self.assertIn("changed commands", self.assert_recomputation(before, {"Join"}, "extra\nhello\n"))
+
+    def test_changed_join_command_regenerates_both_cleaned_inputs(self):
+        before = self.completed_pair(clean=True)
+        self.change_join_command()
+        preview = self.assert_recomputation(before, {"Left", "Right", "Join"}, "extra\nhello\n")
+        for owner in ("Left", "Right"):
+            self.assertIn(f"Pair/Join needs cleaned output Pair/{owner}.text", preview)
+        self.assertIn("changed commands", preview)
+
+    def change_join_image(self, *, clean):
         self.use_apptainer_fixture()
         library = self.work / "library.py"
         library.write_text(library.read_text().replace(
@@ -194,16 +246,80 @@ gwf.task(Pair("input.txt"))
             'outputs=["summary", "diagnostics"], image="tool.sif", stage_as={"one": left, "two": right}'))
         image = self.work / "tool.sif"
         image.write_text("first\n")
-        self.run_complete("Pair")
-        before = self.task_attempts()
+        before = self.completed_pair(clean=clean)
         image.write_text("updated\n")
-        self.assert_recomputation(before, {"Join"}, "hello\nextra\n")
+        return before
+
+    def test_only_join_recomputes_after_its_image_changes(self):
+        preview = self.assert_recomputation(self.change_join_image(clean=False), {"Join"}, "hello\nextra\n")
+        self.assertIn("tool.sif", preview)
+
+    def test_changed_join_image_regenerates_both_cleaned_inputs(self):
+        preview = self.assert_recomputation(self.change_join_image(clean=True), {"Left", "Right", "Join"}, "hello\nextra\n")
+        self.assertIn("tool.sif", preview)
 
     def test_left_and_join_recompute_after_left_input_changes(self):
-        self.run_complete("Pair")
-        before = self.task_attempts()
+        before = self.completed_pair(clean=False)
         (self.work / "input.txt").write_text("new left\n")
         self.assert_recomputation(before, {"Left", "Join"}, "new left\nextra\n")
+
+    def test_changed_left_input_also_regenerates_right_after_cleanup(self):
+        before = self.completed_pair(clean=True)
+        (self.work / "input.txt").write_text("new left\n")
+        preview = self.assert_recomputation(before, {"Left", "Right", "Join"}, "new left\nextra\n")
+        self.assertIn("Pair/Join needs cleaned output Pair/Right.text", preview)
+
+    def test_damaged_report_after_work_disposal_requires_both_cleaned_inputs(self):
+        before = self.completed_pair(clean=True)
+        self.summary.write_text("damaged")
+        preview = self.assert_recomputation(before, {"Left", "Right", "Join"}, "hello\nextra\n", original="damaged")
+        self.assertIn("retained metadata changed", preview)
+        self.assertEqual((self.summary.parent / "diagnostics.txt").read_text(), "12 summary\n")
+
+    def cleaned_shared_left(self):
+        # Audit sorts before Join. Pin the timestamp so even identical
+        # installed metadata cannot stand in for the bound attempt.
+        self.add_child('    pair.task(Left(left.outputs["text"], trace=trace("Audit")), alias="Audit")')
+        library = self.work / "library.py"
+        library.write_text(library.read_text().replace("cat {source} > text", "cat {source} > text; touch -t 200001010101 text"))
+        self.run_complete()
+        before = self.attempts()
+        self.left = self.work / "results/Pair/Left/value.txt"
+        self.timestamp = self.left.stat().st_mtime_ns
+        self.cli("clean", "Pair/Left", "--delete")
+        self.assertNoSubmissions(self.cli("run"))
+        self.assertFalse(self.left.exists())
+        self.change_join_command()
+        return before
+
+    def test_selected_join_leaves_audit_to_notice_left_replacement_on_its_next_selection(self):
+        before = self.cleaned_shared_left()
+        preview = self.cli("run", "Pair/Join", "--dry-run")
+        self.assertIn("Pair/Join needs cleaned output Pair/Left.text", preview)
+        self.assertIn("Execution scope: 3 Tasks", preview)
+        self.assertIn("Submitted 6 jobs across 2 Tasks", self.run_complete("Pair/Join"))
+        self.assert_replaced(before, "Pair/Left", "Pair/Join")
+        self.assertEqual(self.left.stat().st_mtime_ns, self.timestamp)
+        self.assertEqual(self.trace(), {"Left": 2, "Right": 1, "Join": 2, "Audit": 1})
+        preview = self.cli("run", "Pair/Audit", "--dry-run", "--details")
+        self.assertIn(before["Pair/Left"], preview)
+        self.assertIn("Submitted 3 jobs across 1 Task", self.run_complete("Pair/Audit"))
+        self.assert_replaced(before, "Pair/Left", "Pair/Join", "Pair/Audit")
+        self.assertEqual(self.trace(), {"Left": 2, "Right": 1, "Join": 2, "Audit": 2})
+
+    def test_selected_audit_and_join_share_one_replacement_of_left(self):
+        before = self.cleaned_shared_left()
+        selectors = ("Pair/Audit", "Pair/Join")
+        preview = self.cli("run", *selectors, "--dry-run", "--details")
+        self.assertRegex(preview, r"Task Pair/Audit\s+Run\s+producer Pair/Left will start a fresh attempt")
+        self.assertIn("Would submit 9 jobs across 3 Tasks", preview)
+        self.assertIn("Submitted 9 jobs across 3 Tasks", self.run_complete(*selectors))
+        self.assert_replaced(before, *selectors, "Pair/Left")
+        self.assertEqual(self.left.stat().st_mtime_ns, self.timestamp)
+        self.assertEqual(self.summary.read_text(), "extra\nhello\n")
+        self.assertEqual((self.work / "results/Pair/Audit/value.txt").read_text(), "hello\n")
+        self.assertEqual(self.trace(), {"Left": 2, "Right": 1, "Join": 2, "Audit": 2})
+        self.assertNoSubmissions(self.cli("run", *selectors))
 
     def test_isolated_refresh_invalidates_only_the_enclosing_attempts(self):
         workflow = self.work / "workflow.py"

@@ -28,9 +28,20 @@ class TaskObservation:
     restart_required: bool = False
     repeated_jobs: set[str] = field(default_factory=set)
     deferred_by: str | None = None
+    output_demand: str | None = None
     input_changes: dict = field(default_factory=dict)
     reason_details: list[str] | None = None
     reason_code: str = "no_attempt"
+
+    def preserve_refresh_reason(self, prior):
+        """Replacing a requested input must not hide why this reader needed to run."""
+        if (prior and prior.action == self.action == "fresh"
+                and self.reason_code == "upstream_attempt_changed"):
+            self.reason = prior.reason
+            self.reason_code = prior.reason_code
+            self.reason_details = prior.reason_details
+            self.input_changes = prior.input_changes
+            self.output_demand = prior.output_demand
 
 
 @dataclass

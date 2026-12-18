@@ -5,12 +5,13 @@ from typing import Literal
 
 from gwf.exceptions import WorkflowError
 
+from gwflow.authoring.dependency_graph import producer_names
 from gwflow.display.activity import activity as report_activity
 from gwflow.inputs import image_cache
 from gwflow.inspection import observation_cache
 from gwflow.inspection.errors import InspectionBlocker, ResultOwnershipConflict
 from gwflow.planning.execution_scope import execution_scope
-from gwflow.planning.next_action import check_cleaned_inputs, choose_action
+from gwflow.planning.next_action import choose_action, recover_outputs, require_cleaned_outputs
 from gwflow.planning.plan import Plan, TaskObservation
 from gwflow.submissions import activity_checks
 from gwflow.submissions import observations as job_observations
@@ -23,24 +24,43 @@ def plan_workflow(workflow, ctx, *, selectors=(), force=False, command: Literal[
     # admitting scheduler's evidence before offering retry.
     check_retry_eligibility = command != "wait"
     store, selected, scope = execution_scope(workflow, ctx, selectors, command, force=force)
-    observations = {}
     with ExitStack() as resources:
         with report_activity("Waiting for scheduler..."):
             backend = resources.enter_context(job_observations.observation_backend(
                 ctx.backend, working_dir=ctx.working_dir, config=ctx.config))
         with report_activity("Inspecting Tasks...", total=len(scope)) as inspected:
-            for name, declaration in scope.items():
-                observations[name] = _inspect_task(
-                    workflow, name, declaration, store, backend, ctx, observations,
-                    force=force and name in selected, check_retry_eligibility=check_retry_eligibility)
-                inspected(len(observations))
-        tasks = list(observations.values())
+            tasks = _inspect_scope(workflow, scope, store, backend, ctx, inspected,
+                                   forced=selected if force else set(), check_retry_eligibility=check_retry_eligibility)
         with report_activity("Checking Task dependencies..."):
             _check_consumers(store, workflow, tasks, backend, ctx)
     return Plan(store, tasks)
 
 
-def _inspect_task(workflow, name, declaration, store, backend, ctx, observations, *, force, check_retry_eligibility):
+def _inspect_scope(workflow, scope, store, backend, ctx, inspected, *, forced, check_retry_eligibility):
+    """Propagate demand upstream and changes of attempt downstream within the original scope."""
+    observations = {}
+    demands = {}
+    affected = set(scope)
+    while affected:
+        previous = set(demands)
+        # Scope is in dependency order. A sibling may have been considered
+        # before another reader requested the same producer's cleaned file.
+        for name, declaration in scope.items():
+            if name not in affected and affected.isdisjoint(producer_names(declaration[0])):
+                continue
+            affected.add(name)
+            observations[name] = _inspect_task(
+                workflow, name, declaration, store, backend, ctx, observations, demands,
+                force=name in forced, check_retry_eligibility=check_retry_eligibility)
+            inspected(len(observations))
+        # One recovery covers the entire installation, including aliases.
+        # Each producer can therefore cause at most one more pass.
+        affected = demands.keys() - previous
+    return list(observations.values())
+
+
+def _inspect_task(workflow, name, declaration, store, backend, ctx, observations, demands, *,
+                  force, check_retry_eligibility):
     structure, commands = declaration
     try:
         attempt = store.current(name, workflow._result_dirs.get(name))
@@ -64,7 +84,10 @@ def _inspect_task(workflow, name, declaration, store, backend, ctx, observations
     try:
         choose_action(store, observation, observations, backend, ctx, force=force,
                       check_retry_eligibility=check_retry_eligibility)
-        check_cleaned_inputs(store, observation, observations)
+        if name in demands and observation.action in ("reuse", "compact"):
+            recover_outputs(store, observation, demands[name])
+        require_cleaned_outputs(store, observation, observations, demands)
+        observation.preserve_refresh_reason(observations.get(name))
     except (WorkflowError, OSError) as error:
         observation.action, observation.reason = "blocked", str(error)
         observation.pending = []
