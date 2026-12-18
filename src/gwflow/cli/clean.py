@@ -16,7 +16,7 @@ from gwflow.storage.submission_lock import submission_guard
 
 @click.command("clean")
 @click.argument("selectors", nargs=-1)
-@click.option("--delete", is_flag=True, help="Delete eligible work and unused internal outputs without prompting.")
+@click.option("--delete", is_flag=True, help="Delete eligible work and internal outputs without prompting.")
 @click.option("--attempt", "attempt_ids", multiple=True, help="Select exact recorded inactive attempts, giving up retry progress and repair sources.")
 @click.option("--plain", is_flag=True, help="Use undecorated output.")
 @pass_context
@@ -25,7 +25,8 @@ def clean_work(ctx, selectors, delete, attempt_ids, plain):
 
     Selecting a composite includes its subtree. Preview lists each child-owned
     output under its Task and attempt. --attempt selects work and staging only.
-    --delete also removes eligible unused internal outputs. Public results and logs stay.
+    --delete also removes eligible internal outputs after all readers finish.
+    Public results and logs stay.
     """
     if selectors and attempt_ids:
         raise WorkflowError("Cannot combine Task selectors and --attempt")

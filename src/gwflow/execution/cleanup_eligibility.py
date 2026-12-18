@@ -98,7 +98,7 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
             return observation
         if not explicit:
             try:
-                completed = store.completed(attempt)
+                completed = store.checking_cleanup(attempt).completed(attempt)
             except (WorkflowError, OSError):
                 completed = False
             if not completed:

@@ -20,12 +20,20 @@ the first enclosing composite that keeps it internal, with the current
 mapping, exact child attempts and checked installation. The owner and every
 recorded reader must be inactive. Preview grants no deletion authority.
 
-For now, any recorded consumption of the file from this producer attempt
-protects it even after the reader finishes. Explicit deletion records intent
+Completed readers permit cleanup of the Internal Retained outputs they used.
+The admitting scheduler must confirm inactivity, including earlier
+Submissions and readers omitted from the Workflow. A reader that can still
+retry must have finished successfully. Explicit deletion records intent
 per file, rechecks eligibility and verifies removal against the exact
-installation. Only verified cleanup permits Reuse with the file absent.
-The cleanup record stays with the installation when the Task is replaced.
-Work cleanup alone never explains an absent Retained output.
+installation.
+
+Only a confirmed removal preserves Reuse with the file absent. When
+checking a completed reader, compare its Input baseline with the installed
+metadata for that output of the bound producer attempt. Apply this check
+throughout the dependency graph on both the frontend and workers. A new
+read still requires the file. The cleanup record stays with the installation
+when the Task is replaced. Work cleanup alone never explains an absent
+Retained output.
 
 Force retains its activity and ownership checks, removes the selected Task's
 previous results before replacement submission, and does not automatically select

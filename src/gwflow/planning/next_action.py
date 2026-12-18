@@ -157,7 +157,8 @@ def input_metadata_changes(store, observation):
         return []
     baseline = store.input_baseline(attempt)
     try:
-        observed = store.observe_inputs(attempt, include_logical=not logical_sources_optional(store, observation))
+        observed = store.observe_inputs(attempt, include_logical=not logical_sources_optional(store, observation),
+                                        allow_cleaned=True)
     except WorkflowError as error:
         raise InspectionBlocker("input_unavailable", f"Inputs unavailable; a fresh attempt requires valid inputs: {error}") from error
     changes = []
@@ -266,15 +267,17 @@ def defer_observation(observation, producer):
     observation.reason_code = "upstream_recovery_pending"
 
 
-def _check_cleaned_inputs(store, observation, producers):
+def check_cleaned_inputs(store, observation, producers):
     """Reuse of a child cannot promise bytes to a new reader or public alias."""
-    references = [value for value in observation.structure["inputs"] if isinstance(value, dict)]
+    references = []
+    if observation.pending and observation.action not in ("compact", "repair", "transfer"):
+        references.extend((value, "input_unavailable") for value in observation.structure["inputs"] if isinstance(value, dict))
     if "/" not in observation.name and is_composite(observation.structure):
-        references.extend(observation.structure["retained"].values())
-    for reference in references:
+        references.extend((value, "validation_failed") for value in observation.structure["retained"].values())
+    for reference, code in references:
         while is_composite((producer := producers[reference["task"]]).structure):
             reference = producer.structure["retained"][reference["output"]]
-        if "/" not in producer.name or producer.action != "reuse":
+        if "/" not in producer.name or producer.action not in ("reuse", "active", "compact"):
             continue
         path = producer.structure["retained"][reference["output"]]["path"]
         attempt = producer.attempt
@@ -282,14 +285,13 @@ def _check_cleaned_inputs(store, observation, producers):
             continue
         cleanup = output_cleanup.InstallationCleanup(store, attempt, store.completion_manifest(attempt))
         if path in cleanup.removed():
-            raise WorkflowError(f"{observation.name} needs cleaned output {producer.name}.{reference['output']}. "
-                                f"Run {producer.name} with --force to restore it first.")
+            raise InspectionBlocker(code, f"{observation.name} needs cleaned output {producer.name}.{reference['output']}. "
+                                          f"Run {producer.name} with --force to restore it first.")
 
 
 def choose_action(store, observation, observations_by_name, backend, ctx, *, force, check_retry_eligibility):
     """Evaluate the selected attempt in precedence order, reading inputs only when needed."""
     attempt = observation.attempt
-    _check_cleaned_inputs(store, observation, observations_by_name)
     producers = [observations_by_name[name] for name in producer_names(observation.structure)]
     deferred = next((producer for producer in producers if producer.action == "deferred"), None)
     if attempt is None:

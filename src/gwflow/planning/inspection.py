@@ -10,7 +10,7 @@ from gwflow.inputs import image_cache
 from gwflow.inspection import observation_cache
 from gwflow.inspection.errors import InspectionBlocker, ResultOwnershipConflict
 from gwflow.planning.execution_scope import execution_scope
-from gwflow.planning.next_action import choose_action
+from gwflow.planning.next_action import check_cleaned_inputs, choose_action
 from gwflow.planning.plan import Plan, TaskObservation
 from gwflow.submissions import activity_checks
 from gwflow.submissions import observations as job_observations
@@ -64,8 +64,10 @@ def _inspect_task(workflow, name, declaration, store, backend, ctx, observations
     try:
         choose_action(store, observation, observations, backend, ctx, force=force,
                       check_retry_eligibility=check_retry_eligibility)
+        check_cleaned_inputs(store, observation, observations)
     except (WorkflowError, OSError) as error:
         observation.action, observation.reason = "blocked", str(error)
+        observation.pending = []
         observation.reason_code = error.code if isinstance(error, InspectionBlocker) else "validation_failed"
     return observation
 

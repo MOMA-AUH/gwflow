@@ -65,7 +65,12 @@ class InstallationCleanup:
         return record["files"]
 
     def removed(self):
-        return {path for path, entry in self.files.items() if detached(self.directory / path, entry)}
+        removed = {path for path, entry in self.files.items() if detached(self.directory / path, entry)}
+        for path in removed:
+            if (self.files[path]["state"] != "removed" and
+                    self.store.pending_removal not in ((self.attempt, path), (self.attempt, None))):
+                raise WorkflowError("Unconfirmed output cleanup, repeat clean --delete to finish removal")
+        return removed
 
     def publish(self):
         self.store.publish(self.attempt, "output-cleanup.json", "output-cleanup",

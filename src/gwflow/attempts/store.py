@@ -3,7 +3,7 @@
 import json
 import os
 from contextlib import nullcontext
-from copy import deepcopy
+from copy import copy, deepcopy
 from pathlib import Path
 from uuid import uuid4
 
@@ -50,6 +50,8 @@ def _matches(record, kind, **identity):
 class Store:
     """Own locations, initialize attempts, and validate their durable evidence."""
 
+    pending_removal = None
+
     def __init__(self, working_dir, *, work_root="work", results_root="results", staging_root=None):
         self.working_dir = Path(working_dir).resolve()
         def resolve(value):
@@ -86,6 +88,18 @@ class Store:
     def for_workflow(cls, workflow):
         return cls(workflow.working_dir, work_root=workflow.work_root, results_root=workflow.results_root,
                    staging_root=workflow.results_staging_root)
+
+    def checking_cleanup(self, attempt, relative=None):
+        """Isolate provisional Completion checks from ordinary observations.
+
+        A verified move can justify finishing this file's removal, or inspecting
+        its own producer's disposable work. It cannot certify any other input.
+        """
+        if "/" not in attempt["task"] or not self.exists(attempt, "output-cleanup.json"):
+            return self
+        inspection = copy(self)
+        inspection.pending_removal = (attempt, relative)
+        return inspection
 
     @classmethod
     def for_job(cls, owner_path):
@@ -520,40 +534,54 @@ class Store:
             selected = owned_files.read_json(self._task_dir(producer["task"]) / "current.json")
             if (not _matches(selected, "current", **self.identity(producer))
                     or self.records(producer).version() != version
-                    or self._input_metadata(producer, include_logical=False) != observed):
+                    or self._input_metadata(producer, include_logical=False, allow_cleaned=True) != observed):
                 return False
         return True
 
     def _require_producer_completion(self, attempt):
         # Consumers depend on the producer attempt and its retained output. The
         # producer's original representation need not still be selected.
-        observed = self._check_inputs(attempt, check_producers=False, include_logical=False)
+        observed = self._check_inputs(attempt, check_producers=False, include_logical=False, allow_cleaned=True)
         if not self.completed_results(attempt) or not self.compaction_succeeded(attempt):
             raise WorkflowError(f"Expected producer {attempt['task']} attempt {attempt['attempt']} lacks checked Completion or required record compaction")
         return observed
 
-    def observe_inputs(self, attempt, *, include_logical=True):
+    def observe_inputs(self, attempt, *, include_logical=True, allow_cleaned=False):
         self.require_producers(attempt)
-        return self._input_metadata(attempt, include_logical=include_logical)
+        return self._input_metadata(attempt, include_logical=include_logical, allow_cleaned=allow_cleaned)
 
-    def _input_metadata(self, attempt, *, include_logical=True):
+    def _input_metadata(self, attempt, *, include_logical, allow_cleaned):
         references = attempt["structure"]["inputs"]
         observed = external_files.observe(external_files.external_paths(attempt["structure"], include_logical=include_logical), self.locations)
         for reference in references:
-            if isinstance(reference, dict):
-                path = self.retained_path(attempt, reference)
-                observed[str(path)] = {"resolved": str(path), **owned_files.metadata(path.parent, [path.name])[path.name]}
+            if not isinstance(reference, dict):
+                continue
+            producer, output = self.retained_output(attempt, reference)
+            relative = producer["structure"]["retained"][output]["path"]
+            path = self.result_dir(producer) / relative
+            if (allow_cleaned and "/" in producer["task"] and not owned_files.exists(path)
+                    and (self.exists(attempt, "completion.json") or self.repair_intent(attempt) is not None)):
+                # Check the reader's baseline against the producer's installed
+                # metadata. Never use the baseline itself as proof of removal.
+                manifest = self.completion_manifest(producer)
+                cleanup = output_cleanup.InstallationCleanup(self, producer, manifest)
+                if relative not in cleanup.removed():
+                    raise WorkflowError(f"Missing retained output without confirmed cleanup: {path}")
+                metadata = manifest["outputs"][relative]
+            else:
+                metadata = owned_files.metadata(path.parent, [path.name])[path.name]
+            observed[str(path)] = {"resolved": str(path), **metadata}
         return observed
 
-    def check_inputs(self, attempt, *, include_logical=True):
-        self._check_inputs(attempt, check_producers=True, include_logical=include_logical)
+    def check_inputs(self, attempt, *, include_logical=True, allow_cleaned=False):
+        self._check_inputs(attempt, check_producers=True, include_logical=include_logical, allow_cleaned=allow_cleaned)
 
-    def _check_inputs(self, attempt, *, check_producers, include_logical=True):
+    def _check_inputs(self, attempt, *, check_producers, include_logical=True, allow_cleaned=False):
         baseline = self.input_baseline(attempt)
         try:
             if check_producers:
                 self.require_producers(attempt)
-            observed = self._input_metadata(attempt, include_logical=include_logical)
+            observed = self._input_metadata(attempt, include_logical=include_logical, allow_cleaned=allow_cleaned)
         except WorkflowError as error:
             raise InspectionBlocker("input_unavailable", f"External inputs unavailable after preparation; a fresh attempt is required: {error}") from error
         if any(baseline["inputs"][path] != value for path, value in observed.items()):
@@ -658,7 +686,7 @@ class Store:
 
     @observation_cache.observation()
     def completed(self, attempt):
-        self.check_inputs(attempt, include_logical=False)
+        self.check_inputs(attempt, include_logical=False, allow_cleaned=True)
         return self.completed_results(attempt)
 
     def completed_results(self, attempt):
