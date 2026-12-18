@@ -3,6 +3,8 @@
 import shlex
 from collections import Counter
 from dataclasses import dataclass, field
+from graphlib import CycleError, TopologicalSorter
+from heapq import heappop, heappush
 
 from gwf.backends import BackendStatus
 
@@ -135,6 +137,14 @@ def task_groups(workflow, plan=None):
         if prefixes[group.prefix] > 1:
             group.label = group.qualified
     return list(groups.values())
+
+
+def selected_groups(workflow, plan, names):
+    """Keep the original labels and ordering when limiting membership to the selection."""
+    for group in task_groups(workflow, plan):
+        members = [name for name in group.members if name in names]
+        if members:
+            yield dict(label=group.label, key=group.qualified, members=members)
 
 
 def task_order(workflow, plan):
@@ -391,6 +401,127 @@ def task_children(names):
     for name in names:
         add_path(name)
     return children
+
+
+@dataclass
+class GroupSummary:
+    label: str
+    reusable: int
+    total: int
+    jobs: SubtreeProgress
+
+    @property
+    def reuse(self):
+        return f"{self.reusable}/{self.total} reusable"
+
+
+def group_progress(members, progress):
+    """A member nested in another member is already counted in its ancestor's subtree."""
+    names = set(members)
+    jobs = SubtreeProgress(0, 0)
+    for name in members:
+        if names.isdisjoint(ancestor_names([name])):
+            jobs.include(progress[name])
+    return jobs
+
+
+def tree_structure(workflow, plan, names):
+    """Keep sibling dependencies through required Tasks outside the selection."""
+    paths = names | ancestor_names(names)
+    dependencies = {}
+    for task in plan.tasks:
+        name = task.name
+        parent = name.rpartition("/")[0]
+        producers = set()
+        for ref in task.structure["inputs"]:
+            if not isinstance(ref, dict) or ref["task"].rpartition("/")[0] != parent:
+                continue
+            producer = ref["task"]
+            if producer in paths:
+                producers.add(producer)
+            else:
+                producers.update(dependencies.get(producer, ()))
+        if producers:
+            dependencies[name] = sorted(producers)
+    return {
+        "groups": list(selected_groups(workflow, plan, names)),
+        "sibling_dependencies": {name: inputs for name, inputs in dependencies.items() if name in paths},
+    }
+
+
+def _ordered_branches(siblings, grouped, dependencies):
+    """Choose the earliest eligible branch, considering every member's inputs."""
+    if not any(name in grouped for name in siblings):
+        return siblings
+    branches = {name: grouped.get(name, name) for name in siblings}
+    if not dependencies or not any(name in dependencies for name in siblings):
+        return list(dict.fromkeys(branches.values()))
+    while True:
+        graph = {key: set() for key in branches.values()}
+        for name, branch in branches.items():
+            for producer in dependencies.get(name, ()):
+                if producer in branches and branches[producer] != branch:
+                    graph[branch].add(branches[producer])
+        sorter = TopologicalSorter(graph)
+        try:
+            sorter.prepare()
+            break
+        except CycleError as error:
+            # A1 -> B -> A2 cannot be shown with A1 and A2 together.
+            # The original workflow is acyclic. Undo only conflicting groups.
+            cycle = set(error.args[1])
+            branches = {name: name if branch in cycle else branch for name, branch in branches.items()}
+    rank = {key: index for index, key in enumerate(graph)}
+    ordered, ready = [], []
+    while sorter.is_active():
+        for key in sorter.get_ready():
+            heappush(ready, (rank[key], key))
+        _, key = heappop(ready)
+        ordered.append(key)
+        sorter.done(key)
+    return ordered
+
+
+class StatusTree:
+    """Group selected siblings within each parent before pruning hidden paths."""
+
+    def __init__(self, states, progress, visible, *, groups, sibling_dependencies):
+        self.groups = {}
+        self.children = {}
+        grouped = {}
+        candidates = {}
+        for group in groups:
+            siblings = {}
+            for name in group["members"]:
+                siblings.setdefault(name.rpartition("/")[0], []).append(name)
+            for parent, members in siblings.items():
+                if len(members) < 2:
+                    continue
+                # Qualified group keys contain @, which is invalid in Task names.
+                key = parent + "/" + group["key"]
+                candidates[key] = group["label"], members
+                grouped.update(dict.fromkeys(members, key))
+        for parent, siblings in task_children(states).items():
+            self.children[parent] = _ordered_branches(siblings, grouped, sibling_dependencies)
+            for key in self.children[parent]:
+                if key in candidates:
+                    label, members = candidates[key]
+                    reusable = sum(states[name] == "reusable" for name in members)
+                    self.groups[key] = GroupSummary(label, reusable, len(members), group_progress(members, progress))
+                    self.children[key] = members
+        self.parents = {child: parent for parent, children in self.children.items() for child in children}
+        shown = self.ancestors(visible).union(visible)
+        self.children = {parent: [name for name in children if name in shown]
+                         for parent, children in self.children.items() if not parent or parent in shown}
+
+    def ancestors(self, names):
+        ancestors = set()
+        for name in names:
+            parent = self.parents[name]
+            while parent and parent not in ancestors:
+                ancestors.add(parent)
+                parent = self.parents[parent]
+        return ancestors
 
 
 def bracket_children(jobs, children):

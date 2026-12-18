@@ -796,6 +796,19 @@ with the full Qualified Task name. Context ancestors contribute no jobs or
 selected Tasks. Siblings appear in dependency order, with declaration order
 breaking ties.
 
+The tree groups two or more selected siblings with the same Task implementation
+and effective name prefix. This includes repeated Composite Tasks. For example,
+`Baskets__west` and `Baskets__east` share a `[group] Baskets` branch. Each
+can have its own `[group] Sort` branch. A single selected instance appears
+directly. Enter or Space toggles a group. Enter on a Task opens its details.
+
+Each group shows reusable instances and completed jobs across the members'
+subtrees. If one of two eight-job instances is reusable and the other has yet
+to start, the group shows `1/2 reusable` and `8/16` jobs. Filtering keeps the
+selected membership and totals. If a reader must appear between two instances,
+the tree shows the conflicting instances directly to keep producers before
+readers. For example, `Sort__A` can feed `Check`, which feeds `Sort__B`.
+
 `--tree --details` opens all branches with preparation before children and
 Completion after them. Ordinary computation jobs appear between their own
 preparation and completion jobs. Collapsing a branch hides its descendants
@@ -804,9 +817,12 @@ branch and use Qualified Task names. Use `--tree --static` for one formatted
 report, or `--tree --plain` or redirection for an undecorated report with
 ASCII connectors.
 
-Use `--grouped` to open the existing overview within a selection, for example
-`gwflow status 'Pair/*' --grouped`. Adding `--details` opens expanded Task rows
-as usual. Choose at most one of `--tree` and `--grouped`.
+Use `g` or `--grouped` to compare instances across parents within the selection,
+for example `gwflow status 'Pair/*' --grouped`. This overview combines even
+instances separated in the tree by dependencies. It shows reusable instances
+and completed jobs, counting each job once per group even when a member is
+nested inside another member. Adding `--details` opens expanded Task rows as
+usual. Choose at most one of `--tree` and `--grouped`.
 
 In the browser, Enter opens the selected group, Task, or job on a full-width
 screen. Breadcrumbs show the current location. Task details lead with state,

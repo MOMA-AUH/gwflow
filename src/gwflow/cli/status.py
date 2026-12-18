@@ -16,7 +16,9 @@ from gwflow.planning.inspection import plan_workflow
 from gwflow.planning.selection import task_selection
 from gwflow.reports.static_status import Report
 from gwflow.reports.status_json import status_document
-from gwflow.reports.task_status import STATES, selected_rows, show_overview, subtree_selection, task_groups, task_order
+from gwflow.reports.task_status import (
+    STATES, selected_groups, selected_rows, show_overview, subtree_selection, task_groups, task_order, tree_structure,
+)
 from gwflow.storage.submission_lock import submission_guard
 
 
@@ -63,6 +65,11 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
     Task details and JSON show the Task's own progress.
     Use at most one of --tree and --grouped for text output.
 
+    With --tree, repeated siblings sharing a Task implementation and name
+    prefix form groups. Enter toggles a group. Use g or --grouped to compare
+    instances across parents. Groups show reusable instances and count each
+    job once across their members' subtrees.
+
     With --tree, the browser opens only the paths to explicit matches.
     Use Right and Left to explore, Space to toggle a branch, e to expand all,
     and c to collapse all. Enter opens details and Esc returns. Add --details
@@ -102,7 +109,8 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
             return status_document(rows, task_order(workflow, plan), details=details)
         total = len(workflow._tasks)
         if not tree and show_overview(selectors, grouped=grouped, details=details):
-            report.overview(task_groups(workflow, plan), selected, total,
+            report.overview(selected_groups(workflow, plan, names), selected, total,
+                            show_jobs=grouped or workflow._has_composites,
                             matching={row.task.name for row in rows} if statuses else None)
             scope = selectors or ("*",)
             command = inspection_command("status", *scope)
@@ -112,5 +120,6 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
             report.status_line("\nGroups summarize Tasks; selectors match Task names.")
             click.echo("  " + shlex.join(inspection_command("status", *scope, "--static")), color=False)
         else:
-            report.status(rows, total, expand=details, tree=tree, selected=selected)
+            structure = tree_structure(workflow, plan, names) if tree else None
+            report.status(rows, total, expand=details, tree=structure, selected=selected)
         report.workflow_notices(task_order(workflow, plan), rows)
