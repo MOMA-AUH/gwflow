@@ -615,8 +615,8 @@ and scoped image acquisition as ordinary status. It does not open the browser.
 The `cancelled` filter alias selects `canceled` Tasks. A valid selection with no
 matching states succeeds with an empty `tasks` array.
 
-Use JSON without `--plain` or `--static`. Those explicit combinations are usage
-errors. Workflow prints, child-process output, and diagnostics go to stderr.
+Combining JSON with `--plain`, `--static`, `--tree` or `--grouped` is a usage
+error. Workflow prints, child-process output, and diagnostics go to stderr.
 Stdout contains only the JSON document. Inspection preserves Task attempts and
 retained work. Missing images can still be acquired under ordinary cache rules.
 
@@ -786,6 +786,19 @@ and a plain static report.
 | `gwflow status` or a filter-only request | Grouped overview |
 | `gwflow status '*'` or any explicit Task selectors | Flat selected Task rows |
 | `gwflow status --details` with or without selectors | Selected Tasks expanded with their jobs |
+
+Use `--tree` to print a single report with every selected branch expanded.
+For example, `gwflow status Pair/Inner --tree --details` shows Pair as context
+and lists Inner and its children by Qualified Task name. Context ancestors
+contribute no jobs or selected Tasks. Siblings appear in dependency order,
+with declaration order breaking ties. Preparation precedes children and
+Completion follows them. Ordinary computation jobs appear between their
+own preparation and completion jobs. Use `--plain` or redirect the report
+for an undecorated tree with ASCII connectors.
+
+Use `--grouped` to open the existing overview within a selection, for example
+`gwflow status 'Pair/*' --grouped`. Adding `--details` opens expanded Task rows
+as usual. Choose at most one of `--tree` and `--grouped`.
 
 In the browser, Enter opens the selected group, Task, or job on a full-width
 screen. Breadcrumbs show the current location. Task details lead with state,
@@ -994,7 +1007,8 @@ name prefix. A default use and an alias matching that default share a group;
 other aliases remain separate. Names are not split to infer groups. A unique
 prefix displays alone; shared prefixes display `prefix@module.qualified_factory`.
 These are display labels, not selectors, and are determined before filtering.
-Grouped reports include `gwflow status '*' --static` to list Task names.
+Grouped reports include `gwflow status '*' --static` to list Task names,
+using the original selectors in place of `'*'` for a narrower selection.
 An unmatched group label shows up to five actual member names and, only when
 it selects exactly that group's members, a quoted Task-name pattern. A label
 that is also a Task name matches the named Task. If it is a Composite Task,

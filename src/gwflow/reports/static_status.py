@@ -223,22 +223,67 @@ class Report(ReportOutput):
             click.echo("  " + shlex.join(self.hints("recover", name)), color=False, file=self.stream)
         self.status_line("Recovery records your assertion; it submits no jobs and does not establish success.")
 
-    def status(self, rows, total, *, expand=False):
+    def _connector(self, last):
+        if self.plain:
+            return "`- " if last else "|- "
+        return "└─ " if last else "├─ "
+
+    def _status_rows(self, rows, tree, expand):
+        # selected_rows already orders dependencies with declaration-order ties.
+        # Preserve that order among siblings, then walk each subtree together.
+        children = {"": []}
+
+        def add_path(name):
+            if name in children:
+                return
+            parent = name.rpartition("/")[0] if tree else ""
+            add_path(parent)
+            children[parent].append(name)
+            children[name] = []
+
+        visible = {row.task.name: row for row in rows}
+        for name in visible:
+            add_path(name)
+
+        def branch(parent, indent, completing=False):
+            siblings = children[parent]
+            for index, name in enumerate(siblings):
+                last = index == len(siblings) - 1 and not completing
+                row = visible.get(name)
+                yield (indent + self._connector(last) if parent else "") + name, row, None
+                guide = "   " if last else ("|  " if self.plain else "│  ")
+                prefix = indent + guide if parent else ""
+                jobs = list(self._status_jobs(row)) if expand and row else []
+                for job, state in jobs[:-1]:
+                    yield prefix + job, None, state
+                if children[name]:
+                    yield from branch(name, prefix, completing=bool(jobs))
+                if jobs:
+                    job, state = jobs[-1]
+                    yield prefix + job, None, state
+
+        yield from branch("", "")
+
+    def status(self, rows, total, *, expand=False, tree=False):
         self.status_line(summary(rows, total), style="bold cyan")
         if not rows:
             self.status_line("No Tasks selected.")
             return
-        if context := ancestor_context(row.task.name for row in rows):
+        if not tree and (context := ancestor_context(row.task.name for row in rows)):
             self.status_line(context, style="dim")
-        headers = ["Task", *(["Target"] if expand else []), "State", "Jobs completed", "Detail"]
+        target_column = expand and not tree
+        headers = ["Task / Target" if tree and expand else "Task", *(["Target"] if target_column else []),
+                   "State", "Jobs completed", "Detail"]
         entries = []
-        for row in rows:
-            cells = [row.task.name, *([""] if expand else []), row.state,
-                     self.progress(row.completed, row.total), row.detail]
-            entries.append((cells, row.state))
-            if expand:
-                for name, state in self._status_jobs(row):
-                    entries.append((["", name, state, "", ""], state))
+        for name, row, state in self._status_rows(rows, tree, expand):
+            if row is not None:
+                cells = [name, *([""] if target_column else []), row.state,
+                         self.progress(row.completed, row.total), row.detail]
+                entries.append((cells, row.state))
+            elif state is not None:
+                entries.append(([*([""] if target_column else []), name, state, "", ""], state))
+            else:
+                entries.append(([name + " (context)", "", "", ""], None))
         headers = [Text(value) for value in headers]
         entries = [([value if isinstance(value, Text) else Text(value) for value in cells], state)
                    for cells, state in entries]
@@ -252,26 +297,30 @@ class Report(ReportOutput):
                 return text
             self.status_line(line(headers), style="bold")
             for cells, state in entries:
-                self.status_line(line(cells), style=STATE_STYLES[state][1])
+                self.status_line(line(cells), style=STATE_STYLES[state][1] if state else "dim")
             return
-        for index, row in enumerate(rows):
+        for index, (cells, state) in enumerate(entries):
+            name, *target, _, progress, detail = cells
+            if state is None:
+                self.status_line(name.plain, style="dim")
+                continue
+            if not progress.plain:
+                self.status_line("  " + target[0].plain if target else name.plain)
+                self.status_line("    State: " + state, style=STATE_STYLES[state][1])
+                continue
             if index:
                 self.status_line("")
-            self.status_line(row.task.name, style="bold")
-            self.status_line("  State: " + row.state, style=STATE_STYLES[row.state][1])
-            self.status_line(Text("  Jobs completed: ") + self.progress(row.completed, row.total))
-            if row.detail:
-                self.status_line("  " + row.detail)
-            if expand:
-                for name, state in self._status_jobs(row):
-                    self.status_line("  " + name)
-                    self.status_line("    State: " + state, style=STATE_STYLES[state][1])
+            self.status_line(name.plain, style="bold")
+            self.status_line("  State: " + state, style=STATE_STYLES[state][1])
+            self.status_line(Text("  Jobs completed: ") + progress)
+            if detail.plain:
+                self.status_line("  " + detail.plain)
 
     def _status_jobs(self, row):
         names = lifecycle_jobs(ordered_targets(row.task.structure))
         for index, local in enumerate(names):
             last = index == len(names) - 1
-            branch = ("`- " if last else "|- ") if self.plain else ("└─ " if last else "├─ ")
+            branch = self._connector(last)
             label = f" {_LIFECYCLE_NAMES[local]}" if local in _LIFECYCLE_NAMES else ""
             yield branch + public_job_name(row.task.name, local) + label, row.jobs[local]
 

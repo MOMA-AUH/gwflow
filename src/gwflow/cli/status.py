@@ -49,15 +49,19 @@ def status_selection(workflow, selectors, inspection_command):
 @click.command(name="status", cls=StatusCommand)
 @click.argument("selectors", nargs=-1)
 @click.option("-s", "--status", "statuses", multiple=True, type=_StatusChoice(STATES))
+@click.option("--tree", is_flag=True, help="Print one fully expanded composition tree.")
+@click.option("--grouped", is_flag=True, help="Show the grouped overview within the selection.")
 @click.option("--static", "static_report", is_flag=True, help="Print one formatted report; --plain takes precedence.")
 @click.option("--json", "json_report", is_flag=True, help="Print one machine-readable JSON status report.")
 @pass_context
-def status(ctx, selectors, statuses, details, plain, static_report, json_report):
-    """Show a grouped overview or Task rows selected by names and quoted globs.
+def status(ctx, selectors, statuses, details, plain, tree, grouped, static_report, json_report):
+    """Show Task status for names and quoted globs.
 
     Selecting a Composite Task includes all its descendants. Ancestors of
     selected children provide context only. With --json, only direct matches
-    are selected.
+    are selected. Choose one of --tree and --grouped for text output only.
+    With --tree, --details puts jobs around child Tasks. With --grouped,
+    --details opens expanded Task rows as usual.
 
     Group labels summarize Tasks; selectors match Task names. Use '*' to list
     Task rows. A capable terminal opens a cached keyboard browser (minimum
@@ -65,13 +69,16 @@ def status(ctx, selectors, statuses, details, plain, static_report, json_report)
     Redirected output is plain; --details expands jobs. Press ? for keys and
     q to quit the browser. Inspect again to obtain newer observations.
     """
-    if json_report and (plain or static_report):
-        raise click.UsageError("--json cannot be combined with --plain or --static.")
-    if not (json_report or plain or static_report) and supports_decoration(sys.stdout) and supports_keyboard(sys.stdin):
+    if json_report and (plain or static_report or tree or grouped):
+        raise click.UsageError("--json cannot be combined with --plain, --static, --tree or --grouped.")
+    if tree and grouped:
+        raise click.UsageError("--tree and --grouped cannot be combined.")
+    if (not (json_report or plain or static_report or tree)
+            and supports_decoration(sys.stdout) and supports_keyboard(sys.stdin)):
         width, height = os.get_terminal_size(sys.stdout.fileno())
         if width >= 40 and height >= 12:
             from gwflow.browser.app import run_browser
-            raise click.exceptions.Exit(run_browser(ctx, selectors, statuses, details))
+            raise click.exceptions.Exit(run_browser(ctx, selectors, statuses, details, grouped=grouped))
         click.echo("Terminal too small for interactive status (minimum 40 × 12); using plain static output.", err=True)
         plain = True
         click.get_current_context().params["plain"] = True
@@ -88,12 +95,13 @@ def status(ctx, selectors, statuses, details, plain, static_report, json_report)
         if json_report:
             return status_document(rows, task_order(workflow, plan), details=details)
         total = len(workflow._tasks)
-        if not selectors and not details:
+        if not tree and (grouped or not selectors) and not details:
             report.overview(task_groups(workflow, plan), selected, total,
                             matching={row.task.name for row in rows} if statuses else None)
-            report.attention(rows, inspection_command("status", "*"))
+            scope = selectors or ("*",)
+            report.attention(rows, inspection_command("status", *scope))
             report.status_line("\nGroups summarize Tasks; selectors match Task names.")
-            click.echo("  " + shlex.join(inspection_command("status", "*", "--static")), color=False)
+            click.echo("  " + shlex.join(inspection_command("status", *scope, "--static")), color=False)
         else:
-            report.status(rows, total, expand=details)
+            report.status(rows, total, expand=details, tree=tree)
         report.workflow_notices(task_order(workflow, plan), rows)
