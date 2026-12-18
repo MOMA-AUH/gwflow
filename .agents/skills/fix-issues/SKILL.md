@@ -13,27 +13,32 @@ running the queue.
 
 ## Compose the required skills
 
-Use `chief-of-staff` to coordinate this workflow and `implement` to implement
-each issue. Read their installed `SKILL.md` files before starting execution.
-Resolve them through the session's skill catalog or installed skill roots
-(including `~/.agents/skills` and `${CODEX_HOME:-~/.codex}/skills`). If either
-cannot be found, stop and report the missing dependency. Do not start the queue
-or proceed with implementation until both skills are available and have been read.
+Before starting the queue, resolve a coordinator through the session's skill
+catalog or installed skill roots (including `~/.agents/skills` and
+`${CODEX_HOME:-~/.codex}/skills`). Prefer `/ea` (`ea`). If it is unavailable,
+use `/chief-of-staff` (`chief-of-staff`). If neither is available, abort
+`fix-issues` before starting or resuming the queue and report that one of these
+skills must be installed.
+
+Resolve `implement` through the same sources for issue delivery. If it is
+unavailable, abort and report the missing dependency. Read both selected
+`SKILL.md` files before starting or resuming the queue.
 When the harness has no Skill tool, read and follow the files directly, including
 the supporting skills they require. Invoking this workflow includes using these
 two skills; no separate invocation by the user is needed.
 
-Follow `chief-of-staff` for fresh-context subagents, context-pointer handoffs,
-wiki memory, and retrospectives. The coordinator owns queue state and delegates
-execution work, including queue inspection and delivery, to subagents. Keep issue
-delivery sequential: finish or record a blocker for one issue before starting
+Follow the selected coordinator for fresh-context subagents, context-pointer
+handoffs, wiki memory, and retrospectives. The coordinator owns queue state and
+delegates execution work, including queue inspection and delivery, to subagents.
+Keep issue delivery sequential: finish or record a blocker for one issue before starting
 the next. Give each worker the issue reference, branch or worktree, progress-record
 path, this skill, and relevant repository guidance. Require it to return evidence
 pointers, commit SHAs, validation results, and blockers.
 
-Follow the chief-of-staff wiki conventions, including agreeing a location before
-the first write if no shared wiki exists. Keep the invocation's progress record
-separate from durable wiki knowledge. Keep strategic improvements within the
+Reuse any existing queue wiki in place, including `.local/chief-of-staff/` if
+present. Follow the selected coordinator's wiki conventions and agree on a
+location before the first write if there is no existing wiki. Keep the
+invocation's progress record separate from durable wiki knowledge. Keep strategic improvements within the
 authorized issue scope; record broader proposals for later work. Spec and ticket
 generation remain separate user-invoked stages.
 
