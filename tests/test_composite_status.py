@@ -3,11 +3,80 @@
 import json
 import re
 import shutil
+import unittest
 
+import test_browser_interaction
 import test_managed_recovery
 from fixtures.status_consumer_v1 import consume
 from support import FIXTURES, LocalBackendTestCase
 from terminal_session import TerminalSession
+
+
+class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
+    browser = test_browser_interaction.BrowserInteractionTests.browser
+    shown = test_browser_interaction.BrowserInteractionTests.shown
+
+    def configure_workflow(self, **options):
+        shutil.copy(FIXTURES / "fruit.py", self.work / "workflow.py")
+        (self.work / "a.txt").write_text("pear\napple\npear\n")
+        (self.work / "b.txt").write_text("pear\nbanana\napple\n")
+
+    def test_composite_selection_includes_descendants_once_across_overlapping_selectors(self):
+        for selectors in (("Market",), ("Market", "Market/Baskets/A", "*/Baskets")):
+            with self.subTest(selectors=selectors):
+                output = self.cli("status", *selectors)
+                self.assertIn("5 of 5 Tasks selected", output)
+                self.assertCountEqual(re.findall(r"(Market\S*)\s+pending", output), [
+                    "Market", "Market/Baskets", "Market/Baskets/A", "Market/Baskets/B", "Market/Count",
+                ])
+
+    def test_child_shows_ancestor_context_without_inspecting_unrelated_siblings(self):
+        (self.work / "b.txt").unlink()
+        child = self.cli("status", "Market/Baskets/A", "--plain", "--details")
+        self.assertIn("1 of 5 Tasks selected", child)
+        self.assertIn("Ancestor Tasks: Market, Market/Baskets", child)
+        self.assertIn("Market/Baskets/A", child)
+        self.assertEqual(child.count("[preparation]"), 1)
+        self.assertNotIn("Market/Baskets/B", child)
+        self.assertNotIn("Market/Count", child)
+        self.assertNotIn("Workflow notices", child)
+
+        reader = self.cli("status", "Market/Count")
+        self.assertIn("1 of 5 Tasks selected", reader)
+        self.assertIn("Market/Baskets/B (outside selection)", reader)
+
+    async def test_browser_selects_the_subtree_of_a_glob_match(self):
+        app = self.browser(selectors=("*/Baskets",))
+        async with app.run_test(size=(120, 30)) as pilot:
+            text = await self.shown(app, pilot, "selected Tasks")
+            self.assertIn("Showing 3 of 3 selected Tasks", text)
+            self.assertIn("Ancestor Tasks: Market", text)
+            self.assertIn("Market/Baskets/B", text)
+            self.assertNotIn("Market/Count", text)
+            await pilot.press("enter")
+            details = await self.shown(app, pilot, "Jobs completed:")
+            self.assertIn("Jobs completed: 0/2", details)
+            await pilot.press("q")
+
+    def test_json_keeps_direct_matches_in_dependency_order_with_only_their_own_jobs(self):
+        for selectors, expected in (
+            (("Market",), [("Market", 2)]),
+            (("Market", "*/Baskets", "*/A"), [("Market/Baskets/A", 3), ("Market/Baskets", 2), ("Market", 2)]),
+        ):
+            with self.subTest(selectors=selectors):
+                result = self.cli_result("status", "--json", "--details", *selectors)
+                report = consume(result.stdout, details=True, exit_code=result.returncode)
+                self.assertEqual([(row["name"], len(row["jobs"])) for row in report["tasks"]], expected)
+                self.assertEqual([row["progress"] for row in report["tasks"]],
+                                 [{"completed": 0, "total": total} for _, total in expected])
+
+    def test_market_reuses_the_selected_basket_and_counts_both_lists(self):
+        self.assertIn("Submitted 3 jobs across 1 Task", self.run_complete("Market/Baskets/A"))
+        self.assertIn("Submitted 10 jobs across 4 Tasks", self.run_complete("Market"))
+        output = self.cli("status", "Market", "--plain")
+        self.assertIn("5 reusable", output)
+        counts = self.work / "results/Market/Count/counts.txt"
+        self.assertEqual(counts.read_text().split(), ["2", "apple", "1", "banana", "3", "pear"])
 
 
 class CompositeStatusTests(LocalBackendTestCase):
@@ -156,13 +225,15 @@ gwf.task(Left("results/Pair__A/Join/diagnostics.txt"), alias="Outside")
         self.assertIn(inner, static)
         self.assertIn(prepare["name"], static)
         self.assertIn(complete["name"], static)
-        self.assertNotIn("Left.v1", static)
+        self.assertIn("Pair__A/Inner/Left.v1__A__B", static)
+        self.assertIn("Pair__B/Inner/Left.v1__A__B", static)
         session = TerminalSession([self.executable, "status", selector], cwd=self.work, size=(160, 40))
         self.addCleanup(session.close)
         session.wait_for(inner)
         checkpoint = session.send("g")
         session.wait_for("1/2", after=checkpoint)
-        checkpoint = session.send("\r")
+        # The newly selected children form the first group in dependency order.
+        checkpoint = session.send("j\r")
         session.wait_for("Pair__B/Inner", after=checkpoint, timeout=5)
         session.wait_for(inner, after=checkpoint, timeout=5)
         checkpoint = session.send("\r")

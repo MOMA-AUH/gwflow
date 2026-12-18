@@ -27,7 +27,7 @@ from gwflow.browser.widgets import (
     task_summary,
 )
 from gwflow.display.progress import progress_display
-from gwflow.reports.task_status import ACTIVE
+from gwflow.reports.task_status import ACTIVE, ancestor_context
 
 
 class GroupsView(BrowserView):
@@ -83,6 +83,8 @@ class TasksView(BrowserView):
         yield from self.notices()
         tasks = [task for task in self.snapshot['tasks'] if self.app.matches(task)
                  and (self.members is None or task['name'] in self.members)]
+        if self.group is None and (context := ancestor_context(task['name'] for task in tasks)):
+            yield Static(Text(context, style="dim", no_wrap=True))
         # Instance keys are captured from naming metadata: neither a qualified
         # group label nor splitting a name on '__' reliably identifies the key.
         # Children of different parents can have the same local name and key.
@@ -112,7 +114,13 @@ class TasksView(BrowserView):
         yield self.footer()
 
     def on_mount(self):
-        self.set_focus(self.query_one(OptionList))
+        listing = self.query_one(OptionList)
+        self.set_focus(listing)
+        if self.group is None:
+            for index, (task, job) in enumerate(self.items):
+                if job is None and task.get("explicit_match"):
+                    listing.highlighted = index
+                    break
 
     def footer(self):
         logs = [('l', 'Logs')] if self.expanded else []

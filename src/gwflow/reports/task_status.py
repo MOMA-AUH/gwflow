@@ -319,6 +319,30 @@ def explain_dependency(row, problems, hints):
     row.detail = row.with_upstream(row.detail)
 
 
+def subtree_selection(plan, matches):
+    """Include child membership without selecting other required producers."""
+    selected = set(matches)
+    # In reverse dependency order each composite precedes all its children.
+    for task in reversed(plan.tasks):
+        if task.name in selected:
+            selected.update(task.structure.get("children", ()))
+    return selected
+
+
+def ancestor_context(names):
+    """Derive missing ancestors from Qualified Task names without inspecting them."""
+    visible = set(names)
+    ancestors = set()
+    for name in visible:
+        parent = name.rpartition("/")[0]
+        while parent and parent not in visible and parent not in ancestors:
+            ancestors.add(parent)
+            parent = parent.rpartition("/")[0]
+    if ancestors:
+        return "Ancestor Tasks: " + ", ".join(sorted(ancestors))
+    return ""
+
+
 def selected_rows(workflow, plan, *, names=None, statuses=(), hints=CommandHints()):
     rows = []
     problems = {}

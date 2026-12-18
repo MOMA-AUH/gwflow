@@ -211,10 +211,10 @@ that dependency chain stay untouched and enclosing Tasks remain unfinished.
 Rerun the same command after a failed computation to retry with valid work.
 Selecting an ordinary Task at the top level works the same way.
 
-Use `gwflow status Pair` to see Pair's own row. If a child blocks or fails,
-the row names the responsible Task. Copy its qualified name to inspect its
-jobs or preview a retry. For example, if Left fails, inspect Left on its
-own, preview its retry, then check all of Pair's children.
+Use `gwflow status Pair` to see Pair and all its descendants. If a child
+blocks or fails, Pair's row names the responsible Task. Copy its qualified
+name to inspect its jobs or preview a retry. For example, if Left fails,
+inspect Left on its own, preview its retry, then check all of Pair's children.
 
 ```sh
 gwflow status Pair/Inner/Left --details
@@ -222,10 +222,16 @@ gwflow run Pair/Inner/Left --dry-run
 gwflow status 'Pair/*' --json
 ```
 
-Status shows only the selected rows. It checks upstream Tasks to explain
-blockers and recovery, so inspecting `Pair/Inner` can identify Left if it
-needs Repair. The quoted pattern matches all descendants, including nested
-children. Selecting a child grants no access to its private outputs.
+In human-readable status, a name or pattern matching a Composite Task selects
+its whole subtree. Overlapping matches count once. Selecting only
+`Pair/Inner/Left` shows Pair and Inner as context without counting them or
+inspecting unrelated siblings. Status still checks required upstream Tasks to
+explain blockers and recovery. Selecting a child grants no access to its
+private outputs.
+
+JSON includes only direct matches. `gwflow status Pair --json` returns Pair
+alone with its own lifecycle progress. The quoted pattern above matches all
+descendants, including nested children.
 
 Use the Public job names and exact Submission names from the log index for
 individual streams. A child's job name starts with `child_` and includes the
@@ -991,7 +997,8 @@ These are display labels, not selectors, and are determined before filtering.
 Grouped reports include `gwflow status '*' --static` to list Task names.
 An unmatched group label shows up to five actual member names and, only when
 it selects exactly that group's members, a quoted Task-name pattern. A label
-that is also an actual Task name selects that single Task.
+that is also a Task name matches the named Task. If it is a Composite Task,
+human-readable status includes its descendants. JSON keeps just the match.
 Groups rank by their earliest member in dependency order, with declaration-order
 ties; filtering an early member does not reorder surviving groups.
 
