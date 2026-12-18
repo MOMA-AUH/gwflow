@@ -147,9 +147,9 @@ def task_groups(workflow, plan=None):
 def selected_groups(workflow, plan, names):
     """Keep the original labels and ordering when limiting membership to the selection."""
     for group in task_groups(workflow, plan):
-        members = [name for name in group.members if name in names]
-        if members:
-            yield dict(label=group.label, key=group.qualified, members=members)
+        group.members = [name for name in group.members if name in names]
+        if group.members:
+            yield group
 
 
 def task_order(workflow, plan):
@@ -450,7 +450,8 @@ def tree_structure(workflow, plan, names):
             else:
                 producers.update(dependencies.get(producer, ()))
     return {
-        "groups": list(selected_groups(workflow, plan, names)),
+        "groups": [dict(label=group.label, key=group.qualified, members=group.members)
+                   for group in selected_groups(workflow, plan, names)],
         "sibling_dependencies": {name: sorted(inputs) for name, inputs in dependencies.items() if name in paths},
     }
 

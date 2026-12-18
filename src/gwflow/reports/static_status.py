@@ -105,16 +105,16 @@ class Report(ReportOutput):
         counts = overview_counts(rows)
         render(self._state_counts(counts))
         selected = {row.task.name: row for row in rows}
-        visible = [group for group in groups if matching is None or not matching.isdisjoint(group["members"])]
+        visible = [group for group in groups if matching is None or not matching.isdisjoint(group.members)]
         if not visible:
             self.status_line("No Tasks match the filter." if rows else "No Tasks selected.")
             return
-        width = max(5, *(Text(group["label"]).cell_len for group in visible))
+        width = max(5, *(Text(group.label).cell_len for group in visible))
         self.status_line("")
         progress = _row_progress(rows) if show_jobs else {}
         entries = []
         for group in visible:
-            members = [selected[name] for name in group["members"]]
+            members = [selected[name] for name in group.members]
             counts = overview_counts(members)
             fraction = self.progress(counts['reusable'], len(members))
             if not self.plain:
@@ -128,9 +128,9 @@ class Report(ReportOutput):
                 other += Text(f"{count} Task{'s match' if count != 1 else ' matches'} the filter")
             jobs = Text()
             if show_jobs:
-                counts = group_progress(group["members"], progress)
+                counts = group_progress(group.members, progress)
                 jobs = self.progress(counts.completed, counts.total)
-            entries.append((group["label"], fraction, other, jobs))
+            entries.append((group.label, fraction, other, jobs))
         fraction_width = max(8, *(fraction.cell_len for _, fraction, _, _ in entries))
         states_width = max(len("Other states"), *(other.cell_len for _, _, other, _ in entries))
         heading = f"{'Group':<{width}}  {'Reusable':>{fraction_width}}  Other states"

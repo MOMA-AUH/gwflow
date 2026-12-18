@@ -23,6 +23,7 @@ from gwflow.browser.widgets import (
     JobPrompt,
     ProgressColumns,
     TaskPrompt,
+    TreeGroupPrompt,
     VimScroll,
     job_state_text,
     state_text,
@@ -97,13 +98,13 @@ class TaskItem:
         if self.job:
             prompt = JobPrompt(self.job, columns, self.label)
         elif self.group:
-            prompt = TaskPrompt(self.label, self.group.jobs, Text(self.group.reuse), columns,
-                                group_prefix=self.group_prefix)
+            prompt = TreeGroupPrompt(self.group, columns, self.group_prefix)
         elif self.task is None:
             prompt = Text(self.label + " (context)", style="dim")
         else:
-            prompt = TaskPrompt(self.label, progress[self.name], state_text(self.task["state"]), columns,
-                                detail=self.task["detail"])
+            counts = progress[self.name]
+            row = dict(self.task, completed=counts.completed, total=counts.total)
+            prompt = TaskPrompt(row, columns, self.label)
         return Option(prompt, id=self.identifier)
 
 

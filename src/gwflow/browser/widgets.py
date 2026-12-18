@@ -162,7 +162,7 @@ def job_state_text(job):
 
 
 class GroupPrompt:
-    def __init__(self, label, counts, total, matching, columns, jobs):
+    def __init__(self, label, counts, total, matching, columns, jobs=None):
         self.label, self.counts, self.total, self.matching = label, counts, total, matching
         self.columns = columns
         self.jobs = jobs
@@ -212,10 +212,11 @@ def task_summary(detail):
     return ' · '.join(parts)
 
 
-class TaskPrompt:
-    def __init__(self, display_name, progress, state, columns, *, detail="", group_prefix=""):
+class _ProgressPrompt:
+    def __init__(self, display_name, completed, total, state, columns, *, detail="", group_prefix=""):
         self.display_name = display_name
-        self.progress, self.state, self.columns = progress, state, columns
+        self.completed, self.total = completed, total
+        self.state, self.columns = state, columns
         self.detail = task_summary(detail)
         self.group_prefix = group_prefix
         self.style = "bold cyan" if group_prefix else ""
@@ -230,7 +231,7 @@ class TaskPrompt:
 
     def __rich_console__(self, console, options):
         state = self.state
-        completed, total = self.progress.completed, self.progress.total
+        completed, total = self.completed, self.total
         fraction = f"{completed}/{total}"
         name_width, progress_width = self.columns.widths(options.max_width)
         detail_indent = 2
@@ -259,6 +260,18 @@ class TaskPrompt:
             for detail_line in Text(self.detail).wrap(console, max(1, options.max_width - detail_indent)):
                 line.append("\n" + " " * detail_indent + detail_line.plain)
         yield line
+
+
+class TaskPrompt(_ProgressPrompt):
+    def __init__(self, task, columns, display_name):
+        super().__init__(display_name, task["completed"], task["total"], state_text(task["state"]), columns,
+                         detail=task["detail"])
+
+
+class TreeGroupPrompt(_ProgressPrompt):
+    def __init__(self, group, columns, prefix):
+        super().__init__(group.label, group.jobs.completed, group.jobs.total, Text(group.reuse), columns,
+                         group_prefix=prefix)
 
 
 class JobPrompt:
