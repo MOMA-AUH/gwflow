@@ -21,6 +21,106 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
         (self.work / "a.txt").write_text("pear\napple\npear\n")
         (self.work / "b.txt").write_text("pear\nbanana\napple\n")
 
+    def test_conflicting_views_are_usage_errors_including_structured_json(self):
+        conflict = self.cli_result("status", "--tree", "--grouped", success=False)
+        self.assertEqual(conflict.returncode, 2)
+        self.assertIn("--tree", conflict.stderr)
+        self.assertIn("--grouped", conflict.stderr)
+        for view in ("--tree", "--grouped"):
+            result = self.cli_result("status", view, "--json", success=False)
+            self.assertEqual(result.returncode, 2)
+            error = consume(result.stdout, details=False, exit_code=result.returncode)["error"]
+            self.assertEqual(error["code"], "usage_error")
+            self.assertIn("--json", error["message"])
+            self.assertIn(view, error["message"])
+
+    def test_explicit_groups_keep_the_selected_scope(self):
+        overview = self.cli("status", "*/Baskets", "--grouped")
+        self.assertIn("3 of 5 Tasks selected", overview)
+        self.assertRegex(overview, r"Group\s+Reusable\s+Other states")
+        self.assertEqual(re.findall(r"(?m)^(\w+)\s+0/1", overview), ["A", "B", "Baskets"])
+        self.assertNotIn("Market/Count", overview)
+        self.assertIn("gwflow status '*/Baskets' --static", overview)
+
+    def test_grouped_attention_keeps_explicit_static_output_and_scope(self):
+        (self.work / "b.txt").unlink()
+        overview = self.cli("status", "--grouped", "--static", "*/Baskets")
+        self.assertIn("gwflow status '*/Baskets' --static --status blocked", overview)
+
+    def test_explicit_groups_open_the_browser_within_the_selected_scope(self):
+        session = TerminalSession([self.executable, "status", "*/Baskets", "--grouped"],
+                                  cwd=self.work, size=(120, 30))
+        self.addCleanup(session.close)
+        session.wait_for("Showing 3 of 3 selected Tasks")
+        session.wait_for("0/1", timeout=3)
+        session.send("q")
+        self.assertEqual(session.finish(), 0, session.text)
+
+    def test_plain_and_redirected_trees_expand_contiguous_subtrees_in_declaration_order(self):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().replace(
+            '(("A", first), ("B", second))', '(("B", second), ("A", first))'))
+        redirected = self.cli_result("status", "--tree").stdout
+        plain = self.terminal_cli("status", "--plain", "--tree", "Market", "*/A", width=120).stdout
+        for output in (redirected, plain):
+            self.assertNotRegex(output, r"\x1b\[|[❯›└├│]")
+            self.assertIn("5 of 5 Tasks selected", output)
+            self.assertEqual(re.findall(r"(?m)^(.*Market\S*) +pending", output), [
+                "Market",
+                "|- Market/Baskets",
+                "|  |- Market/Baskets/B",
+                "|  `- Market/Baskets/A",
+                "`- Market/Count",
+            ])
+
+    def test_tree_shows_only_the_selected_path_with_context_ancestors(self):
+        (self.work / "b.txt").unlink()
+        output = self.cli("status", "--tree", "Market/Baskets/A")
+        self.assertIn("1 of 5 Tasks selected", output)
+        self.assertIn("Market (context)\n`- Market/Baskets (context)\n   `- Market/Baskets/A", output)
+        self.assertNotIn("Market/Baskets/B", output)
+        self.assertNotIn("Market/Count", output)
+        self.assertNotIn("Workflow notices", output)
+        self.assertNotIn("Ancestor Tasks:", output)
+
+    def test_formatted_static_tree_keeps_connectors_context_and_progress_at_narrow_widths(self):
+        for width in (40, 120):
+            output = self.terminal_cli("status", "--tree", "--static", "*/Baskets",
+                                       width=width, no_color=True).stdout
+            self.assertIn("Market (context)", output)
+            self.assertIn("└─ Market/Baskets", output)
+            self.assertIn("   ├─ Market/Baskets/A", output)
+            self.assertIn("   └─ Market/Baskets/B", output)
+            self.assertRegex(output, r"0/3\s+\[›+\]")
+
+    def test_narrow_tree_keeps_connectors_attached_to_long_identifiers(self):
+        workflow = self.work / "workflow.py"
+        alias = "Watermelon__sample0123456"
+        workflow.write_text(workflow.read_text().replace("alias=name", f"alias='{alias}' if name == 'A' else name"))
+        output = self.terminal_cli("status", "--tree", "--details", "--static",
+                                   width=40, no_color=True).stdout
+        self.assertIn("│  ├─ Market/Baskets/" + alias, output)
+        self.assertIn("│  │  ├─ child_6_Market_7_Baskets_1_B__sort", output)
+
+    def test_tree_details_bracket_children_with_the_owning_lifecycle_jobs(self):
+        output = self.cli("status", "--tree", "Market", "--details")
+        baskets = "child_6_Market_7_Baskets"
+        count = "child_6_Market_5_Count"
+        self.assertEqual(re.findall(r"\b((?:child_6_Market|Market)\w*) +(?:\[\w+\] +)?pending", output), [
+            "Market", "Market__gwflow_prepare",
+            baskets + "__gwflow_prepare",
+            baskets + "_1_A__gwflow_prepare", baskets + "_1_A__sort", baskets + "_1_A__gwflow_complete",
+            baskets + "_1_B__gwflow_prepare", baskets + "_1_B__sort", baskets + "_1_B__gwflow_complete",
+            baskets + "__gwflow_complete",
+            count + "__gwflow_prepare", count + "__count", count + "__gwflow_complete",
+            "Market__gwflow_complete",
+        ])
+        self.assertIn("|  |- Market/Baskets/B", output)
+        self.assertIn("|  `- " + baskets + "__gwflow_complete [completion]", output)
+        child = self.cli("status", "--tree", "*/A", "--details")
+        self.assertEqual(child.count("[preparation]"), 1)
+        self.assertEqual(child.count("[completion]"), 1)
+
     def test_composite_selection_includes_descendants_once_across_overlapping_selectors(self):
         for selectors in (("Market",), ("Market", "Market/Baskets/A", "*/Baskets")):
             with self.subTest(selectors=selectors):

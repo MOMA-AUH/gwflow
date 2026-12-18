@@ -73,6 +73,11 @@ class TaskGroup:
         return f"{self.prefix}@{self.factory}"
 
 
+def show_overview(selectors, *, grouped, details):
+    """Keep the same entry shortcuts for static reports and the browser."""
+    return (grouped or not selectors) and not details
+
+
 def task_groups(workflow, plan=None):
     """Resolve labels and group order from the entire current declaration."""
     groups = {}
