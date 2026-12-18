@@ -72,14 +72,16 @@ class GroupedStatusTests(LocalBackendTestCase):
             "from library import mapping\n"
             "gwf = Workflow()\n"
             "first = gwf.task(mapping(), key='first')\n"
-            "bridge = gwf.task(mapping([first.outputs['result']]), alias='bridge')\n"
+            "middle = gwf.task(mapping([first.outputs['result']]), alias='bridge', key='A')\n"
+            "bridge = gwf.task(mapping([middle.outputs['result']]), alias='bridge', key='B')\n"
             "gwf.task(mapping([bridge.outputs['result']]), key='last')\n"
             "gwf.task(mapping(), alias='independent', key='A')\n"
             "gwf.task(mapping(), alias='independent', key='B')\n")
         tree = self.cli("status", "--tree")
         self.assertNotIn("[group] mapping", tree)
-        self.assertLess(tree.index("mapping__first"), tree.index("bridge"))
-        self.assertLess(tree.index("bridge"), tree.index("mapping__last"))
+        self.assertRegex(tree, r"\[group\] bridge\s+0/6\s+0/2 reusable")
+        self.assertLess(tree.index("mapping__first"), tree.index("[group] bridge"))
+        self.assertLess(tree.index("bridge__B"), tree.index("mapping__last"))
         self.assertRegex(tree, r"\[group\] independent\s+0/6\s+0/2 reusable")
         overview = self.cli("status", "--grouped")
         self.assertRegex(overview, r"(?m)^mapping\s+0/2\s+2 pending.*0/6\b")
@@ -96,6 +98,25 @@ class GroupedStatusTests(LocalBackendTestCase):
         tree = self.cli("status", "--tree", "mapping__*", "source")
         self.assertNotIn("bridge", tree)
         self.assertLess(tree.index("source"), tree.index("[group] mapping"))
+
+    def test_selected_child_orders_its_context_branch_after_the_producer_group(self):
+        (self.work / "workflow.py").write_text(
+            "from gwflow import CompositeTask, Workflow, task_template\n"
+            "from library import mapping\n"
+            "@task_template\n"
+            "def Outer(source):\n"
+            "    task = CompositeTask(inputs=[source])\n"
+            "    task.task(mapping([source]), alias='reader')\n"
+            "    return task\n"
+            "gwf = Workflow()\n"
+            "first = gwf.task(mapping(), key='first')\n"
+            "gwf.task(Outer(first.outputs['result']))\n"
+            "source = gwf.task(mapping(), alias='source')\n"
+            "gwf.task(mapping([source.outputs['result']]), key='last')\n")
+        tree = self.cli("status", "--tree", "mapping__*", "Outer/reader", "source")
+        self.assertLess(tree.index("source"), tree.index("[group] mapping"))
+        self.assertLess(tree.index("mapping__last"), tree.index("Outer (context)"))
+        self.assertIn("Outer/reader", tree)
 
     def test_explicit_views_preserve_whole_task_progress_and_details_win(self):
         for options in (("*",), ("--details",), ("*", "--details")):

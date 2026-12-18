@@ -122,6 +122,11 @@ def show_overview(selectors, *, grouped, details):
     return (grouped or not selectors) and not details
 
 
+def show_group_jobs(explicit, composition):
+    """Keep the compact default overview for ordinary-only workflows."""
+    return explicit or any(composition)
+
+
 def task_groups(workflow, plan=None):
     """Resolve labels and group order from the entire current declaration."""
     groups = {}
@@ -430,47 +435,35 @@ def tree_structure(workflow, plan, names):
     paths = names | ancestor_names(names)
     dependencies = {}
     for task in plan.tasks:
-        name = task.name
-        parent = name.rpartition("/")[0]
-        producers = set()
         for ref in task.structure["inputs"]:
-            if not isinstance(ref, dict) or ref["task"].rpartition("/")[0] != parent:
+            if not isinstance(ref, dict):
                 continue
             producer = ref["task"]
+            # An input can cross enclosing Tasks that only appear as context.
+            # Order the reader's branch in the producer's sibling namespace.
+            parent, separator, _ = producer.rpartition("/")
+            scope = parent + separator
+            reader = scope + task.name.removeprefix(scope).partition("/")[0]
+            producers = dependencies.setdefault(reader, set())
             if producer in paths:
                 producers.add(producer)
             else:
                 producers.update(dependencies.get(producer, ()))
-        if producers:
-            dependencies[name] = sorted(producers)
     return {
         "groups": list(selected_groups(workflow, plan, names)),
-        "sibling_dependencies": {name: inputs for name, inputs in dependencies.items() if name in paths},
+        "sibling_dependencies": {name: sorted(inputs) for name, inputs in dependencies.items() if name in paths},
     }
 
 
-def _ordered_branches(siblings, grouped, dependencies):
+def _branch_order(branches, dependencies):
     """Choose the earliest eligible branch, considering every member's inputs."""
-    if not any(name in grouped for name in siblings):
-        return siblings
-    branches = {name: grouped.get(name, name) for name in siblings}
-    if not dependencies or not any(name in dependencies for name in siblings):
-        return list(dict.fromkeys(branches.values()))
-    while True:
-        graph = {key: set() for key in branches.values()}
-        for name, branch in branches.items():
-            for producer in dependencies.get(name, ()):
-                if producer in branches and branches[producer] != branch:
-                    graph[branch].add(branches[producer])
-        sorter = TopologicalSorter(graph)
-        try:
-            sorter.prepare()
-            break
-        except CycleError as error:
-            # A1 -> B -> A2 cannot be shown with A1 and A2 together.
-            # The original workflow is acyclic. Undo only conflicting groups.
-            cycle = set(error.args[1])
-            branches = {name: name if branch in cycle else branch for name, branch in branches.items()}
+    graph = {key: set() for key in branches.values()}
+    for name, branch in branches.items():
+        for producer in dependencies.get(name, ()):
+            if producer in branches and branches[producer] != branch:
+                graph[branch].add(branches[producer])
+    sorter = TopologicalSorter(graph)
+    sorter.prepare()
     rank = {key: index for index, key in enumerate(graph)}
     ordered, ready = [], []
     while sorter.is_active():
@@ -479,6 +472,36 @@ def _ordered_branches(siblings, grouped, dependencies):
         _, key = heappop(ready)
         ordered.append(key)
         sorter.done(key)
+    return ordered
+
+
+def _ordered_branches(siblings, grouped, dependencies):
+    if not any(name in grouped for name in siblings):
+        return siblings
+    branches = {name: grouped.get(name, name) for name in siblings}
+    if not any(name in dependencies for name in siblings):
+        return list(dict.fromkeys(branches.values()))
+    conflicts = {}
+    while True:
+        try:
+            ordered = _branch_order(branches, dependencies)
+            break
+        except CycleError as error:
+            # The original workflow is acyclic. Separate the conflicting
+            # groups, then restore each that still permits dependency order.
+            cycle = set(error.args[1])
+            if cycle.issubset(branches):
+                raise
+            for name, key in branches.items():
+                if key != name and key in cycle:
+                    conflicts.setdefault(key, {})[name] = key
+                    branches[name] = name
+    for members in conflicts.values():
+        try:
+            ordered = _branch_order(branches | members, dependencies)
+        except CycleError:
+            continue
+        branches.update(members)
     return ordered
 
 

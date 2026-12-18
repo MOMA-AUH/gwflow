@@ -135,6 +135,49 @@ gwf.task(Batch("a.txt"), alias="Extra")
             self.assertIn("Jobs completed: 3/3", visible_text(app))
             await pilot.press("q")
 
+    async def test_adding_a_sibling_on_refresh_keeps_the_focused_task_reachable(self):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text() + '\ngwf.task(Sort("a.txt"), key="A")\n')
+        app = self.browser(tree=True, selectors=("Sort__*",))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "Sort__A")
+            workflow.write_text(workflow.read_text() + 'gwf.task(Sort("b.txt"), key="B")\n')
+            await pilot.press("r")
+            tree = await self.shown(app, pilot, "Showing 2 of 2 selected Tasks")
+            self.assertIn("▾ [group] Sort", tree)
+            await pilot.press("enter")
+            self.assertIn("Tasks > Sort__A", visible_text(app))
+            await pilot.press("q")
+
+    async def test_nested_group_keeps_its_marker_and_progress_after_resize(self):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().split("gwf = Workflow()")[0] + """
+@task_template
+def Box(source, depth):
+    task = CompositeTask(inputs=[source])
+    if depth:
+        task.task(Box(source, depth - 1))
+    else:
+        for key in ("A", "B"):
+            task.task(Sort(source), alias="FruitSamples", key=key)
+    return task
+
+gwf = Workflow()
+gwf.task(Box("a.txt", 8))
+""")
+        app = self.browser(tree=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "selected Tasks")
+            await pilot.press("e", "end", "left")
+            self.assertIn("▾ [group] FruitSamples", visible_text(app))
+            await pilot.resize_terminal(40, 12)
+            await pilot.press("space")
+            tree = visible_text(app)
+            self.assertIn("▸ [group] FruitSamples", tree)
+            self.assertIn("0/2 reusable", tree)
+            self.assertIn("0/6", tree)
+            await pilot.press("q")
+
     def test_conflicting_views_are_usage_errors_including_structured_json(self):
         conflict = self.cli_result("status", "--tree", "--grouped", success=False)
         self.assertEqual(conflict.returncode, 2)

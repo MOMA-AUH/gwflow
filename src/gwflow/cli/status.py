@@ -17,7 +17,8 @@ from gwflow.planning.selection import task_selection
 from gwflow.reports.static_status import Report
 from gwflow.reports.status_json import status_document
 from gwflow.reports.task_status import (
-    STATES, selected_groups, selected_rows, show_overview, subtree_selection, task_groups, task_order, tree_structure,
+    STATES, selected_groups, selected_rows, show_group_jobs, show_overview, subtree_selection, task_groups,
+    task_order, tree_structure,
 )
 from gwflow.storage.submission_lock import submission_guard
 
@@ -110,7 +111,7 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
         total = len(workflow._tasks)
         if not tree and show_overview(selectors, grouped=grouped, details=details):
             report.overview(selected_groups(workflow, plan, names), selected, total,
-                            show_jobs=grouped or workflow._has_composites,
+                            show_jobs=show_group_jobs(grouped, (row.in_composition for row in selected)),
                             matching={row.task.name for row in rows} if statuses else None)
             scope = selectors or ("*",)
             command = inspection_command("status", *scope)

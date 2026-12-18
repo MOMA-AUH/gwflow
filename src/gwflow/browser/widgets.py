@@ -213,11 +213,20 @@ def task_summary(detail):
 
 
 class TaskPrompt:
-    def __init__(self, display_name, progress, state, columns, *, detail="", style=""):
+    def __init__(self, display_name, progress, state, columns, *, detail="", group_prefix=""):
         self.display_name = display_name
         self.progress, self.state, self.columns = progress, state, columns
         self.detail = task_summary(detail)
-        self.style = style
+        self.group_prefix = group_prefix
+        self.style = "bold cyan" if group_prefix else ""
+
+    def fitted_name(self, width):
+        # Give up indentation before clipping the group label. Always keep
+        # the disclosure arrow and group marker together, even after resize.
+        marker = self.group_prefix.lstrip()
+        available = max(0, width - cell_len(self.display_name))
+        prefix = marker.rjust(min(available, len(self.group_prefix)))
+        return prefix + middle_name(self.display_name, width - len(prefix))
 
     def __rich_console__(self, console, options):
         state = self.state
@@ -226,8 +235,9 @@ class TaskPrompt:
         name_width, progress_width = self.columns.widths(options.max_width)
         detail_indent = 2
         inline_detail = False
-        if options.max_width >= 70 and name_width + progress_width + state.cell_len + 4 <= options.max_width:
-            name = middle_name(self.display_name, name_width)
+        if (options.max_width >= 70 and name_width > len(self.group_prefix.lstrip())
+                and name_width + progress_width + state.cell_len + 4 <= options.max_width):
+            name = self.fitted_name(name_width)
             line = Text(name + " " * (name_width - cell_len(name)) + "  ", style=self.style)
             detail_width = self.columns.inline_detail_width(options.max_width)
             line.append_text(self.columns.progress(completed, total,
@@ -241,7 +251,7 @@ class TaskPrompt:
             detail_indent = name_width + 2
         else:
             width = max(3, min(18, options.max_width - state.cell_len - len(fraction) - 5))
-            line = Text(middle_name(self.display_name, options.max_width) + "\n", style=self.style)
+            line = Text(self.fitted_name(options.max_width) + "\n", style=self.style)
             line.append_text(state)
             line.append("  ")
             line.append_text(progress_display(completed, total, width))
