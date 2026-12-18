@@ -142,7 +142,9 @@ loaded workflow; removing a Python declaration does not end its admitted jobs.
 Use `CompositeTask(inputs=...)` to connect child Tasks in a decorated factory.
 For example, the following factory can use the ordinary `copy_task` above
 without changing it. The outer Workflow registers the composite in the same
-way as an ordinary Task.
+way as an ordinary Task. This example passes one file through two levels.
+For a Pair that combines files with Join, see the
+[packaged text report](#packaging-a-text-report).
 
 ```python
 from gwflow import CompositeTask
@@ -291,6 +293,40 @@ when the reader is omitted from the Workflow. Active or unresolved readers
 block conflicting retries and replacement. During installation a queued
 reader is safe only when its dependencies guarantee that it cannot start
 until that exact installation succeeds.
+
+### Packaging a text report
+
+The [report-task package](../tests/fixtures/packaged_tasks/packages/report-task/src/report_task/pair.py)
+defines Left, Right, Join, Pair and Outside with `@task_template`. In this
+version of Pair, Left labels a line of text with a batch ID and writes a
+separate index with the same ID. Join reads both files and Right's text.
+Left and Join each keep diagnostics. The factory connects the children
+through their output names.
+
+```python
+@task_template
+def Pair(source, extra, *, index_first=False):
+    task = CompositeTask(inputs=[source, extra])
+    left = task.task(Left(source))
+    right = task.task(Right(extra))
+    join = task.task(Join(left.outputs["data"], left.outputs["index"], right.outputs["text"],
+                          index_first=index_first))
+    task.retain("report", source=join.outputs["summary"])
+    return task
+```
+
+In the [single Pair workflow](../tests/fixtures/packaged_tasks/pair-workflow.py),
+`pair.outputs["report"]` refers to `results/Pair/Join/summary.txt`. Join owns
+that one file. There is no separate report directory, copy or link.
+[Run this example](operating.md#run-the-packaged-pair-example) to see which
+files cleanup can remove and when a changed reader needs them back.
+
+The [batch workflow](../tests/fixtures/packaged_tasks/pair-batch.py) uses the
+same Left factory three times. The standalone Left supplies one input shared
+by both Pairs. Each Pair also registers its own Left. `Batch/Pair__A/Left`
+and `Batch/Pair__B/Left` have independent attempts, even with identical
+inputs. Only the two reports reach the Workflow through Batch. The
+standalone Left's outputs also remain public.
 
 ### Logical inputs
 

@@ -285,7 +285,10 @@ resolved, and proves that attempt identities and computation counts remain uncha
 Subsequent Reuse must preserve all record bytes and metadata after recovery.
 It then adds a consumer through the workflow's
 declaration switch and proves that only that consumer computes. The candidate also
-refuses unowned results. The ordinary suite's legacy/truncated-record tests continue
+refuses unowned results. Finally, the runner manually removes the cleaned
+producer's text file. It checks that only this producer starts a fresh attempt,
+recomputes on the candidate and becomes reusable again. Legacy work cleanup
+cannot justify a missing result. The ordinary suite's legacy/truncated-record tests continue
 to reject unsupported ownership evidence; no migration path is introduced.
 
 Each invocation requires a new evidence root. The runner retains the workflow,

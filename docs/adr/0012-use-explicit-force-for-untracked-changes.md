@@ -44,6 +44,11 @@ enclosing composites within the Execution scope, including readers of
 other names for the same installation. Outside that scope, a reader
 recognizes the replacement when next selected.
 
+Demand for several files from one producer requires one restoration of its
+whole set. An unconsumed diagnostic can therefore return alongside two files
+that a reader needs. The earlier cleanup applies only to the old installation.
+Marking work for disposal rules out Repair even if some bytes remain.
+
 Force retains its activity and ownership checks, removes the selected Task's
 previous results before replacement submission, and does not automatically select
 downstream consumers. Consumers recognize a changed producer attempt when later

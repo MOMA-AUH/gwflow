@@ -15,6 +15,11 @@ because preserving completed work is central to gwflow's value; v1.0.0 is the
 baseline, without a promise to support every pre-1.0 record format, consistent
 with [ADR 0001](0001-pre-1-0-development.md).
 
+An ordinary Task cleaned by an earlier release keeps its Retained outputs.
+Its work cleanup record never substitutes for the per-file removal evidence
+required by [composite cleanup](0012-use-explicit-force-for-untracked-changes.md).
+Losing an installed file after work disposal still requires fresh computation.
+
 When all jobs are confirmed inactive before an upgrade, this guarantee also
 covers valid incomplete Task attempts: retries preserve successful computation,
 and interrupted result installation can recover without repeating valid

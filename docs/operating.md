@@ -217,7 +217,8 @@ gwflow run align__sample_a --force
 ```
 
 For a composite, choose the smallest subtree affected by the change. To
-recompute every child of Pair, including children inside Pair/Inner, run
+recompute every child in the [packaged Pair example](#run-the-packaged-pair-example),
+including any children nested inside other composites, run
 
 ```sh
 gwflow run Pair --force --dry-run
@@ -317,6 +318,91 @@ Repair missing or damaged retained results; without valid repair sources,
 invalid results require fresh computation. Keep results and `.gwf/` bookkeeping
 together. See [cleanup](reference.md#cleanup).
 
+## Run the packaged Pair example
+
+Use the [local development installation](validation/README.md#local-checks)
+from this checkout, including the report-task package. The
+[text report](reference.md#packaging-a-text-report) needs no container.
+Start in the repository root with a new example directory.
+
+```sh
+mkdir -p build/validation
+mkdir build/validation/pair
+cp tests/fixtures/packaged_tasks/pair-workflow.py build/validation/pair/workflow.py
+cd build/validation/pair
+printf 'hello\n' > input.txt
+printf 'extra\n' > extra.txt
+gwflow config set backend local
+```
+
+In another terminal, enter the same example directory in the same environment
+and run `gwflow workers -n 2`. Leave the workers running. In the first terminal,
+run Pair and check that the first two lines of the summary share a batch ID.
+
+```sh
+gwflow run Pair --dry-run --details
+gwflow run Pair
+gwflow wait Pair --interval 1
+cat results/Pair/Join/summary.txt
+gwflow status 'Pair/*' --json
+gwflow clean Pair/Left
+```
+
+The preview lists Left's data, index and unused diagnostics as eligible.
+Deleting them also discards eligible work that could supply Repair. Leave
+the files in place if you need that option. To continue the example, delete
+them and check the receipt on a second pass.
+
+```sh
+gwflow clean Pair/Left --delete
+gwflow clean Pair/Left --delete
+gwflow status Pair --json
+gwflow wait Pair
+gwflow run Pair
+```
+
+The second receipt reports the files already removed. These checks and the
+unchanged run leave them absent. Right's text and Join's report stay in place.
+Append these lines to `workflow.py`.
+
+```python
+from report_task.pair import Outside
+gwf.task(Outside(pair.outputs["report"]))
+```
+
+```sh
+gwflow run Outside
+gwflow wait Outside --interval 1
+cat results/Outside/text.txt
+cat trace.txt
+```
+
+Only Outside computes. It reads the original report. Now change the Pair
+registration to `pair = gwf.task(Pair("input.txt", "extra.txt", index_first=True))`.
+This changes Join's command to put the index first.
+
+```sh
+gwflow run Pair --dry-run --details
+gwflow run Pair
+gwflow wait Pair --interval 1
+gwflow status 'Pair/*' --json
+gwflow logs Pair/Left --history --details
+cat results/Pair/Join/summary.txt
+cat trace.txt
+```
+
+One fresh Left attempt supplies both inputs and also writes new diagnostics.
+Check the matching new batch IDs, the unchanged Right attempt ID and the
+two entries each for Left and Join in the trace. Outside still has its
+previous result. Its next run will read the new report.
+
+To try the nested version, repeat setup in a separate directory with
+[`pair-batch.py`](../tests/fixtures/packaged_tasks/pair-batch.py) as
+`workflow.py`. Run and wait for `Batch`. Preview
+`gwflow run Batch/Pair__A --force --dry-run` to see the shared standalone
+Left reused. Forcing that Pair leaves the other Pair alone. Run Batch
+again to record Completion with the new child attempts.
+
 ## Resolve an unresolved submission
 
 In terminal status, select a Task and press `h` for its recorded history. Select
@@ -415,6 +501,11 @@ See [recovery details](reference.md#lifecycle-and-recovery) and
    force solely because gwflow was upgraded. If unresolved submissions remain,
    follow the investigation and explicit recovery procedure above before running.
 
+An earlier version's work cleanup never authorizes a missing Retained output.
+After an upgrade a completed ordinary Task can still supply its retained
+files to a new consumer. If someone later removes a file and the work that
+could restore it has been discarded, the producer needs a fresh attempt.
+
 For incompatible pre-1.0 records, use the matching old release for supported
 inspection or cleanup and start new runs in separate workflow and storage
 locations. Deleting bookkeeping alone cannot make old results adoptable. Keep
@@ -423,8 +514,9 @@ environment to repair them.
 
 ## What Completion and validation establish
 
-Completion requires successful checked computation for the accepted inputs and
-installation of the complete retained-output set. File existence, timestamps,
+Ordinary Task Completion requires successful checked computation for the accepted
+inputs and installation of the complete retained-output set. A Composite Task
+checks its inputs, mappings and successful child attempts. File existence, timestamps,
 or scheduler success alone are insufficient. The Completion record supports
 later Reuse after work cleanup. These checks do not certify scientific output
 correctness, and metadata observations are not content hashes or input snapshots.
@@ -441,8 +533,9 @@ The retry preserves the attempt and valid computation. It does not recopy valid
 installed results. Changed inputs or outputs still follow normal recovery rules.
 There is no compaction flag or separate maintenance command.
 
-Work cleanup keeps records compacted and preserves results and history. Cleanup
-still gives up source work needed for later Repair. When sources remain valid,
+Work cleanup keeps records compacted and preserves history. The same command
+can also remove eligible Internal Retained outputs. Discarding work gives
+up Repair sources. When sources remain valid,
 Repair restores individual metadata temporarily and compacts it again on success.
 Failed or interrupted Repair can leave individual records until retry succeeds.
 Compaction does not establish scheduler inactivity or override known failure or
