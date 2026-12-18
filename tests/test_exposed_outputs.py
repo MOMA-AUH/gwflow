@@ -287,6 +287,28 @@ gwf.task(Left(''')
         self.assertEqual(self.outside.read_text(), "revised\nextra\n")
         self.assertEqual(self.trace(), {"Outside": 1})
 
+    def test_outside_worker_rejects_recreated_join_input_after_its_own_preparation(self):
+        self.run_complete("Pair")
+        right = self.work / "results/Pair/Right/value.txt"
+        saved = self.work / "saved.txt"
+        shutil.copy2(right, saved)
+        self.cli("clean", "Pair", "--delete")
+        self.assertFalse(right.exists())
+        self.job_fault(gate_after_baseline=True)
+        try:
+            self.cli("-b", "recovery_fixture", "run", "Outside",
+                     env=self.inject(job_fault="Outside__gwflow_prepare"))
+            self.wait_for((self.work / "baseline-held").exists)
+            shutil.copy2(saved, right)
+        finally:
+            (self.work / "baseline-release").touch()
+        self.settle()
+        self.assertFalse((self.work / "trace.txt").exists())
+        self.assertFalse(self.outside.exists())
+        self.assertIn("recreated during cleanup", self.cli("logs", "Outside__write", "--stderr", "--no-pager"))
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.assertEqual(right.read_text(), "extra\n")
+
     def fail_slurm_reader(self):
         env = self.slurm_environment()
         self.job_fault(crash_before_execution=True)

@@ -117,8 +117,8 @@ staging. An output can qualify only if its exposure stops inside a composite.
 [ADR 0012](0012-use-explicit-force-for-untracked-changes.md) describes the
 evidence required at that boundary. Selection never follows a dependency
 upstream. Explicit `--attempt` remains work-only. With Task selectors or
-the default selection, `--delete` can also remove eligible unconsumed Internal
-Retained outputs. Each installed file has its own outcome, separate from work
+the default selection, `--delete` can also remove eligible Internal Retained
+outputs after all readers finish. Each file has its own outcome, separate from work
 and transfer staging. Every result exposed to the Workflow stays protected.
 
 The v0.6.0 release also rewrites the README as a short, precise getting-started guide for the average user. It should explain gwflow's purpose briefly, give prerequisites and installation instructions, present one minimal runnable workflow with the backend or worker setup needed to execute it, and show everyday use of the lean CLI: previewing, running all or selected Tasks, checking status and logs, forcing a selected Task, and previewing or performing work cleanup. Explain Reuse and protection of retained results in plain language alongside those examples. Current usage examples must use `gwflow` and the agreed command interface; `--help` supplies the complete option reference.

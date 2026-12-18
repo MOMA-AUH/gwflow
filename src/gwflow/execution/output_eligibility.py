@@ -82,19 +82,32 @@ def preview(store, inventory, observations, backend, ctx):
 
     @cache
     def conflict(role, key):
+        attempt = inventory.history[key]
         try:
-            jobs = activity_checks.activity(store, inventory.history[key], backend, ctx)
+            # An omitted reader can still be retried. A superseded attempt
+            # cannot, but its earlier submissions still require inactivity.
+            finished = True
+            if role == "reader" and store.recorded_current(key[0]) == attempt:
+                current = observe_for_plan(store, attempt, backend, ctx, for_submission=True)
+                finished = current["gwflow_complete"].state == "complete" and store.compaction_succeeded(attempt)
+            jobs = activity_checks.activity(store, attempt, backend, ctx)
+            if jobs:
+                status = "unresolved" if any(job.state == "uncertain" for job in jobs) else "active"
+                return f"{status} {role} {key[0]}: " + ", ".join(job.submission for job in jobs)
+            if not finished:
+                return f"unfinished reader {key[0]}"
         except (WorkflowError, BackendError, OSError) as error:
             return f"unresolved {role} {key[0]}: {error}"
-        if jobs:
-            status = "unresolved" if any(job.state == "uncertain" for job in jobs) else "active"
-            return f"{status} {role} {key[0]}: " + ", ".join(job.submission for job in jobs)
         return None
 
     @cache
-    def incomplete(boundary):
+    def incomplete(boundary, resuming):
         try:
-            return _check_completion(store, inventory.tasks, boundary, backend, ctx)
+            inspection = store
+            if resuming:
+                key, relative = resuming
+                inspection = store.checking_cleanup(inventory.history[key], relative)
+            return _check_completion(inspection, inventory.tasks, boundary, backend, ctx)
         except (WorkflowError, BackendError, OSError) as error:
             return f"{boundary} lacks valid Completion: {error}"
 
@@ -127,19 +140,19 @@ def preview(store, inventory, observations, backend, ctx):
         boundary = _boundary(inventory.tasks, owner, output)
         if boundary is None:
             return keep("exposed to the Workflow")
-        if reason := incomplete(boundary) or conflict("producer", key):
+        resuming = (key, relative) if detached else None
+        if reason := incomplete(boundary, resuming) or conflict("producer", key):
             return keep(reason)
         consumers = sorted(readers[owner, identifier, output])
         for reader in consumers:
             if reason := conflict("reader", reader):
                 return keep(reason)
-        if consumers:
-            return keep("consumed by " + ", ".join(sorted({name for name, _ in consumers})))
         if detached:
             return OutputObservation(path, "uncertain", "repeat --delete to finish removal", resume="remove")
         if not cleanup.manifest or output_cleanup.identity(path) != cleanup.manifest.get("files", {}).get(relative):
             return OutputObservation(path, "keep", "installed file identity unavailable or changed")
-        return OutputObservation(path, "eligible", f"internal to {boundary}, Completion checked, no consumers")
+        status = "readers finished" if consumers else "no consumers"
+        return OutputObservation(path, "eligible", f"internal to {boundary}, Completion checked, {status}")
 
     for key, item in owners.items():
         for output, retained in item.attempt["structure"]["retained"].items():

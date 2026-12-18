@@ -1,4 +1,4 @@
-"""Delete unconsumed Internal Retained outputs before discarding Repair sources."""
+"""Delete eligible Internal Retained outputs before discarding Repair sources."""
 
 import os
 from uuid import uuid4
@@ -106,4 +106,4 @@ def remove(store, workflow, attempt, output, ctx):
     output_cleanup.detached(path, entry)
     cleanup.publish()
     output.action = "removed" if decision.resume == "remove" else "already_removed"
-    output.reason = "confirmed removal of unused Internal Retained output"
+    output.reason = "confirmed removal of Internal Retained output"

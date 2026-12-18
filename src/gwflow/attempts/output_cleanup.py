@@ -65,7 +65,12 @@ class InstallationCleanup:
         return record["files"]
 
     def removed(self):
-        return {path for path, entry in self.files.items() if detached(self.directory / path, entry)}
+        removed = {path for path, entry in self.files.items() if detached(self.directory / path, entry)}
+        for path in removed:
+            if (self.files[path]["state"] != "removed" and
+                    self.store.pending_removal not in ((self.attempt, path), (self.attempt, None))):
+                raise WorkflowError("Unconfirmed output cleanup, repeat clean --delete to finish removal")
+        return removed
 
     def publish(self):
         self.store.publish(self.attempt, "output-cleanup.json", "output-cleanup",
@@ -118,8 +123,6 @@ def check_replacement(store, attempt):
             # Nothing to remove. Loss of the entire result set after confirmed
             # cleanup still permits ordinary recovery without adopting any path.
             return
-        for path in cleanup.removed():
-            if cleanup.files[path]["state"] != "removed":
-                raise WorkflowError("repeat clean --delete to finish removal")
+        cleanup.removed()
     except (WorkflowError, OSError) as error:
         raise WorkflowError(f"Unresolved output cleanup for {attempt['task']}: {error}") from error

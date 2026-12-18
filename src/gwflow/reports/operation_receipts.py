@@ -60,7 +60,7 @@ class OperationReceipts(ReportOutput):
         if not delete:
             self.status_line("No files removed. Use --delete to remove eligible work.")
             if any(item.outputs for item in observations):
-                self.status_line("--delete also removes eligible unused Internal Retained outputs.")
+                self.status_line("--delete also removes eligible Internal Retained outputs.")
         elif not removed and not any(item.removing_path or any(output.action == "uncertain" for output in item.outputs)
                                      for item in observations):
             self.status_line("No files removed.")

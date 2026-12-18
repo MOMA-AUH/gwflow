@@ -74,7 +74,7 @@ def inspect_repair(store, attempt):
         raise InvalidSources("Work is marked for cleanup; repair requires fresh computation")
     sources = result_sources(store, attempt, check_files=True)
     requires_logical = bool(attempt["structure"].get("logical_inputs")) and store.completion_manifest(attempt) is None
-    store.check_inputs(attempt, include_logical=requires_logical)
+    store.check_inputs(attempt, include_logical=requires_logical, allow_cleaned=True)
     removal = store.result_removal(attempt)
     return RepairObservation(sources, removal)
 
@@ -114,7 +114,7 @@ def has_checked_installation(store, attempt):
 
 
 def check_transfer_inputs(store, attempt, *, repair, checked_installation):
-    store.check_inputs(attempt, include_logical=repair is None and not checked_installation)
+    store.check_inputs(attempt, include_logical=repair is None and not checked_installation, allow_cleaned=repair is not None)
 
 
 def inspect(store, attempt):

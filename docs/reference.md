@@ -1957,7 +1957,7 @@ automatically plain. Positional exact Task names or
 quoted globs select current and recorded-only Tasks, without adding upstream
 dependencies. A declared Task without attempts reports no recorded work. Every
 selector must match; unmatched selectors fail the whole request before deletion.
-Add `--delete` for noninteractive removal of eligible work and unused internal outputs.
+Add `--delete` for noninteractive removal of eligible work and internal outputs.
 
 ```console
 gwflow clean
@@ -1977,10 +1977,11 @@ installed path under its ordinary owner and attempt. Work and Retained
 outputs have separate eligibility counts.
 
 Suppose Inner exposes Left's text for Join to read in Pair. Pair exposes
-Join's summary as `report` and keeps the remaining files internal. After
-Pair succeeds and activity settles, `gwflow clean Pair` marks Join's unused
-diagnostics eligible. Join consumed Left's and Right's text, so both files
-stay. The summary stays protected.
+Join's summary as `report` and keeps the remaining files internal. If Join
+fails, Left's and Right's text files stay available for retry. Inner's
+Completion alone cannot release Left's file. After Pair succeeds and
+all readers finish, `gwflow clean Pair` marks both text files and Join's
+diagnostics eligible. The summary stays protected.
 If any alias exposes Left's text through Pair to the Workflow, it stays
 protected too. A file kept private within Inner needs only Inner's Completion.
 
@@ -1989,7 +1990,9 @@ the exact child attempts and successful Completion including record
 compaction at the governing composite. An omitted owner or an older
 attempt cannot authorize removal. Preview checks producers and readers
 with their admitting schedulers, including queued jobs, earlier Submissions
-and omitted readers. Uncertain activity protects the affected file.
+and omitted readers. An unfinished reader that can still retry protects
+its input even after its declaration disappears. Uncertain activity
+protects the affected file.
 A cancellation request alone cannot establish inactivity.
 
 Preview neither submits jobs nor acquires images. A missing required image
@@ -2020,14 +2023,28 @@ files. `Removed` and `Already removed` distinguish new removals from earlier
 ones. A `Kept` file has a reason. Investigate `Uncertain` files before retrying,
 especially changed paths or a missing file with no verified move. Never
 recreate a removed file by hand.
+Until the file's owner confirms removal, cleanup keeps its readers' work
+and outputs. Repeat cleanup for the owner before cleaning a reader separately.
 If cleanup stopped between the move and durable verification, gwflow cannot
 prove which file occupies the private name. It leaves the bytes untouched
 and blocks replacement. Keep the results and bookkeeping for investigation.
 
-An unchanged run can reuse the Task after confirmed removal, even during
-partial cleanup. Outside can still read Pair's original report. A new reader
-or public mapping that needs a cleaned file blocks execution. Preview
-`gwflow run Pair/Join --force --dry-run` before forcing a fresh producer.
+An unchanged run can reuse the producer and its completed readers after
+confirmed removal, even during partial cleanup. Selecting the producer alone
+also leaves the cleaned file absent. Both planning and workers check the
+reader's Input baseline against the producer's recorded installation for
+that exact attempt and output. A newly added Outside can read Pair's original
+report directly from Join without recreating either text file.
+
+If Left's text was cleaned and Join's summary is later lost, Join can
+still Repair it from its own valid work. The completion job checks the
+same inputs and restores the results without reading Left's text again.
+
+A new read or a public mapping that needs a cleaned file blocks execution
+until the file is restored. For example, before changing Join's command,
+preview `gwflow run Pair/Inner/Left Pair/Right --force --dry-run` and omit
+`--dry-run` to recreate both cleaned inputs. Fresh producer attempts
+invalidate consumers bound to the old attempts when next selected.
 Unrecorded loss or damage still requires ordinary recovery.
 
 ### Work cleanup
