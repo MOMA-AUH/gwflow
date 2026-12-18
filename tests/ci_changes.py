@@ -87,6 +87,8 @@ def main():
     command = commands.add_parser("gate")
     command.add_argument("--mode", required=True)
     command.add_argument("--needs", required=True)
+    command = commands.add_parser("conda-gate")
+    command.add_argument("--needs", required=True)
     command = commands.add_parser("simulation-plan")
     command.add_argument("--event", required=True)
     command.add_argument("--selection", required=True)
@@ -96,6 +98,11 @@ def main():
     command.add_argument("--needs", required=True)
     args = parser.parse_args()
     try:
+        if args.command == "conda-gate":
+            expected = {job: "success" for job in ("build", "prepare-fixtures", "conda-suite", "containers")}
+            require_exact_results(expected, json.loads(args.needs))
+            print("All Conda prerequisites passed")
+            return
         if args.command == "simulation-gate":
             if args.run not in {"true", "false"}:
                 raise ValueError("release simulation plan must select true or false")
