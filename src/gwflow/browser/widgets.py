@@ -238,6 +238,8 @@ class TreePrefix:
         return self.compact_width + 12
 
     def fit(self, name, width):
+        if self.width + cell_len(name) <= width:
+            return "  " * self.depth + self.marker + name
         # Reserve room for the disclosure marker and both ends of a long name.
         # When indentation no longer fits, show the depth in its place.
         available = width - len(self.marker)
