@@ -17,6 +17,25 @@ from test_browser_interaction import visible_text
 
 
 class BrowserWorkloadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_expanded_jobs_with_long_states_keep_tree_depth_visible(self):
+        def snapshot():
+            result = captured_tree_snapshot(samples_per_basket=180)
+            east = next(task for task in result["tasks"] if task["name"] == "Market/Baskets__east")
+            east.update(state="pending", completed=0, next_action="Run", detail="fresh attempt required")
+            for job in east["jobs"]:
+                job.update(state="pending", observed_state="completed", requires_repetition=True)
+            return result
+
+        app = CapturedBrowser(tree=True, details=True, snapshot_factory=snapshot)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await pilot.press("c", "right", "right", "right", "right", "right", "right")
+            self.assertRegex(visible_text(app), r"(?:…3 | {6})▸ \[group\] Sor.*ame")
+            await pilot.resize_terminal(54, 12)
+            await pilot.press("up")
+            self.assertRegex(visible_text(app), r"(?:…3 | {6})  gwflow_prepare\s+✓ completed")
+            await pilot.press("q")
+
     async def test_collapsed_tree_keeps_progress_and_problems_for_thousands_of_descendants(self):
         app = CapturedBrowser(tree=True, snapshot_factory=captured_tree_snapshot, status_interval=60)
         async with app.run_test(size=(80, 24)) as pilot:
@@ -31,6 +50,8 @@ class BrowserWorkloadTests(unittest.IsolatedAsyncioTestCase):
                     await pilot.resize_terminal(*size)
                     await pilot.pause()
                     tree = visible_text(app)
+                    if size == (40, 12):
+                        self.assertIn("2051/2051 selected; workflow 2051", tree)
                     self.assertRegex(tree, r"(?:…3 | {6})▸ \[group\] Sort")
                     self.assertIn("1023/1024 reusable", tree)
                     self.assertIn("3070/3072", tree)

@@ -34,12 +34,12 @@ def captured_snapshot():
                     notices='Workflow blocked: sample_099; inspect its diagnostics before running.')
 
 
-def captured_tree_snapshot():
-    """Two Baskets of 1,024 Sort instances. One failed Sort holds up Market."""
+def captured_tree_snapshot(samples_per_basket=1024):
+    """Two Baskets of Sort instances. One failed Sort holds up Market."""
     tasks = []
     baskets, sorts = [], []
     prefix = "Sort_" + "fruit_samples_" * 7 + "by_name"
-    failed = f"Market/Baskets__west/{prefix}__sample_1023"
+    failed = f"Market/Baskets__west/{prefix}__sample_{samples_per_basket - 1:04d}"
 
     def observe(name, *, key=None, composite=False, cause=None):
         state = "failed" if name == failed or cause else "reusable"
@@ -59,7 +59,7 @@ def captured_tree_snapshot():
     for key in ("west", "east"):
         basket = f"Market/Baskets__{key}"
         baskets.append(basket)
-        for index in range(1024):
+        for index in range(samples_per_basket):
             sample = f"sample_{index:04d}"
             sorts.append(f"{basket}/{prefix}__{sample}")
             observe(sorts[-1], key=sample)
