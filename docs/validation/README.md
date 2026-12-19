@@ -442,7 +442,7 @@ The [collapsed tree measurements](status-browser/tree-measurements.json) for
 Market, the Baskets group and its west instance. The list grew from one row to
 five while 2,048 Sort instances stayed collapsed. At 40 × 12, 80 × 24 and
 120 × 40 each session used one captured snapshot for 12 cycles. Median times
-for single-key actions ranged from 104 to 135 ms including Textual key delivery
+for single-key actions ranged from 96 to 113 ms including Textual key delivery
 and animation settling. These observations exclude inspection and terminal
 emulator latency. CI checks the visible results without timing thresholds.
 Reproduce the measurements in the installed Linux environment with
