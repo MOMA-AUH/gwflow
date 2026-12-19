@@ -298,6 +298,17 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
             record = self.work / "backend-observations.jsonl"
             captured = record.read_bytes()
             self.assertTrue(captured)
+            await pilot.press("right", "right", "space")
+            await pilot.resize_terminal(39, 12)
+            await self.shown(app, pilot, "Terminal too small")
+            await pilot.resize_terminal(40, 12)
+            await self.shown(app, pilot, "▾ Baskets")
+            await pilot.press("left")
+            compact = visible_text(app)
+            self.assertIn("▸ Baskets", compact)
+            self.assertIn("3/8", compact)
+            await pilot.resize_terminal(80, 24)
+            await pilot.press("left", "left")
             await pilot.press("right", "end", "slash", *"s/a", "enter")
             tree = visible_text(app)
             self.assertIn("Showing 1 of 5 selected Tasks", tree)
@@ -578,6 +589,64 @@ gwf.task(Box("a.txt", 8))
             self.assertIn("▸ [group] FruitSamples", tree)
             self.assertIn("0/2 reusable", tree)
             self.assertIn("0/6", tree)
+            await pilot.press("q")
+
+    def deep_baskets(self):
+        workflow = self.work / "workflow.py"
+        alias = "Fruit_" + "samples_" * 6 + "Baskets"
+        workflow.write_text(workflow.read_text().split("gwf = Workflow()")[0] + f"""
+@task_template
+def Box(depth):
+    task = CompositeTask(inputs=["a.txt", "b.txt"])
+    if depth:
+        task.task(Box(depth - 1))
+    else:
+        for key in ("west", "east"):
+            task.task(Baskets("a.txt", "b.txt"), alias="{alias}", key=key)
+    return task
+
+gwf = Workflow()
+gwf.task(Box(20))
+""")
+        return "Box/" * 21 + alias + "__east"
+
+    async def test_deep_instances_keep_branch_controls_and_identity_through_resize(self):
+        east = self.deep_baskets()
+        app = self.browser(tree=True)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await self.shown(app, pilot, "selected Tasks")
+            await pilot.press("e", "end", "left")
+            for size in ((120, 40), (80, 24), (40, 12)):
+                with self.subTest(size=size):
+                    await pilot.resize_terminal(30, 8)
+                    await self.shown(app, pilot, "Terminal too small")
+                    await pilot.resize_terminal(*size)
+                    await pilot.pause()
+                    tree = visible_text(app)
+                    self.assertRegex(tree, r"…22 ▾ Fruit.*east\s+(?:○ pending\s+0/8 \[›+\]|0/8 \[›+\]\s+○ pending)")
+                    await pilot.press("left")
+                    self.assertRegex(visible_text(app), r"▸ Fruit.*east")
+                    await pilot.press("right", "right")
+                    self.assertRegex(visible_text(app), r"\bA\b")
+                    await pilot.press("left")
+            await pilot.press("enter", "shift+tab", "home")
+            self.assertIn(east, re.sub(r"[^\w/]", "", visible_text(app)))
+            await pilot.press("q")
+
+    async def test_deep_child_context_and_expanded_jobs_fit_the_list(self):
+        east = self.deep_baskets()
+        app = self.browser(tree=True, selectors=(east + "/A",), details=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "selected Tasks")
+            for size in ((80, 24), (40, 12), (120, 40)):
+                with self.subTest(size=size):
+                    await pilot.resize_terminal(*size)
+                    await pilot.press("left")
+                    self.assertRegex(visible_text(app), r"▾ Fruit.*east \(context\)")
+                    await pilot.press("right", "down")
+                    tree = visible_text(app)
+                    self.assertRegex(tree, r"gwflow_prepare\s+○ pending")
+                    await pilot.press("left")
             await pilot.press("q")
 
     def test_conflicting_views_are_usage_errors_including_structured_json(self):

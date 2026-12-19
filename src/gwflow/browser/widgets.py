@@ -1,6 +1,7 @@
 """Shared status widgets and navigation for captured snapshots."""
 
 import time
+from dataclasses import dataclass
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -81,8 +82,11 @@ class Scope:
         if width < 60:
             states = middle_name(self.states, max(4, (width - 16) // 2))
             name_query = middle_name(self.name_query, width - cell_len(states) - 16)
+            counts = f"{self.shown}/{self.selected} selected; workflow {self.total}"
+            if len("Showing ") + len(counts) <= width:
+                counts = "Showing " + counts
             yield Text.assemble(
-                f"Showing {self.shown}/{self.selected} selected; workflow {self.total}\n",
+                counts + "\n",
                 ("Scope:", "bold"), f" {middle_name(self.selectors, width - 7)}\n",
                 ("State:", "bold"), f" {states}; ", ("Name:", "bold"), f" {name_query}",
             )
@@ -101,16 +105,20 @@ class ProgressColumns:
     """Shared headings and widths for a list of names, progress, and states."""
 
     def __init__(self, name_width, fraction_width, *, progress_label="Reusable", state_width=None, name_label="Name",
-                 detail_width=0):
+                 detail_width=0, minimum_name_width=12):
         self.name_width, self.fraction_width = max(8, name_width), fraction_width
+        self.minimum_name_width = minimum_name_width
         self.progress_label, self.state_width = progress_label, state_width
         self.state_label = "Other states" if state_width is None else "State"
         self.name_label = name_label
         self.detail_width = max(len("Details"), detail_width) if detail_width else 0
 
+    def name_budget(self, width):
+        return min(self.name_width, max(self.minimum_name_width, width // 4))
+
     def bar_width(self, width):
         if self.detail_width and self.state_width is not None and width >= 70:
-            name = min(self.name_width, max(12, width // 4))
+            name = self.name_budget(width)
             available = width - name - self.state_width - self.fraction_width - 9 - min(self.detail_width, 20)
             return max(6, min(14, available))
         return 14
@@ -118,7 +126,7 @@ class ProgressColumns:
     def inline_detail_width(self, width):
         if not self.detail_width or self.state_width is None or width < 70:
             return 0
-        name = min(self.name_width, max(12, width // 4))
+        name = self.name_budget(width)
         available = width - (self.bar_width(width) + 3 + self.fraction_width) - self.state_width - name - 6
         return min(self.detail_width, available) if available >= len("Details") else 0
 
@@ -212,22 +220,59 @@ def task_summary(detail):
     return ' · '.join(parts)
 
 
+@dataclass(frozen=True)
+class TreePrefix:
+    depth: int = 0
+    marker: str = ""
+
+    @property
+    def width(self):
+        return 2 * self.depth + len(self.marker)
+
+    @property
+    def compact_width(self):
+        return min(2 * self.depth, len(f"…{self.depth} ")) + len(self.marker)
+
+    @property
+    def minimum_name_width(self):
+        return self.compact_width + 12
+
+    def fit(self, name, width):
+        # Reserve room for the disclosure marker and both ends of a long name.
+        # When indentation no longer fits, show the depth in its place.
+        available = width - len(self.marker)
+        if not self.depth:
+            return self.marker + middle_name(name, max(0, available))
+        budget = min(width // 3, available - min(12, cell_len(name)))
+        if self.depth * 2 <= max(2, budget):
+            indent = "  " * self.depth
+        else:
+            indent = f"…{self.depth} "
+        return indent + self.marker + middle_name(name, max(0, available - len(indent)))
+
+
+class ContextPrompt:
+    def __init__(self, label, prefix, problems):
+        self.label, self.prefix, self.problems = label, prefix, problems
+
+    def __rich_console__(self, console, options):
+        suffix = " (context)"
+        name = self.prefix.fit(self.label, options.max_width - len(suffix))
+        line = Text(name + suffix, style="dim")
+        if self.problems:
+            line.append("\n  " + self.problems)
+        yield line
+
+
 class _ProgressPrompt:
-    def __init__(self, display_name, completed, total, state, columns, *, detail="", group_prefix=""):
+    style = ""
+
+    def __init__(self, display_name, completed, total, state, columns, *, detail="", prefix=TreePrefix()):
         self.display_name = display_name
         self.completed, self.total = completed, total
         self.state, self.columns = state, columns
         self.detail = task_summary(detail)
-        self.group_prefix = group_prefix
-        self.style = "bold cyan" if group_prefix else ""
-
-    def fitted_name(self, width):
-        # Give up indentation before clipping the group label. Always keep
-        # the disclosure arrow and group marker together, even after resize.
-        marker = self.group_prefix.lstrip()
-        available = max(0, width - cell_len(self.display_name))
-        prefix = marker.rjust(min(available, len(self.group_prefix)))
-        return prefix + middle_name(self.display_name, width - len(prefix))
+        self.prefix = prefix
 
     def __rich_console__(self, console, options):
         state = self.state
@@ -236,9 +281,9 @@ class _ProgressPrompt:
         name_width, progress_width = self.columns.widths(options.max_width)
         detail_indent = 2
         inline_detail = False
-        if (options.max_width >= 70 and name_width > len(self.group_prefix.lstrip())
+        if (options.max_width >= 70 and name_width > self.prefix.compact_width
                 and name_width + progress_width + state.cell_len + 4 <= options.max_width):
-            name = self.fitted_name(name_width)
+            name = self.prefix.fit(self.display_name, name_width)
             line = Text(name + " " * (name_width - cell_len(name)) + "  ", style=self.style)
             detail_width = self.columns.inline_detail_width(options.max_width)
             line.append_text(self.columns.progress(completed, total,
@@ -252,7 +297,7 @@ class _ProgressPrompt:
             detail_indent = name_width + 2
         else:
             width = max(3, min(18, options.max_width - state.cell_len - len(fraction) - 5))
-            line = Text(self.fitted_name(options.max_width) + "\n", style=self.style)
+            line = Text(self.prefix.fit(self.display_name, options.max_width) + "\n", style=self.style)
             line.append_text(state)
             line.append("  ")
             line.append_text(progress_display(completed, total, width))
@@ -263,21 +308,24 @@ class _ProgressPrompt:
 
 
 class TaskPrompt(_ProgressPrompt):
-    def __init__(self, task, columns, display_name):
+    def __init__(self, task, columns, display_name, *, prefix=TreePrefix()):
         super().__init__(display_name, task["completed"], task["total"], state_text(task["state"]), columns,
-                         detail=task["detail"])
+                         detail=task["detail"], prefix=prefix)
 
 
 class TreeGroupPrompt(_ProgressPrompt):
+    style = "bold cyan"
+
     def __init__(self, group, columns, prefix, *, detail=""):
         super().__init__(group.label, group.jobs.completed, group.jobs.total, Text(group.reuse), columns,
-                         group_prefix=prefix, detail=detail)
+                         prefix=prefix, detail=detail)
 
 
 class JobPrompt:
-    def __init__(self, job, columns, display_name=None):
+    def __init__(self, job, columns, display_name=None, *, prefix=TreePrefix()):
         self.job, self.columns = job, columns
         self.display_name = display_name or job["local"]
+        self.prefix = prefix
 
     def __rich_console__(self, console, options):
         state = job_state_text(self.job)
@@ -289,11 +337,12 @@ class JobPrompt:
         else:
             name_width = self.columns.width(options.max_width)
             gap = 2
-        if name_width + gap + state.cell_len <= options.max_width:
-            name = middle_name(self.display_name, name_width)
+        stack = self.prefix.depth and name_width < self.prefix.minimum_name_width
+        if not stack and name_width + gap + state.cell_len <= options.max_width:
+            name = self.prefix.fit(self.display_name, name_width)
             yield Text.assemble((name, name_style), " " * (name_width - cell_len(name) + gap), state)
         else:
-            yield Text.assemble((middle_name(self.display_name, options.max_width), name_style), "\n", state)
+            yield Text.assemble((self.prefix.fit(self.display_name, options.max_width), name_style), "\n", state)
 
 
 def failure_summary(failure):

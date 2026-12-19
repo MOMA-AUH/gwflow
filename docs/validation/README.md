@@ -436,6 +436,21 @@ and [captured browser measurements](status-browser/measurements.json). These rec
 implementation checks for issue #229; release preparation and publication remain
 separate work.
 
+The [collapsed tree measurements](status-browser/tree-measurements.json) for
+[#594](https://github.com/MOMA-AUH/gwflow/issues/594) cover 2,051 Tasks and
+6,150 jobs on an Apple M4 running Linux in Docker. The keyboard sequence opened
+Market, the Baskets group and its west instance. The list grew from one row to
+five while 2,048 Sort instances stayed collapsed. At 40 × 12, 80 × 24 and
+120 × 40 each session used one captured snapshot for 12 cycles. Median times
+for single-key actions ranged from 96 to 113 ms including Textual key delivery
+and animation settling. These observations exclude inspection and terminal
+emulator latency. CI checks the visible results without timing thresholds.
+Reproduce the measurements in the installed Linux environment with
+
+```sh
+python tests/benchmark_status_browser.py --tree --cycles 12 --output build/validation/status-browser/tree-measurements.json
+```
+
 The [live-follow measurements](status-browser/follow-measurements.json) record
 issue #232's actual log-read bytes and resource checks through rapid appends,
 replacement, incomplete UTF-8, and repeated follow/pause/close cycles. The record

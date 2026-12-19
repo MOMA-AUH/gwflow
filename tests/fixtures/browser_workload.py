@@ -2,6 +2,7 @@
 
 import time
 
+from gwflow.authoring.names import public_job_name
 from gwflow.browser.app import StatusBrowser
 
 
@@ -31,6 +32,43 @@ def captured_snapshot():
                             dict(key='large@captured.other', label='large_' + 'group_' * 25,
                                  members=[task['name'] for task in tasks[24:]])],
                     notices='Workflow blocked: sample_099; inspect its diagnostics before running.')
+
+
+def captured_tree_snapshot(samples_per_basket=1024):
+    """Two Baskets of Sort instances. One failed Sort holds up Market."""
+    tasks = []
+    baskets, sorts = [], []
+    prefix = "Sort_" + "fruit_samples_" * 7 + "by_name"
+    failed = f"Market/Baskets__west/{prefix}__sample_{samples_per_basket - 1:04d}"
+
+    def observe(name, *, key=None, composite=False, cause=None):
+        state = "failed" if name == failed or cause else "reusable"
+        locals_ = ["gwflow_prepare", "gwflow_complete"]
+        states = ["completed", "pending" if cause else "completed"]
+        if not composite:
+            locals_.insert(1, "sort")
+            states = ["completed", "failed", "pending"] if name == failed else ["completed"] * 3
+        jobs = [dict(local=local, name=public_job_name(name, local), state=status, observed_state=status,
+                     requires_repetition=False, submission=None, backend_id=None, logs={})
+                for local, status in zip(locals_, states)]
+        tasks.append(dict(name=name, instance_key=key, in_composition=True, composite=composite,
+                          state=state, cause=cause, completed=states.count("completed"), total=len(jobs),
+                          detail=f"Task {cause} failed" if cause else "", jobs=jobs,
+                          next_action="Reuse" if state == "reusable" else "Retry", reason="captured workload"))
+
+    for key in ("west", "east"):
+        basket = f"Market/Baskets__{key}"
+        baskets.append(basket)
+        for index in range(samples_per_basket):
+            sample = f"sample_{index:04d}"
+            sorts.append(f"{basket}/{prefix}__{sample}")
+            observe(sorts[-1], key=sample)
+        observe(basket, key=key, composite=True, cause=failed if key == "west" else None)
+    observe("Market", composite=True, cause=failed)
+    return Snapshot(finished=time.time(), total=len(tasks), tasks=tasks,
+                    groups=[dict(key="Baskets@fruit.Baskets", label="Baskets", members=baskets),
+                            dict(key=prefix + "@fruit.Sort", label=prefix, members=sorts),
+                            dict(key="Market@fruit.Market", label="Market", members=["Market"])])
 
 
 class CapturedBrowser(StatusBrowser):
