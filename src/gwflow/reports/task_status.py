@@ -5,6 +5,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
 from heapq import heappop, heappush
+from typing import Literal
 
 from gwf.backends import BackendStatus
 
@@ -122,9 +123,13 @@ class TaskGroup:
         return f"{self.prefix}@{self.factory}"
 
 
-def show_overview(selectors, *, grouped, details):
-    """Keep the same entry shortcuts for static reports and the browser."""
-    return (grouped or not selectors) and not details
+def status_view(selectors, *, has_composites, tree, grouped, details) -> Literal["tree", "groups", "tasks"]:
+    """Choose the initial view from the whole workflow, before narrowing the rows."""
+    if tree or (has_composites and not grouped):
+        return "tree"
+    if (grouped or not selectors) and not details:
+        return "groups"
+    return "tasks"
 
 
 def show_group_jobs(explicit, composition):

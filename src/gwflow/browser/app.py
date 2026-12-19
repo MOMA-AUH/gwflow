@@ -21,7 +21,7 @@ from gwflow.browser.task_views import GroupsView, TasksView, TreeView
 from gwflow.browser.widgets import BrowserView, ErrorView, InspectionStatus, Shortcuts
 from gwflow.display.diagnostics import error_message
 from gwflow.display.progress import progress_display
-from gwflow.reports.task_status import TaskProgress, show_overview, subtree_progress
+from gwflow.reports.task_status import TaskProgress, status_view, subtree_progress
 from gwflow.supervision.inspection_client import InspectionProcess
 
 
@@ -110,7 +110,7 @@ class StatusBrowser(App[int]):
                 and self.name_query.casefold() in task["name"].casefold())
 
     def compose(self) -> ComposeResult:
-        yield Static("Groups", id="breadcrumb")
+        yield Static("Status", id="breadcrumb")
         yield Static("Loading workflow...", id="activity")
         yield OptionList(id="rows")
         yield Static(Shortcuts(show_help=False), id="shortcuts")
@@ -192,9 +192,11 @@ class StatusBrowser(App[int]):
         if self.snapshot is None:
             self.show_snapshot_view(ErrorView(self.failure, self.captured_output))
             return
-        if self.tree_view:
+        view = status_view(self.selectors, has_composites=self.snapshot.get("has_composites", False),
+                           tree=self.tree_view, grouped=self.grouped, details=self.details)
+        if view == "tree":
             self.show_snapshot_view(TreeView(show_jobs=self.details))
-        elif show_overview(self.selectors, grouped=self.grouped, details=self.details):
+        elif view == "groups":
             self.show_snapshot_view(GroupsView(explicit=self.grouped))
         else:
             self.show_snapshot_view(TasksView(show_jobs=self.details))
@@ -272,7 +274,7 @@ class StatusBrowser(App[int]):
 
     def action_help(self):
         if not self.too_small and self.snapshot is not None and not isinstance(self.screen, HelpView):
-            self.open_menu(HelpView())
+            self.open_menu(HelpView(tree=isinstance(self.screen, TreeView)))
 
     def action_quit(self):
         self.exit(self.last_result)

@@ -17,7 +17,7 @@ from gwflow.planning.selection import task_selection
 from gwflow.reports.static_status import Report
 from gwflow.reports.status_json import status_document
 from gwflow.reports.task_status import (
-    STATES, selected_groups, selected_rows, show_group_jobs, show_overview, subtree_selection, task_groups,
+    STATES, selected_groups, selected_rows, show_group_jobs, status_view, subtree_selection, task_groups,
     task_order, tree_structure,
 )
 from gwflow.storage.submission_lock import submission_guard
@@ -60,31 +60,38 @@ def status_selection(workflow, selectors, inspection_command):
 def status(ctx, selectors, statuses, details, plain, tree, grouped, static_report, json_report):
     """Show Task status for names and quoted globs.
 
-    Selecting a Composite Task includes all its descendants. Ancestors of
-    selected children provide context only. With --json, only direct matches
-    are selected. Text rows count all jobs in a Composite Task's subtree.
-    Task details and JSON show the Task's own progress.
-    Use at most one of --tree and --grouped for text output.
+    Workflows with a Composite Task use a tree by default. Ordinary-only
+    workflows open in groups, with flat Task rows for explicit selectors.
+    Choose at most one override, --tree or --grouped. Neither works with --json.
 
-    With --tree, repeated siblings sharing a Task implementation and name
-    prefix form groups. Enter toggles a group. Use g or --grouped to compare
-    instances across parents. Groups show reusable instances and count each
-    job once across their members' subtrees.
+    Text reports include descendants of selected Composite Tasks and count
+    all jobs in each subtree. Ancestors of selected children provide context
+    only. Task details show the Task's own jobs. JSON selects direct matches
+    only and reports each Task's own progress.
 
-    With --tree, the browser opens paths to explicit matches. Search (/)
-    and state filters (f or --status) reveal matching paths. Clear both to
-    restore the previous expansion. Press r to refresh the snapshot.
-    Use Right and Left to explore, Space to toggle a branch, e to expand all,
-    and c to collapse all. Press p to reveal and cycle through originating
-    problems within the filters. Enter opens details and Esc returns. Add --details
-    to expand branches and show preparation before children and completion
-    after them. With --grouped, --details opens expanded Task rows as usual.
+    \b
+    gwflow status Market            Browse Market and its descendants
+    gwflow status Market/Baskets/A  Reveal A under Market and Baskets
+    gwflow status Market --grouped  Compare instances across parents
+    gwflow status Market --json     Report Market alone
 
-    Group labels summarize Tasks; selectors match Task names. Use '*' to list
-    Task rows. A capable terminal opens a cached keyboard browser (minimum
-    40 x 12). Use --static for one report or --plain for undecorated output.
-    Redirected output is plain; --details expands jobs. Press ? for keys and
-    q to quit the browser. Inspect again to obtain newer observations.
+    The terminal browser (minimum 40 x 12) starts trees collapsed except
+    for paths to explicit matches or filters. Right and Left explore branches, Space
+    toggles one, e expands all and c collapses all. Enter opens Task details
+    or toggles a sibling group. Esc goes back. Press p to cycle through
+    originating problems, / to search and f to filter states (--status). Clear both
+    filters to restore expansion. Use g for groups, r to refresh, ? for help
+    and q to quit.
+
+    The tree groups repeated siblings sharing a Task implementation and
+    name prefix. Groups show reusable instances and count each job once
+    across members' subtrees. Select by Task name.
+
+    Add --details to expand jobs and branches, with preparation before
+    children and completion after them. Outside the tree, including with
+    --grouped, --details opens flat Task rows with jobs. Static trees expand
+    every level. Use --static for one formatted report or --plain for
+    undecorated output. Redirected output is plain.
     """
     if json_report and (plain or static_report or tree or grouped):
         raise click.UsageError("--json cannot be combined with --plain, --static, --tree or --grouped.")
@@ -112,7 +119,9 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
         if json_report:
             return status_document(rows, task_order(workflow, plan), details=details)
         total = len(workflow._tasks)
-        if not tree and show_overview(selectors, grouped=grouped, details=details):
+        view = status_view(selectors, has_composites=workflow._has_composites,
+                           tree=tree, grouped=grouped, details=details)
+        if view == "groups":
             report.overview(selected_groups(workflow, plan, names), selected, total,
                             show_jobs=show_group_jobs(grouped, (row.in_composition for row in selected)),
                             matching={row.task.name for row in rows} if statuses else None)
@@ -124,6 +133,6 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
             report.status_line("\nGroups summarize Tasks; selectors match Task names.")
             click.echo("  " + shlex.join(inspection_command("status", *scope, "--static")), color=False)
         else:
-            structure = tree_structure(workflow, plan, names) if tree else None
+            structure = tree_structure(workflow, plan, names) if view == "tree" else None
             report.status(rows, total, expand=details, tree=structure, selected=selected)
         report.workflow_notices(task_order(workflow, plan), rows)

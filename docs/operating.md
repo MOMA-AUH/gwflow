@@ -348,6 +348,12 @@ gwflow status 'Pair/*' --json
 gwflow clean Pair/Left
 ```
 
+To browse the same workflow, run `gwflow status Pair`. Press Right to see
+Left, Right and Join. Enter opens the highlighted Task's own jobs. Use
+`gwflow status Pair --static` for a complete tree. The JSON command above
+matches the children directly. `gwflow status Pair --json` reports Pair
+alone with its two Lifecycle jobs counted in progress.
+
 The preview lists Left's data, index and unused diagnostics as eligible.
 Deleting them also discards eligible work that could supply Repair. Leave
 the files in place if you need that option. To continue the example, delete
@@ -405,7 +411,7 @@ again to record Completion with the new child attempts.
 
 ## Resolve an unresolved submission
 
-In terminal status, select a Task and press `h` for its recorded history. Select
+In terminal status, press Enter on a Task and Tab from Jobs to History. Select
 a job or historical submission and press `l` for stdout/stderr. These reads do
 not query the scheduler or refresh workflow status. Use `u` to reload the open
 evidence and `r` to inspect the workflow again. The log remains tied to its exact
