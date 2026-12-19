@@ -21,6 +21,7 @@ class HelpView(BrowserView):
                          "Esc: close help or go back; stay at the root\n"
                          "In the Task tree, Right expands or selects the first child. Left collapses or selects the parent.\n"
                          "Space toggles a branch. Press e to expand all or c to collapse all.\n"
+                         "In the tree, press p to reveal problems and cycle through their originating Tasks.\n"
                          "Home/End: first/last row or beginning/end of details\nPage Up/Page Down: page through rows or details\n"
                          "Tab/Shift+Tab: move between controls and expandable sections\n"
                          "g: grouped summary within the original selection\n?: keyboard reference\nq: quit\n"

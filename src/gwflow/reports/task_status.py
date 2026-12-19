@@ -35,6 +35,11 @@ class TaskRow:
     detail: str
     jobs: dict[str, str]
     upstream: str = ""
+    own_state: str = field(init=False)
+    cause: str | None = None
+
+    def __post_init__(self):
+        self.own_state = self.state
 
     @property
     def progress(self):
@@ -357,10 +362,26 @@ def observed_jobs(task):
     return counts, incomplete
 
 
+def inherits_problem(row, affected_producers):
+    """Local workers can report every job waiting on a failed producer as failed."""
+    if row.own_state not in ATTENTION:
+        return True
+    if row.own_state == "blocked" or row.jobs["gwflow_prepare"] not in ("failed", "canceled"):
+        # A planner blocker or a failure after successful preparation is independent.
+        return False
+    preparation = row.task.submissions["gwflow_prepare"]
+    waiting = (preparation.intent or {}).get("waiting_for_completions", {})
+    return not affected_producers.isdisjoint(waiting)
+
+
 def explain_dependency(row, problems, hints):
     """Keep the original cause across nested Tasks and canceled dependents."""
     task = row.task
-    causes = [problems[name] for name in producer_names(task.structure) if name in problems]
+    affected = {name: problems[name] for name in producer_names(task.structure) if name in problems}
+    causes = list(affected.values())
+    if causes and inherits_problem(row, affected.keys()):
+        upstream = min(causes, key=lambda item: ATTENTION.index(item.state))
+        row.cause = upstream.cause or upstream.task.name
     if row.state in ATTENTION:
         causes.append(row)
     cause = min(causes, key=lambda item: ATTENTION.index(item.state), default=None)

@@ -33,7 +33,7 @@ from gwflow.browser.widgets import (
 )
 from gwflow.display.progress import progress_display
 from gwflow.reports.task_status import (
-    ACTIVE, GroupSummary, StatusTree, ancestor_context, bracket_children, group_progress, show_group_jobs,
+    ACTIVE, ATTENTION, GroupSummary, StatusTree, ancestor_context, bracket_children, group_progress, show_group_jobs,
 )
 
 if TYPE_CHECKING:
@@ -94,6 +94,7 @@ class TaskItem:
     job: dict | None = None
     group: GroupSummary | None = None
     group_prefix: str = ""
+    problems: str = ""
 
     @property
     def identifier(self):
@@ -103,12 +104,16 @@ class TaskItem:
         if self.job:
             prompt = JobPrompt(self.job, columns, self.label)
         elif self.group:
-            prompt = TreeGroupPrompt(self.group, columns, self.group_prefix)
+            prompt = TreeGroupPrompt(self.group, columns, self.group_prefix, detail=self.problems)
         elif self.task is None:
             prompt = Text(self.label + " (context)", style="dim")
+            if self.problems:
+                prompt.append("\n  " + self.problems)
         else:
             counts = progress[self.name]
             row = dict(self.task, completed=counts.completed, total=counts.total)
+            if self.problems:
+                row["detail"] = self.problems
             prompt = TaskPrompt(row, columns, self.label)
         return Option(prompt, id=self.identifier)
 
@@ -214,9 +219,38 @@ class TasksView(BrowserView):
                              else JobView(task, job, [*breadcrumb, job["local"]]))
 
 
+class TreeProblems:
+    def __init__(self, tasks, hierarchy):
+        self.counts = {}
+        self.origins = set()
+        for task in tasks:
+            state = task.get("own_state", task["state"])
+            if task.get("cause"):
+                if task["composite"]:
+                    continue
+                state = "blocked"
+            elif state in ATTENTION:
+                self.origins.add(task["name"])
+            if state in ATTENTION:
+                for parent in hierarchy.path_to_root(hierarchy.parents[task["name"]]):
+                    self.counts.setdefault(parent, Counter())[state] += 1
+
+    def summary(self, name, task, expanded):
+        counts = self.counts.get(name)
+        if not counts:
+            return ""
+        parts = []
+        if task and name in self.origins:
+            parts.append("Own lifecycle: " + task.get("own_state", task["state"]))
+        if not expanded:
+            states = ("failed", "blocked", "canceled")
+            parts.append("Descendants: " + ", ".join(f"{counts[s]} {s}" for s in states if counts[s]))
+        return "; ".join(parts)
+
+
 class TreeView(TasksView):
     show_full_name_in_details = True
-    BINDINGS = [Binding(key, f"branch('{key}')", show=False) for key in ("right", "left", "space", "e", "c")]
+    BINDINGS = [Binding(key, f"branch('{key}')", show=False) for key in ("right", "left", "space", "e", "c", "p")]
 
     def __init__(self, *, show_jobs):
         super().__init__(show_jobs=show_jobs)
@@ -289,6 +323,8 @@ class TreeView(TasksView):
         self.hierarchy = StatusTree(states, self.snapshot["progress"], tasks,
                                     groups=self.snapshot.get("groups", ()),
                                     sibling_dependencies=self.snapshot.get("sibling_dependencies", {}))
+        self.problems = TreeProblems(self.snapshot["tasks"], self.hierarchy)
+        self.last_problem = None
         if self.tasks is None:
             matches = (task["name"] for task in self.snapshot["tasks"] if self.show_jobs or task.get("explicit_match"))
             self.open_branches = self.hierarchy.ancestors(matches)
@@ -308,10 +344,20 @@ class TreeView(TasksView):
             browser.navigation_notice = f"Item no longer available: {label}; returned to {parent}."
         self.filters = filters
         self.tasks = tasks
+        if filters and self.problems.origins.difference(tasks):
+            states, query = filters
+            if states and query:
+                return "Problems hidden. Empty / and f c Enter"
+            if states:
+                return "Problems hidden. Clear with f c Enter"
+            return "Problems hidden. Clear / search"
+        if any(task.get("cause") and task["cause"] not in states for task in tasks.values()):
+            return "Origin outside selection"
 
     def footer(self):
         logs = [('l', 'Logs')] if self.show_jobs else []
-        return self.shortcut_bar(('Enter', 'Open'), ('←→', 'Branches'), ('↑↓/jk', 'Select'), ('Space', 'Toggle'),
+        return self.shortcut_bar(('Enter', 'Open'), ('←→', 'Branches'), ('↑↓/jk', 'Select'), ('p', 'Problems'),
+                                 ('Space', 'Toggle'),
                                  *logs, ('e', 'Expand all'), ('c', 'Collapse all'), ('/', 'Search'), ('f', 'Filter'),
                                  ('r', 'Refresh'), ('g', 'Groups'))
 
@@ -321,10 +367,12 @@ class TreeView(TasksView):
                 task = tasks.get(name)
                 marker = ("▾ " if name in self.open_branches else "▸ ") if self.hierarchy.children[name] else "  "
                 group = self.hierarchy.groups.get(name)
+                problems = self.problems.summary(name, task, name in self.open_branches)
                 if group:
-                    yield TaskItem(name, group.label, None, group=group, group_prefix=indent + marker + "[group] ")
+                    yield TaskItem(name, group.label, None, group=group, group_prefix=indent + marker + "[group] ",
+                                   problems=problems)
                 else:
-                    yield TaskItem(name, indent + marker + name.rpartition("/")[2], task)
+                    yield TaskItem(name, indent + marker + name.rpartition("/")[2], task, problems=problems)
                 jobs = task["jobs"] if self.show_jobs and task else ()
                 rows = [TaskItem(name, indent + "    " + job["local"], task, job) for job in jobs]
                 subtree = branch(name, indent + "  ") if name in self.open_branches else ()
@@ -343,7 +391,12 @@ class TreeView(TasksView):
         item = self.items[listing.highlighted]
         name = item.name
         children = self.hierarchy.children[name]
-        if key == "e":
+        if key == "p":
+            origins = self.problems.origins.intersection(self.tasks or ())
+            if not origins:
+                return
+            self.open_branches.update(self.hierarchy.ancestors(origins))
+        elif key == "e":
             self.open_branches.update(parent for parent, names in self.hierarchy.children.items() if parent and names)
         elif key == "c":
             self.open_branches.clear()
@@ -368,6 +421,15 @@ class TreeView(TasksView):
         options, columns = self.task_options(self.tasks)
         self.query_one(".list-columns", Static).update(columns)
         listing.set_options(options)
+        if key == "p":
+            positions = [i for i, row in enumerate(self.items)
+                         if not row.job and row.task and row.name in self.problems.origins]
+            index = 0
+            if not item.job and item.name == self.last_problem:
+                index = (positions.index(listing.get_option_index(item.identifier)) + 1) % len(positions)
+            listing.highlighted = positions[index]
+            self.last_problem = self.items[positions[index]].name
+            return
         focus = item.identifier if item.name == name else task_id(name)
         listing.highlighted = listing.get_option_index(focus)
 

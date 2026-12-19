@@ -35,6 +35,170 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
                             'gwf.task(Sort("a.txt"), alias="Sample", key="A")\n'
                             'gwf.task(Baskets("a.txt", "b.txt"), alias="Baskets", key="east")\n')
 
+    def fail_first_sort(self, selection):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().replace(
+            "LC_ALL=C sort {source}", "grep -q banana {source} && LC_ALL=C sort {source}"))
+        self.cli("run", selection)
+        self.settle()
+
+    async def test_collapsed_market_counts_one_failure_across_inheriting_composites(self):
+        self.fail_first_sort("Market")
+        result = self.cli_result("status", "--json", "--details", "Market")
+        market, = consume(result.stdout, details=True, exit_code=0)["tasks"]
+        self.assertEqual(set(market), {"name", "state", "attempt_id", "next_action", "progress", "jobs", "reason"})
+        self.assertEqual((market["state"], market["progress"]["total"]), ("failed", 2))
+        self.assertIn("Market/Baskets/A failed", market["reason"]["message"])
+        output = self.cli("status", "--plain", "--tree")
+        for task in ("Market/Baskets", "Market/Count"):
+            self.assertRegex(output, task + r"\s+failed.*Task Market/Baskets/A failed")
+        app = self.browser(tree=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            tree = await self.shown(app, pilot, "▸ Market")
+            self.assertIn("Descendants: 1 failed, 1 blocked", tree)
+            await pilot.press("right")
+            tree = visible_text(app)
+            self.assertRegex(tree, r"▸ Baskets.*failed[\s\S]*Descendants: 1 failed")
+            self.assertIn("Count", tree)
+            await pilot.press("c", "p")
+            self.assertIn("▾ Baskets", visible_text(app))
+            await pilot.press("enter")
+            self.assertIn("Tasks > Market/Baskets/A", visible_text(app))
+            await pilot.press("escape", "p", "enter")
+            self.assertIn("Tasks > Market/Baskets/A", visible_text(app))
+
+    async def test_problem_cycle_includes_an_independently_blocked_count(self):
+        self.fail_first_sort("Market/Baskets/A")
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().replace(
+            'outputs=["counts"]', 'outputs=["counts"], image="missing.sif", stage_as={"one": first, "two": second}'))
+        self.enterContext(patch.dict(os.environ, self.inject(record_status=True)))
+        app = StatusBrowser((["--file", str(workflow), "--backend", "recovery_fixture"], ()), tree=True)
+        self.addCleanup(app.close_inspection)
+        async with app.run_test(size=(80, 24)) as pilot:
+            tree = await self.shown(app, pilot, "▸ Market")
+            self.assertIn("Descendants: 1 failed, 1 blocked", tree)
+            self.assertIn("p Problems", tree)
+            record = self.work / "backend-observations.jsonl"
+            captured = record.read_bytes()
+            self.assertTrue(captured)
+            for name in ("Market/Baskets/A", "Market/Count", "Market/Baskets/A"):
+                await pilot.press("p", "enter")
+                self.assertIn(f"Tasks > {name}", visible_text(app))
+                await pilot.press("escape")
+            self.assertEqual(record.read_bytes(), captured)
+
+    async def test_parent_completion_failure_remains_a_problem_when_child_becomes_blocked(self):
+        self.run_complete("Market/Baskets/A")
+        shutil.copy(FIXTURES / "job_fault.py", self.work)
+        (self.work / "job-fault.json").write_text(json.dumps({"crash_before_completion": True}))
+        env = self.inject(job_fault="child_6_Market_7_Baskets__gwflow_complete")
+        self.cli("-b", "recovery_fixture", "run", "Market/Baskets", env=env)
+        self.settle()
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().replace(
+            'outputs=["sorted"]', 'outputs=["sorted"], image="missing.sif" if source == "a.txt" else None'))
+        result = self.cli_result("status", "--json", "--details", "Market/Baskets")
+        parent, = consume(result.stdout, details=True, exit_code=0)["tasks"]
+        self.assertEqual(parent["state"], "blocked")
+        self.assertEqual([job["state"] for job in parent["jobs"]], ["completed", "failed"])
+        app = self.browser(tree=True)
+        async with app.run_test(size=(100, 30)) as pilot:
+            tree = await self.shown(app, pilot, "▸ Market")
+            self.assertIn("Descendants: 1 failed, 2 blocked", tree)
+            await pilot.press("right")
+            self.assertIn("Own lifecycle: failed", visible_text(app))
+            await pilot.press("c")
+            for name in ("Market/Baskets", "Market/Baskets/A"):
+                await pilot.press("p", "enter")
+                self.assertIn(f"Tasks > {name}\n", visible_text(app))
+                await pilot.press("escape")
+            await pilot.press("slash", *"s/a", "enter", "p")
+            tree = visible_text(app)
+            self.assertIn("Baskets (context)", tree)
+            self.assertIn("Problems hidden. Clear / search", tree)
+            self.assertNotIn("Own lifecycle", tree)
+            await pilot.press("enter")
+            self.assertIn("Tasks > Market/Baskets/A", visible_text(app))
+
+    async def test_problem_navigation_explains_hidden_origins_and_respects_both_filters(self):
+        self.fail_first_sort("Market/Baskets/A")
+        app = self.browser(tree=True, statuses=("reusable",))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "Showing 0 of 5 selected Tasks")
+            await pilot.press("p")
+            self.assertIn("Problems hidden. Clear with f c Enter", visible_text(app))
+            await pilot.press("f", "c", "enter", "slash", *"count", "enter", "p")
+            tree = visible_text(app)
+            self.assertIn("Problems hidden. Clear / search", tree)
+            self.assertIn("Showing 1 of 5 selected Tasks", tree)
+            self.assertNotIn("▾ Baskets", tree)
+            await pilot.press("slash", "ctrl+shift+a", "backspace", "enter", "p")
+            self.assertNotIn("Problems hidden", visible_text(app))
+            await pilot.resize_terminal(40, 12)
+            await pilot.pause()
+            self.assertRegex(visible_text(app), r"(?m)^ +A\b.*\n +✗ failed +1/3")
+            await pilot.press("enter")
+            self.assertIn("Tasks > Market/Baskets/A", visible_text(app))
+
+    async def test_problem_key_does_not_visit_a_producer_outside_the_selection(self):
+        self.fail_first_sort("Market/Baskets/A")
+        app = self.browser(tree=True, selectors=("Market/Count",))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "Showing 1 of 1 selected Tasks")
+            await pilot.press("p")
+            tree = visible_text(app)
+            self.assertIn("Task Market/Baskets/A failed", tree)
+            self.assertIn("Origin outside selection", tree)
+            self.assertNotIn("Problems hidden", tree)
+            self.assertNotIn("▾ Baskets", tree)
+            await pilot.press("enter")
+            self.assertIn("Tasks > Market/Count", visible_text(app))
+
+    async def test_problem_key_from_job_in_selected_subtree_counts_only_selected_descendants(self):
+        self.fail_first_sort("Market")
+        app = self.browser(tree=True, details=True, selectors=("Market/Baskets", "*/A"))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "Showing 3 of 3 selected Tasks")
+            await pilot.press("c")
+            tree = visible_text(app)
+            self.assertIn("▸ Market (context)", tree)
+            self.assertIn("Descendants: 1 failed", tree)
+            self.assertNotIn("blocked", tree)
+            await pilot.press("e", "end", "p", "enter")
+            self.assertIn("Tasks > Market/Baskets/A", visible_text(app))
+
+    async def test_problem_key_reveals_both_sibling_groups_and_cycles_within_a_search(self):
+        self.repeated_baskets()
+        west, east = "Baskets__west/Sort__A", "Baskets__east/Sort__B"
+        self.run_complete(west, east)
+        env = self.inject(job_states={
+            "child_13_Baskets__west_7_Sort__A__gwflow_complete": "CANCELLED",
+            "child_13_Baskets__east_7_Sort__B__gwflow_complete": "FAILED",
+        })
+        result = self.cli_result("-b", "recovery_fixture", "status", "--json", west, east, env=env)
+        rows = consume(result.stdout, details=False, exit_code=0)["tasks"]
+        self.assertEqual({row["name"]: row["state"] for row in rows}, {west: "canceled", east: "failed"})
+        self.enterContext(patch.dict(os.environ, env))
+        app = StatusBrowser((["--file", str(self.work / "workflow.py"), "--backend", "recovery_fixture"], ()),
+                            tree=True)
+        self.addCleanup(app.close_inspection)
+        async with app.run_test(size=(110, 36)) as pilot:
+            tree = await self.shown(app, pilot, "▸ [group] Baskets")
+            self.assertIn("Descendants: 1 failed, 1 canceled", tree)
+            await pilot.press("p")
+            self.assertEqual(visible_text(app).count("▾ [group] Sort"), 2)
+            await pilot.press("enter")
+            self.assertIn(f"Tasks > {west}", visible_text(app))
+            await pilot.press("escape", "p", "enter")
+            self.assertIn(f"Tasks > {east}", visible_text(app))
+            await pilot.press("escape", "slash", *"west", "enter", "c")
+            tree = visible_text(app)
+            self.assertIn("Descendants: 1 failed, 1 canceled", tree)
+            self.assertIn("Problems hidden. Clear / search", tree)
+            await pilot.press("p", "p", "enter")
+            self.assertIn(f"Tasks > {west}", visible_text(app))
+
     def test_static_tree_groups_selected_siblings_before_filtering(self):
         self.repeated_baskets()
         self.run_complete("Baskets__west")
