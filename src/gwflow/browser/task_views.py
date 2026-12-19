@@ -19,6 +19,7 @@ from gwflow.browser.task_reason import TaskReason
 from gwflow.browser.widgets import (
     Breadcrumb,
     BrowserView,
+    ContextPrompt,
     GroupPrompt,
     JobColumns,
     JobPrompt,
@@ -26,6 +27,7 @@ from gwflow.browser.widgets import (
     ProgressColumns,
     TaskPrompt,
     TreeGroupPrompt,
+    TreePrefix,
     VimScroll,
     job_state_text,
     state_text,
@@ -93,7 +95,7 @@ class TaskItem:
     task: dict | None
     job: dict | None = None
     group: GroupSummary | None = None
-    group_prefix: str = ""
+    prefix: TreePrefix = TreePrefix()
     problems: str = ""
 
     @property
@@ -107,17 +109,15 @@ class TaskItem:
 
     def option(self, columns, progress):
         if self.job:
-            prompt = JobPrompt(self.job, columns, self.label)
+            prompt = JobPrompt(self.job, columns, self.label, prefix=self.prefix)
         elif self.group:
-            prompt = TreeGroupPrompt(self.group, columns, self.group_prefix, detail=self.problems)
+            prompt = TreeGroupPrompt(self.group, columns, self.prefix, detail=self.problems)
         elif self.task is None:
-            prompt = Text(self.label + " (context)", style="dim")
-            if self.problems:
-                prompt.append("\n  " + self.problems)
+            prompt = ContextPrompt(self.label, self.prefix, self.problems)
         else:
             counts = progress[self.name]
             row = dict(self.task, completed=counts.completed, total=counts.total, detail=self.detail)
-            prompt = TaskPrompt(row, columns, self.label)
+            prompt = TaskPrompt(row, columns, self.label, prefix=self.prefix)
         return Option(prompt, id=self.identifier)
 
 
@@ -168,8 +168,9 @@ class TasksView(BrowserView):
             if item.group:
                 states.append(len(item.group.reuse))
                 progress.append(item.group.jobs)
-        columns = ProgressColumns(max((cell_len(item.group_prefix + item.label) for item in self.items), default=8),
+        columns = ProgressColumns(max((item.prefix.width + cell_len(item.label) for item in self.items), default=8),
                                   max((len(f"{counts.completed}/{counts.total}") for counts in progress), default=3),
+                                  minimum_name_width=max((item.prefix.minimum_name_width for item in self.items), default=12),
                                   progress_label="Progress", state_width=max(states, default=5),
                                   name_label="Instance" if show_keys else "Name",
                                   detail_width=max((cell_len(task_summary(item.detail)) for item in self.items), default=0))
@@ -375,23 +376,24 @@ class TreeView(TasksView):
                                  ('r', 'Refresh'), ('g', 'Groups'))
 
     def task_items(self, tasks, show_keys):
-        def branch(parent, indent):
+        def branch(parent, depth):
             for name in self.hierarchy.children[parent]:
                 task = tasks.get(name)
                 marker = ("▾ " if name in self.open_branches else "▸ ") if self.hierarchy.children[name] else "  "
                 group = self.hierarchy.groups.get(name)
                 problems = self.problems.summary(name, task, name in self.open_branches)
                 if group:
-                    yield TaskItem(name, group.label, None, group=group, group_prefix=indent + marker + "[group] ",
+                    yield TaskItem(name, group.label, None, group=group, prefix=TreePrefix(depth, marker + "[group] "),
                                    problems=problems)
                 else:
-                    yield TaskItem(name, indent + marker + name.rpartition("/")[2], task, problems=problems)
+                    yield TaskItem(name, name.rpartition("/")[2], task, prefix=TreePrefix(depth, marker),
+                                   problems=problems)
                 jobs = task["jobs"] if self.show_jobs and task else ()
-                rows = [TaskItem(name, indent + "    " + job["local"], task, job) for job in jobs]
-                subtree = branch(name, indent + "  ") if name in self.open_branches else ()
+                rows = [TaskItem(name, job["local"], task, job, prefix=TreePrefix(depth + 1, "  ")) for job in jobs]
+                subtree = branch(name, depth + 1) if name in self.open_branches else ()
                 yield from bracket_children(rows, subtree)
 
-        yield from branch("", "")
+        yield from branch("", 0)
 
     def on_option_list_option_selected(self, event):
         if self.items[event.option_index].group:

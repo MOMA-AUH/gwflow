@@ -10,13 +10,43 @@ import xml.etree.ElementTree as ET
 
 from textual.widgets import OptionList
 
-from fixtures.browser_workload import CapturedBrowser, captured_snapshot
+from fixtures.browser_workload import CapturedBrowser, captured_snapshot, captured_tree_snapshot
 from gwflow.browser.job_details import LogField, ValueField
 from gwflow.display.diagnostics import error_message
 from test_browser_interaction import visible_text
 
 
 class BrowserWorkloadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_collapsed_tree_keeps_progress_and_problems_for_thousands_of_descendants(self):
+        app = CapturedBrowser(tree=True, snapshot_factory=captured_tree_snapshot, status_interval=60)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            tree = visible_text(app)
+            self.assertRegex(tree, r"▸ Market\s+6146/6150.*failed")
+            self.assertIn("Descendants: 1 failed", tree)
+            self.assertNotIn("[group]", tree)
+            await pilot.press("right", "right", "right", "right", "right", "right")
+            for size in ((40, 12), (80, 24), (120, 40)):
+                with self.subTest(size=size):
+                    await pilot.resize_terminal(*size)
+                    await pilot.pause()
+                    tree = visible_text(app)
+                    self.assertRegex(tree, r"(?:…3 | {6})▸ \[group\] Sort")
+                    self.assertIn("1023/1024 reusable", tree)
+                    self.assertIn("3070/3072", tree)
+                    self.assertIn("Descendants: 1 failed", tree)
+                    self.assertNotIn("sample_0000", tree)
+                    await pilot.press("left", "space")
+                    tree = visible_text(app)
+                    self.assertRegex(tree, r"▸ Baskets__west")
+                    self.assertIn("3071/3074", tree)
+                    self.assertIn("Descendants: 1 failed", tree)
+                    await pilot.press("right", "right")
+            await pilot.press("c")
+            self.assertIn("▸ Market", visible_text(app))
+            self.assertEqual(app.acquisitions, 1)
+            await pilot.press("q")
+
     async def test_subtree_progress_weights_jobs_and_explains_unknown_contributions(self):
         unknown = False
 
