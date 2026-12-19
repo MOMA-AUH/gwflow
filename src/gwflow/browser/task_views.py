@@ -1,6 +1,6 @@
 """Browse groups, Tasks and their current jobs."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -100,6 +100,11 @@ class TaskItem:
     def identifier(self):
         return "job:" + self.job["name"] if self.job else task_id(self.name)
 
+    @property
+    def detail(self):
+        diagnostics = self.task["detail"] if self.task and not self.job else ""
+        return "\n".join(filter(None, (self.problems, diagnostics)))
+
     def option(self, columns, progress):
         if self.job:
             prompt = JobPrompt(self.job, columns, self.label)
@@ -111,9 +116,7 @@ class TaskItem:
                 prompt.append("\n  " + self.problems)
         else:
             counts = progress[self.name]
-            row = dict(self.task, completed=counts.completed, total=counts.total)
-            if self.problems:
-                row["detail"] = self.problems
+            row = dict(self.task, completed=counts.completed, total=counts.total, detail=self.detail)
             prompt = TaskPrompt(row, columns, self.label)
         return Option(prompt, id=self.identifier)
 
@@ -169,7 +172,7 @@ class TasksView(BrowserView):
                                   max((len(f"{counts.completed}/{counts.total}") for counts in progress), default=3),
                                   progress_label="Progress", state_width=max(states, default=5),
                                   name_label="Instance" if show_keys else "Name",
-                                  detail_width=max((cell_len(task_summary(task['detail'])) for task in visible), default=0))
+                                  detail_width=max((cell_len(task_summary(item.detail)) for item in self.items), default=0))
         options = [item.option(columns, self.snapshot["progress"]) for item in self.items]
         return options, columns
 
@@ -220,8 +223,11 @@ class TasksView(BrowserView):
 
 
 class TreeProblems:
+    """Count selected descendants before filtering, keeping origins for navigation."""
+
     def __init__(self, tasks, hierarchy):
-        self.counts = {}
+        self.counts = defaultdict(Counter)
+        self.affected = set()
         self.origins = set()
         for task in tasks:
             state = task.get("own_state", task["state"])
@@ -232,8 +238,9 @@ class TreeProblems:
             elif state in ATTENTION:
                 self.origins.add(task["name"])
             if state in ATTENTION:
+                self.affected.add(task["name"])
                 for parent in hierarchy.path_to_root(hierarchy.parents[task["name"]]):
-                    self.counts.setdefault(parent, Counter())[state] += 1
+                    self.counts[parent][state] += 1
 
     def summary(self, name, task, expanded):
         counts = self.counts.get(name)
@@ -246,6 +253,12 @@ class TreeProblems:
             states = ("failed", "blocked", "canceled")
             parts.append("Descendants: " + ", ".join(f"{counts[s]} {s}" for s in states if counts[s]))
         return "; ".join(parts)
+
+    def next_origin(self, items, previous):
+        names = [item.name for item in items if item.task and not item.job and item.name in self.origins]
+        if previous in names:
+            return names[(names.index(previous) + 1) % len(names)]
+        return names[0]
 
 
 class TreeView(TasksView):
@@ -318,9 +331,9 @@ class TreeView(TasksView):
             # match has simply moved into a newly formed group.
             collapsed = {name for name, children in self.hierarchy.children.items()
                          if children and name not in self.open_branches}
-        states = {task["name"]: task["state"] for task in self.snapshot["tasks"]}
+        selected_states = {task["name"]: task["state"] for task in self.snapshot["tasks"]}
         old_groups = self.hierarchy.groups if self.tasks is not None else {}
-        self.hierarchy = StatusTree(states, self.snapshot["progress"], tasks,
+        self.hierarchy = StatusTree(selected_states, self.snapshot["progress"], tasks,
                                     groups=self.snapshot.get("groups", ()),
                                     sibling_dependencies=self.snapshot.get("sibling_dependencies", {}))
         self.problems = TreeProblems(self.snapshot["tasks"], self.hierarchy)
@@ -344,14 +357,14 @@ class TreeView(TasksView):
             browser.navigation_notice = f"Item no longer available: {label}; returned to {parent}."
         self.filters = filters
         self.tasks = tasks
-        if filters and self.problems.origins.difference(tasks):
-            states, query = filters
-            if states and query:
+        if filters and self.problems.affected.difference(tasks):
+            filter_states, query = filters
+            if filter_states and query:
                 return "Problems hidden. Empty / and f c Enter"
-            if states:
+            if filter_states:
                 return "Problems hidden. Clear with f c Enter"
             return "Problems hidden. Clear / search"
-        if any(task.get("cause") and task["cause"] not in states for task in tasks.values()):
+        if any(task.get("cause") and task["cause"] not in selected_states for task in tasks.values()):
             return "Origin outside selection"
 
     def footer(self):
@@ -422,13 +435,9 @@ class TreeView(TasksView):
         self.query_one(".list-columns", Static).update(columns)
         listing.set_options(options)
         if key == "p":
-            positions = [i for i, row in enumerate(self.items)
-                         if not row.job and row.task and row.name in self.problems.origins]
-            index = 0
-            if not item.job and item.name == self.last_problem:
-                index = (positions.index(listing.get_option_index(item.identifier)) + 1) % len(positions)
-            listing.highlighted = positions[index]
-            self.last_problem = self.items[positions[index]].name
+            previous = name if not item.job and name == self.last_problem else None
+            self.last_problem = self.problems.next_origin(self.items, previous)
+            listing.highlighted = listing.get_option_index(task_id(self.last_problem))
             return
         focus = item.identifier if item.name == name else task_id(name)
         listing.highlighted = listing.get_option_index(focus)

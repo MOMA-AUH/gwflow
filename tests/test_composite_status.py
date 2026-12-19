@@ -35,6 +35,13 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
                             'gwf.task(Sort("a.txt"), alias="Sample", key="A")\n'
                             'gwf.task(Baskets("a.txt", "b.txt"), alias="Baskets", key="east")\n')
 
+    def recovery_tree(self, env):
+        self.enterContext(patch.dict(os.environ, env))
+        workflow = self.work / "workflow.py"
+        app = StatusBrowser((["--file", str(workflow), "--backend", "recovery_fixture"], ()), tree=True)
+        self.addCleanup(app.close_inspection)
+        return app
+
     def fail_first_sort(self, selection):
         workflow = self.work / "workflow.py"
         workflow.write_text(workflow.read_text().replace(
@@ -56,6 +63,8 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
         async with app.run_test(size=(80, 24)) as pilot:
             tree = await self.shown(app, pilot, "▸ Market")
             self.assertIn("Descendants: 1 failed, 1 blocked", tree)
+            self.assertIn("Task Market/Baskets/A failed", tree)
+            self.assertIn("retry available", tree)
             await pilot.press("right")
             tree = visible_text(app)
             self.assertRegex(tree, r"▸ Baskets.*failed[\s\S]*Descendants: 1 failed")
@@ -72,9 +81,7 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
         workflow = self.work / "workflow.py"
         workflow.write_text(workflow.read_text().replace(
             'outputs=["counts"]', 'outputs=["counts"], image="missing.sif", stage_as={"one": first, "two": second}'))
-        self.enterContext(patch.dict(os.environ, self.inject(record_status=True)))
-        app = StatusBrowser((["--file", str(workflow), "--backend", "recovery_fixture"], ()), tree=True)
-        self.addCleanup(app.close_inspection)
+        app = self.recovery_tree(self.inject(record_status=True))
         async with app.run_test(size=(80, 24)) as pilot:
             tree = await self.shown(app, pilot, "▸ Market")
             self.assertIn("Descendants: 1 failed, 1 blocked", tree)
@@ -88,11 +95,10 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
                 await pilot.press("escape")
             self.assertEqual(record.read_bytes(), captured)
 
-    async def test_parent_completion_failure_remains_a_problem_when_child_becomes_blocked(self):
-        self.run_complete("Market/Baskets/A")
+    def fail_baskets_then_block_a(self, job, **options):
         shutil.copy(FIXTURES / "job_fault.py", self.work)
-        (self.work / "job-fault.json").write_text(json.dumps({"crash_before_completion": True}))
-        env = self.inject(job_fault="child_6_Market_7_Baskets__gwflow_complete")
+        (self.work / "job-fault.json").write_text(json.dumps(options))
+        env = self.inject(job_fault="child_6_Market_7_Baskets__" + job)
         self.cli("-b", "recovery_fixture", "run", "Market/Baskets", env=env)
         self.settle()
         workflow = self.work / "workflow.py"
@@ -100,6 +106,11 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
             'outputs=["sorted"]', 'outputs=["sorted"], image="missing.sif" if source == "a.txt" else None'))
         result = self.cli_result("status", "--json", "--details", "Market/Baskets")
         parent, = consume(result.stdout, details=True, exit_code=0)["tasks"]
+        return parent
+
+    async def test_parent_completion_failure_remains_a_problem_when_child_becomes_blocked(self):
+        self.run_complete("Market/Baskets/A")
+        parent = self.fail_baskets_then_block_a("gwflow_complete", crash_before_completion=True)
         self.assertEqual(parent["state"], "blocked")
         self.assertEqual([job["state"] for job in parent["jobs"]], ["completed", "failed"])
         app = self.browser(tree=True)
@@ -128,7 +139,11 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
             await self.shown(app, pilot, "Showing 0 of 5 selected Tasks")
             await pilot.press("p")
             self.assertIn("Problems hidden. Clear with f c Enter", visible_text(app))
-            await pilot.press("f", "c", "enter", "slash", *"count", "enter", "p")
+            await pilot.press("f", "c", "enter", "slash", *"baskets", "enter", "c")
+            tree = visible_text(app)
+            self.assertIn("Descendants: 1 failed, 1 blocked", tree)
+            self.assertIn("Problems hidden. Clear / search", tree)
+            await pilot.press("slash", "ctrl+shift+a", *"count", "enter", "p")
             tree = visible_text(app)
             self.assertIn("Problems hidden. Clear / search", tree)
             self.assertIn("Showing 1 of 5 selected Tasks", tree)
@@ -141,11 +156,23 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
             await pilot.press("enter")
             self.assertIn("Tasks > Market/Baskets/A", visible_text(app))
 
+    async def test_preparation_failure_survives_a_later_problem_in_a_finished_producer(self):
+        parent = self.fail_baskets_then_block_a("gwflow_prepare", crash_before_baseline=True)
+        self.assertEqual(parent["jobs"][0]["state"], "failed")
+        app = self.browser(tree=True)
+        async with app.run_test(size=(100, 30)) as pilot:
+            tree = await self.shown(app, pilot, "▸ Market")
+            self.assertIn("Descendants: 1 failed, 2 blocked", tree)
+            await pilot.press("p", "enter")
+            self.assertIn("Tasks > Market/Baskets\n", visible_text(app))
+
     async def test_problem_key_does_not_visit_a_producer_outside_the_selection(self):
         self.fail_first_sort("Market/Baskets/A")
-        app = self.browser(tree=True, selectors=("Market/Count",))
+        app = self.browser(tree=True, selectors=("Market/Count",), statuses=("failed",))
         async with app.run_test(size=(80, 24)) as pilot:
-            await self.shown(app, pilot, "Showing 1 of 1 selected Tasks")
+            tree = await self.shown(app, pilot, "Showing 0 of 1 selected Tasks")
+            self.assertIn("Problems hidden. Clear with f c Enter", tree)
+            await pilot.press("f", "c", "enter")
             await pilot.press("p")
             tree = visible_text(app)
             self.assertIn("Task Market/Baskets/A failed", tree)
@@ -154,6 +181,24 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("▾ Baskets", tree)
             await pilot.press("enter")
             self.assertIn("Tasks > Market/Count", visible_text(app))
+
+    async def test_explicit_ordinary_tree_skips_readers_waiting_on_the_failed_sort(self):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().split("gwf = Workflow()")[0] +
+                            'gwf = Workflow()\n'
+                            'a = gwf.task(Sort("a.txt"), alias="A")\n'
+                            'gwf.task(Count(a.outputs["fruit"], "b.txt"))\n')
+        self.fail_first_sort("Count")
+        app = self.browser(tree=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "Showing 2 of 2 selected Tasks")
+            await pilot.press("end", "p", "p", "enter")
+            self.assertIn("Tasks > A\n", visible_text(app))
+        app = self.browser(tree=True, selectors=("Count",))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "Showing 1 of 1 selected Tasks")
+            await pilot.press("p")
+            self.assertIn("Origin outside selection", visible_text(app))
 
     async def test_problem_key_from_job_in_selected_subtree_counts_only_selected_descendants(self):
         self.fail_first_sort("Market")
@@ -179,10 +224,7 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
         result = self.cli_result("-b", "recovery_fixture", "status", "--json", west, east, env=env)
         rows = consume(result.stdout, details=False, exit_code=0)["tasks"]
         self.assertEqual({row["name"]: row["state"] for row in rows}, {west: "canceled", east: "failed"})
-        self.enterContext(patch.dict(os.environ, env))
-        app = StatusBrowser((["--file", str(self.work / "workflow.py"), "--backend", "recovery_fixture"], ()),
-                            tree=True)
-        self.addCleanup(app.close_inspection)
+        app = self.recovery_tree(env)
         async with app.run_test(size=(110, 36)) as pilot:
             tree = await self.shown(app, pilot, "▸ [group] Baskets")
             self.assertIn("Descendants: 1 failed, 1 canceled", tree)
@@ -250,9 +292,7 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
         imports = self.work / "workflow-imports"
         workflow.write_text(workflow.read_text() +
                             f"\nwith open({str(imports)!r}, 'a') as stream: stream.write('import\\n')\n")
-        self.enterContext(patch.dict(os.environ, self.inject(record_status=True)))
-        app = StatusBrowser((["--file", str(workflow), "--backend", "recovery_fixture"], ()), tree=True)
-        self.addCleanup(app.close_inspection)
+        app = self.recovery_tree(self.inject(record_status=True))
         async with app.run_test(size=(80, 24)) as pilot:
             await self.shown(app, pilot, "selected Tasks")
             record = self.work / "backend-observations.jsonl"

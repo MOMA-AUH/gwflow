@@ -75,7 +75,8 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
     and state filters (f or --status) reveal matching paths. Clear both to
     restore the previous expansion. Press r to refresh the snapshot.
     Use Right and Left to explore, Space to toggle a branch, e to expand all,
-    and c to collapse all. Enter opens details and Esc returns. Add --details
+    and c to collapse all. Press p to reveal and cycle through originating
+    problems within the filters. Enter opens details and Esc returns. Add --details
     to expand branches and show preparation before children and completion
     after them. With --grouped, --details opens expanded Task rows as usual.
 
