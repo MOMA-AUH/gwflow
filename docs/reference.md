@@ -809,6 +809,14 @@ selected membership and totals. If a reader must appear between two instances,
 the tree shows the conflicting instances directly to keep producers before
 readers. For example, `Sort__A` can feed `Check`, which feeds `Sort__B`.
 
+In the tree, `/` searches Qualified Task names and `f` edits the state filter.
+Both open the paths to matching Tasks, keep their ancestors as context and
+hide unrelated branches. For example, searching for `/Inner/Left` reveals
+Left beneath Pair and Inner. Clear the search and state filter to restore
+the previous expansion and position. Press `r` to refresh while keeping
+the filters, expanded branches, highlighted row and scroll position where
+possible.
+
 `--tree --details` opens all branches with preparation before children and
 Completion after them. Ordinary computation jobs appear between their own
 preparation and completion jobs. Collapsing a branch hides its descendants

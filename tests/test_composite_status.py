@@ -1,10 +1,13 @@
 """Composite status through the installed CLI and local workers."""
 
 import json
+import os
 import re
 import shutil
 import unittest
+from unittest.mock import patch
 
+from gwflow.browser.app import StatusBrowser
 import test_browser_interaction
 import test_managed_recovery
 from fixtures.status_consumer_v1 import consume
@@ -56,6 +59,201 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("[group]", singletons)
         self.assertIn("Baskets__east/Sort__A", singletons)
         self.assertIn("Baskets__west/Sort__A", singletons)
+
+    def test_static_filtered_tree_retains_subtree_totals_and_required_notices(self):
+        self.repeated_baskets()
+        self.run_complete("Baskets__west/Sort__A")
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text() + 'gwf.task(Sort("missing"), alias="Broken")\n')
+        pending = self.cli("status", "--tree", "--plain", "--status", "pending", "Baskets__west")
+        self.assertRegex(pending, r"Baskets__west\s+pending\s+3/8")
+        self.assertRegex(pending, r"\[group\] Sort\s+3/6\s+1/2 reusable")
+        self.assertIn("Baskets__west/Sort__B", pending)
+        self.assertNotIn("Sort__A", pending)
+        self.assertNotIn("Workflow notices", pending)
+        output = self.terminal_cli("status", "--tree", "--static", "--status", "reusable",
+                                   width=120, no_color=True).stdout
+        rows, notices = output.split("Workflow notices")
+        self.assertIn("Baskets__west (context)", rows)
+        self.assertRegex(rows, r"\[group\] Baskets\s+3/16.*0/2 reusable")
+        self.assertIn("Baskets__west/Sort__A", rows)
+        self.assertNotIn("Baskets__east", rows)
+        self.assertIn("Broken (outside selection)", notices)
+
+    async def test_search_reveals_nested_match_then_restores_the_original_branch(self):
+        self.run_complete("Market/Baskets/A")
+        workflow = self.work / "workflow.py"
+        imports = self.work / "workflow-imports"
+        workflow.write_text(workflow.read_text() +
+                            f"\nwith open({str(imports)!r}, 'a') as stream: stream.write('import\\n')\n")
+        self.enterContext(patch.dict(os.environ, self.inject(record_status=True)))
+        app = StatusBrowser((["--file", str(workflow), "--backend", "recovery_fixture"], ()), tree=True)
+        self.addCleanup(app.close_inspection)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "selected Tasks")
+            record = self.work / "backend-observations.jsonl"
+            captured = record.read_bytes()
+            self.assertTrue(captured)
+            await pilot.press("right", "end", "slash", *"s/a", "enter")
+            tree = visible_text(app)
+            self.assertIn("Showing 1 of 5 selected Tasks", tree)
+            self.assertIn("▾ Market (context)", tree)
+            self.assertIn("▾ Baskets (context)", tree)
+            self.assertRegex(tree, r"\bA\s+3/3")
+            self.assertNotIn("Count", tree)
+            await pilot.press("f", "space", "enter")
+            self.assertIn("Showing 0 of 5 selected Tasks", visible_text(app))
+            await pilot.press("f", "c", "enter")
+            await pilot.resize_terminal(40, 12)
+            await pilot.press("end")
+            self.assertIn("3/3", visible_text(app))
+            await pilot.resize_terminal(80, 24)
+            await pilot.press("enter")
+            self.assertIn("Market/Baskets/A", visible_text(app))
+            await pilot.press("escape", "slash", "ctrl+shift+a", "backspace", "enter")
+            tree = visible_text(app)
+            self.assertIn("▾ Market", tree)
+            self.assertIn("▸ Baskets", tree)
+            self.assertEqual(tree.count("0/3"), 1)
+            await pilot.press("enter")
+            self.assertIn("Tasks > Market/Count", visible_text(app))
+            await pilot.press("q")
+        self.assertEqual(imports.read_text(), "import\n")
+        self.assertEqual(record.read_bytes(), captured)
+
+    async def test_initial_state_filter_keeps_selected_sibling_totals_and_clears_within_scope(self):
+        self.repeated_baskets()
+        self.run_complete("Baskets__west/Sort__A")
+        app = self.browser(tree=True, selectors=("Baskets__west",), statuses=("pending",))
+        async with app.run_test(size=(80, 24)) as pilot:
+            tree = await self.shown(app, pilot, "Showing 2 of 3 selected Tasks")
+            self.assertRegex(tree, r"▾ Baskets__west\s+3/8")
+            self.assertRegex(tree, r"▾ \[group\] Sort\s+3/6.*1/2 reusable")
+            self.assertIn("Sort__B", tree)
+            self.assertNotIn("Sort__A", tree)
+            await pilot.press("slash", *"sort", "enter", "f", "c", "enter")
+            tree = visible_text(app)
+            self.assertIn("Baskets__west (context)", tree)
+            self.assertIn("Sort__A", tree)
+            self.assertIn("Sort__B", tree)
+            await pilot.press("slash", "ctrl+shift+a", "backspace", "enter")
+            tree = visible_text(app)
+            self.assertIn("Showing 3 of 3 selected Tasks", tree)
+            self.assertIn("▸ Baskets__west", tree)
+            self.assertNotIn("Sort", tree)
+            self.assertNotIn("east", tree)
+            await pilot.press("q")
+
+    async def test_filtered_refresh_preserves_manual_collapse_focus_and_scroll_across_insertions(self):
+        workflow = self.work / "workflow.py"
+        definitions = workflow.read_text().split("gwf = Workflow()")[0]
+        declaration = definitions + 'gwf = Workflow()\n' + ''.join(
+            f'gwf.task(Baskets("a.txt", "b.txt"), key="{i:02d}")\n' for i in range(16))
+        workflow.write_text(declaration)
+        app = self.browser(tree=True, statuses=("pending",))
+        async with app.run_test(size=(80, 18)) as pilot:
+            await self.shown(app, pilot, "Showing 48 of 48 selected Tasks")
+            await pilot.press("slash", *"bask", "enter", "end", "left", "space", "up", "up")
+            tree = visible_text(app)
+            self.assertIn("▸ Baskets__15", tree)
+            self.assertIn("▾ Baskets__14", tree)
+            workflow.write_text(declaration.replace("gwf = Workflow()\n",
+                                'gwf = Workflow()\ngwf.task(Baskets("a.txt", "b.txt"), key="new")\n')
+                                + 'gwf.task(Baskets("a.txt", "b.txt"), key="last")\n')
+            await pilot.press("r")
+            refreshed = await self.shown(app, pilot, "Showing 54 of 54 selected Tasks")
+            self.assertIn("State: pending; Name: bask", refreshed)
+            self.assertIn("▸ Baskets__15", refreshed)
+            self.assertIn("▾ Baskets__14", refreshed)
+            self.assertIn("▾ Baskets__13", refreshed)
+            self.assertNotIn("Baskets__last", refreshed)
+            await pilot.press("enter")
+            self.assertIn("Tasks > Baskets__14/A", visible_text(app))
+            await pilot.press("q")
+
+    async def test_refresh_opens_a_new_group_for_existing_search_matches(self):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().split("gwf = Workflow()")[0] +
+                            'gwf = Workflow()\n'
+                            'gwf.task(Sort("a.txt"), alias="WestCount")\n'
+                            'gwf.task(Baskets("a.txt", "b.txt"), key="west")\n')
+        app = self.browser(tree=True)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await self.shown(app, pilot, "selected Tasks")
+            await pilot.press("slash", *"west", "enter")
+            self.assertIn("▾ Baskets__west", visible_text(app))
+            workflow.write_text(workflow.read_text() + 'gwf.task(Baskets("a.txt", "b.txt"), key="east")\n')
+            await pilot.press("r")
+            tree = await self.shown(app, pilot, "Showing 4 of 7 selected Tasks")
+            self.assertIn("▾ [group] Baskets", tree)
+            self.assertIn("▾ Baskets__west", tree)
+            self.assertNotIn("east", tree)
+            await pilot.press("enter")
+            self.assertIn("Tasks > WestCount", visible_text(app))
+            await pilot.press("q")
+
+    async def test_disappeared_tree_row_returns_to_parent_even_inside_a_new_group(self):
+        workflow = self.work / "workflow.py"
+        original = (workflow.read_text().split("gwf = Workflow()")[0] +
+                    'gwf = Workflow()\n'
+                    'gwf.task(Baskets("a.txt", "b.txt"), key="west")\n'
+                    'gwf.task(Sort("a.txt"), alias="Other")\n')
+        workflow.write_text(original)
+        app = self.browser(tree=True)
+        async with app.run_test(size=(120, 30)) as pilot:
+            await self.shown(app, pilot, "selected Tasks")
+            await pilot.press("right", "right", "down")
+            workflow.write_text(original.replace("alias=name", 'alias="C" if name == "B" else name') +
+                                'gwf.task(Baskets("a.txt", "b.txt"), key="east")\n')
+            await pilot.press("r")
+            tree = await self.shown(app, pilot, "Showing 7 of 7 selected Tasks")
+            self.assertIn("▾ [group] Baskets", tree)
+            self.assertIn("Item no longer available: Baskets__west/B", tree)
+            self.assertIn("returned to Baskets__west", tree)
+            await pilot.press("enter")
+            self.assertIn("Tasks > Baskets__west\n", visible_text(app))
+            await pilot.press("q")
+
+    async def test_failed_refresh_retains_the_filtered_tree_until_a_task_disappears(self):
+        workflow = self.work / "workflow.py"
+        original = workflow.read_text()
+        app = self.browser(tree=True, selectors=("Market/Baskets",))
+        async with app.run_test(size=(120, 30)) as pilot:
+            await self.shown(app, pilot, "selected Tasks")
+            await pilot.press("slash", *"bask", "enter", "end")
+            workflow.write_text(original.replace('gwf.task(Market("a.txt", "b.txt"))', ''))
+            await pilot.press("r")
+            failed = await self.shown(app, pilot, "Refresh failed")
+            self.assertIn("Showing previous snapshot", failed)
+            self.assertIn("▾ Baskets", failed)
+            self.assertIn("Name: bask", failed)
+            await pilot.press("enter")
+            self.assertIn("Tasks > Market/Baskets/B", visible_text(app))
+            workflow.write_text(original.replace("alias=name", 'alias="C" if name == "B" else name'))
+            await pilot.press("r")
+            tree = await self.shown(app, pilot, "no longer available")
+            self.assertNotIn("Refresh failed", tree)
+            self.assertRegex(tree, r"\bC\s+0/3")
+            await pilot.press("enter")
+            self.assertIn("Tasks > Market/Baskets\n", visible_text(app))
+            await pilot.press("q")
+
+    async def test_clearing_an_empty_state_filter_restores_explicit_focus_and_keeps_notices(self):
+        (self.work / "b.txt").unlink()
+        app = self.browser(tree=True, selectors=("Market/Baskets",), statuses=("reusable",))
+        async with app.run_test(size=(120, 30)) as pilot:
+            empty = await self.shown(app, pilot, "Showing 0 of 3 selected Tasks")
+            self.assertIn("Workflow notices", empty)
+            self.assertIn("Market/Baskets/B", empty)
+            self.assertNotIn("Market (context)", empty)
+            await pilot.press("f", "c", "enter")
+            tree = visible_text(app)
+            self.assertIn("Market (context)", tree)
+            self.assertIn("▸ Baskets", tree)
+            self.assertNotIn("Count", tree)
+            await pilot.press("enter")
+            self.assertIn("Tasks > Market/Baskets", visible_text(app))
+            await pilot.press("q")
 
     async def test_keyboard_groups_keep_repeated_local_names_under_the_right_parent(self):
         self.repeated_baskets()

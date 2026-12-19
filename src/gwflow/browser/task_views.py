@@ -2,6 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, cast
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -21,6 +22,7 @@ from gwflow.browser.widgets import (
     GroupPrompt,
     JobColumns,
     JobPrompt,
+    NavigableList,
     ProgressColumns,
     TaskPrompt,
     TreeGroupPrompt,
@@ -33,6 +35,9 @@ from gwflow.display.progress import progress_display
 from gwflow.reports.task_status import (
     ACTIVE, GroupSummary, StatusTree, ancestor_context, bracket_children, group_progress, show_group_jobs,
 )
+
+if TYPE_CHECKING:
+    from gwflow.browser.app import StatusBrowser
 
 
 class GroupsView(BrowserView):
@@ -166,6 +171,9 @@ class TasksView(BrowserView):
     def on_mount(self):
         listing = self.query_one(OptionList)
         self.set_focus(listing)
+        self.highlight_match(listing)
+
+    def highlight_match(self, listing):
         if self.group is None:
             for index, item in enumerate(self.items):
                 if item.task and item.job is None and item.task.get("explicit_match"):
@@ -214,24 +222,91 @@ class TreeView(TasksView):
         super().__init__(show_jobs=show_jobs)
         self.open_branches: set[str] = set()
         self.tasks = None
-        self.focused_task = None
+        self.focused_path = []
+        self.filters = None
+        self.before_filters = None
 
-    def observe_snapshot(self):
-        task, _ = self.selection()
-        self.focused_task = task["name"] if task else None
-        return True
+    def active_filters(self):
+        browser = cast("StatusBrowser", self.app)
+        if browser.statuses or browser.name_query:
+            return browser.statuses, browser.name_query
+
+    def capture_navigation(self) -> dict:
+        listing = self.query_one(NavigableList)
+        path = []
+        if listing.highlighted is not None:
+            name = self.items[listing.highlighted].name
+            path = list(self.hierarchy.path_to_root(name))
+        return dict(super().capture_navigation(), path=path, line=listing.highlighted_line)
+
+    async def refresh_contents(self, navigation=None):
+        navigation = self.capture_navigation() if navigation is None else navigation
+        filters = self.active_filters()
+        if filters and not self.filters:
+            self.before_filters = self.open_branches, navigation
+        elif not filters and self.before_filters is not None:
+            self.open_branches, previous = self.before_filters
+            if previous is None:
+                navigation["initial"] = True
+                navigation["path"] = []
+            else:
+                navigation = previous
+            self.before_filters = None
+        self.focused_path = navigation["path"]
+        await super().refresh_contents(navigation)
+
+    def restore_navigation(self, saved):
+        super().restore_navigation(saved)
+        listing = self.query_one(NavigableList)
+        if saved.get("initial"):
+            listing.highlighted = 0 if self.items else None
+            self.highlight_match(listing)
+            return
+        identifier, _, offset = saved["rows"][0]
+        if not listing.highlighted_option or listing.highlighted_option.id != identifier:
+            # A removed job or Task may have been replaced at exactly the old index.
+            rows = {item.name: i for i, item in enumerate(self.items) if not item.job}
+            for name in saved["path"]:
+                if name in rows:
+                    listing.highlighted = rows[name]
+                    break
+        elif saved["line"] is not None and offset.y:
+            # Earlier insertions can shift a Task by several lines at narrow widths.
+            delta = listing.highlighted_line - saved["line"]
+            listing.scroll_to(y=offset.y + delta, animate=False, immediate=True)
+            listing.scroll_to_highlight()
 
     def prepare_list(self, tasks):
+        filters = self.active_filters()
+        collapsed = set()
+        if filters and filters == self.filters:
+            # Keep deliberate collapses, but reveal new paths even when an existing
+            # match has simply moved into a newly formed group.
+            collapsed = {name for name, children in self.hierarchy.children.items()
+                         if children and name not in self.open_branches}
         states = {task["name"]: task["state"] for task in self.snapshot["tasks"]}
+        old_groups = self.hierarchy.groups if self.tasks is not None else {}
         self.hierarchy = StatusTree(states, self.snapshot["progress"], tasks,
                                     groups=self.snapshot.get("groups", ()),
                                     sibling_dependencies=self.snapshot.get("sibling_dependencies", {}))
         if self.tasks is None:
-            matches = (name for name, task in tasks.items() if self.show_jobs or task.get("explicit_match"))
+            matches = (task["name"] for task in self.snapshot["tasks"] if self.show_jobs or task.get("explicit_match"))
             self.open_branches = self.hierarchy.ancestors(matches)
-        elif self.focused_task in tasks:
-            # A new group may have appeared above a previously visible Task.
-            self.open_branches.update(self.hierarchy.ancestors([self.focused_task]))
+            if filters:
+                self.before_filters = self.open_branches, None
+        if filters:
+            self.open_branches = self.hierarchy.ancestors(tasks) - collapsed
+        # A new group may have appeared above the Task or its surviving parent.
+        focus = next((name for name in self.focused_path if name in self.hierarchy.children), None)
+        if focus:
+            self.open_branches.update(self.hierarchy.ancestors([focus]))
+        if self.focused_path and self.filters == filters and focus != self.focused_path[0]:
+            missing = self.focused_path[0]
+            label = old_groups[missing].label if missing in old_groups else missing
+            parent = self.hierarchy.groups[focus].label if focus in self.hierarchy.groups else focus or "Tasks"
+            browser = cast("StatusBrowser", self.app)
+            browser.navigation_notice = f"Item no longer available: {label}; returned to {parent}."
+        self.filters = filters
         self.tasks = tasks
 
     def footer(self):
