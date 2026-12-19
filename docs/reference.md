@@ -868,8 +868,10 @@ nested inside another member. `--grouped --details` opens flat Task rows with
 expanded jobs. Choose at most one of `--tree` and `--grouped`. Both are
 incompatible with `--json`.
 
-In the browser, Enter opens the selected group, Task, or job on a full-width
-screen. Breadcrumbs show the current location. Task details lead with state,
+In the grouped overview, Enter opens the selected group's members on a
+full-width screen. In the tree, Enter expands or collapses a sibling group
+in place. In both views, Enter on a Task or job opens its details.
+Breadcrumbs show the current location. Task details lead with state,
 Jobs completed, Next action, and the concrete reason, followed by the Jobs table.
 Task details omit the former attempt, paths, and diagnostics panel.
 Job details retain the captured
