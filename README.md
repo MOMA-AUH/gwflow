@@ -24,8 +24,12 @@ gwflow --version
 apptainer --version
 ```
 
-See the [latest release notes](https://github.com/MOMA-AUH/gwflow/releases/latest)
-or the [historical notes through v0.5.3](docs/history.md).
+The README on `master` may describe unreleased changes. See the
+[README for the latest release](https://github.com/MOMA-AUH/gwflow/blob/v1.1.2/README.md)
+and the [latest release notes](https://github.com/MOMA-AUH/gwflow/releases/latest).
+For another installed version, run `gwflow --version` and open its source tag
+from the [GitHub tag list](https://github.com/MOMA-AUH/gwflow/tags).
+
 For development from source, use the [validation guide](docs/validation/README.md).
 
 ## Run the example
@@ -126,7 +130,7 @@ gwflow logs align__sample_a__align --stderr --no-pager
 gwflow logs align__sample_a --history
 ```
 
-If your workflow contains a Composite Task, `gwflow status` opens a tree.
+For workflows containing a Composite Task, `gwflow status` shows a tree by default.
 Press Right to explore children, Enter to inspect a Task's own jobs, and
 `g` to compare groups. Static reports expand every branch. Selecting a
 composite includes its descendants in text reports. `--json` returns only
@@ -153,14 +157,15 @@ gwflow run align__sample_a --force
 gwflow wait align__sample_a --interval 1
 ```
 
-Forcing a composite includes its entire subtree. Other prerequisites can
-still be reused. After a producer changes, run
-`gwflow run report` to update its downstream report.
+After a producer changes, run `gwflow run report` to update its downstream report.
 Keep `results/` and `.gwf/` together. Cleanup preserves public results, logs,
-and the records needed for Reuse. For a Composite Task, review the
-[internal files](docs/reference.md#composite-cleanup-preview) that
-`--delete` can remove after all their readers finish. Damaged results require fresh computation
+and the records needed for Reuse. Damaged results require fresh computation
 when their Task's work is already cleaned.
+
+Forcing a Composite Task includes its entire subtree.
+Other prerequisites can still be reused. Before cleaning a composite, preview the
+[internal files](docs/reference.md#composite-cleanup-preview) that
+`--delete` can remove after all their readers finish.
 
 Stop the local workers with Ctrl-C when finished. Use `gwflow --help` and
 `gwflow COMMAND --help` for all options. Managed workflows use `gwflow`.

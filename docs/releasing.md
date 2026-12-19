@@ -52,11 +52,10 @@ The supported release environment is Python 3.12 and exactly gwf 3.0.0.
 `pyproject.toml`, `environment.yml`, and `conda-recipe/meta.yaml` carry those same bounds.
 Install the official gwf 3.0.0 Conda package from `gwforg` before pip installation.
 Keep that upstream artifact unmodified.
-The v0.4.0 container profile is Linux local workers and Slurm with
-deployment-provided Apptainer 1.5.4. The
-[validation record](validation/containers/acceptance.md) documents real execution
-on both backends, the BeeGFS storage correction, and
-deployment limits. Broader runtime and backend support has not been verified.
+The [supported deployment profile](operating.md#compatibility-boundary) covers
+Linux local workers and Slurm with deployment-provided Apptainer 1.5.4 for
+container Tasks. The [validation guide](validation/README.md#live-backend-acceptance)
+describes the backend checks and their prerequisites.
 The [runtime capture and restoration procedure](validation/conda-runtime.md)
 checks exact dependency reconstruction before stable release preservation.
 Full qualification runs this procedure when CI selects release-process
@@ -64,8 +63,10 @@ simulations. Release tags always select it.
 Keep the README's recommended installation on the published `gwflow` Conda
 package from `MOMA-AUH`, with `gwforg` and `conda-forge` for dependencies.
 Keep checkout environments and pip installation in the developer validation guide.
-Dependency upgrades must preserve this installation policy. Update the example
-checkout tag to match the published release when preparing release documentation.
+Dependency upgrades must preserve this installation policy. In the release
+preparation PR, update the README's example checkout tag. For a final release,
+also update the README link labeled “README for the latest release” to that tag.
+Prereleases keep that link on the latest final release.
 CI checks this policy with `python3 -m unittest discover -s tests -p test_readme.py -v`.
 Use the [validation guide](validation/README.md) for current setup and checks,
 and its evidence index to find the relevant historical records.
@@ -92,10 +93,9 @@ historical timing measurements. For failed jobs, see the
 [artifact retention and rerun instructions](validation/README.md#artifact-retention-and-reruns).
 
 The reusable workflow's `tests` job checks pip installation, CLI startup,
-interactive status, and release smoke scenarios. While the checkout has no
-stable pins, this job compares the candidate with a pinned pre-1.0 source
-installation using shared dependencies. With stable pins, the `conda` job
-compares the candidate with the preserved releases in independent environments.
+interactive status, and release smoke scenarios. The `conda` job compares
+the candidate with checkout-pinned stable releases in independent environments.
+Older checkouts without stable pins use a provisional source comparison.
 The [execution matrix](validation/README.md#release-process-simulations)
 identifies which PRs also run release-process simulations and prepare a
 qualified release bundle.
@@ -377,12 +377,12 @@ been checked.
 ## v0.8.0 acceptance scope
 
 The release plan below was agreed on 2026-10-16 and retargeted from v1.0.0 to
-v0.8.0 on 2026-10-18. It records the release requirements. Feature delivery is
-recorded in [ADR 0014](adr/0014-make-terminal-status-interactive-by-default.md),
-and candidate checks and limits in the [v0.8.0 validation record](validation/v0.8.0/acceptance.md).
-The [release notes](releases/v0.8.0.md) are prepared for publication after the tag
-workflow succeeds. v0.8.0 remains a pre-1.0 release;
-the future v1.0.0/1.x compatibility policy does not become a v0.8.0 guarantee.
+v0.8.0 on 2026-10-18. It preserves the requirements that applied to that release.
+See [ADR 0014](adr/0014-make-terminal-status-interactive-by-default.md) for
+feature delivery, the [v0.8.0 candidate record](validation/v0.8.0/acceptance.md)
+for qualification, and the [publication record](validation/v0.8.0/publication.md)
+and [release notes](releases/v0.8.0.md) for the published result. Current releases
+follow the [delivery procedure above](#release-requirements-and-delivery).
 
 v0.8.0 targets the maintainer's production pipelines on the current
 Linux/Slurm/Apptainer infrastructure, with local workers for development and
@@ -457,6 +457,6 @@ intentionally revises the earlier presentation-only restriction. Task-selection
 semantics and ordinary execution safeguards remain in force. The v0.8.0 TUI is for
 inspection, with manual status refresh, in-app logs and history, and optional
 live log following; run and cancel remain ordinary commands, exposed through
-copyable command hints. All ten approved implementation tickets are required
-blockers of release preparation #217. All ten are now merged with required CI;
-candidate validation and publication remain separate from that feature delivery.
+copyable command hints. All ten approved implementation tickets were required
+for release preparation #217 and merged with required CI before qualification
+and publication.

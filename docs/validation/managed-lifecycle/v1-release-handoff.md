@@ -1,8 +1,16 @@
 # First stable release handoff
 
+This record preserves the preparation rehearsal for v1.0.0. The release was
+subsequently published and pinned as the original stable baseline.
+[Published release notes](../../releases/v1.0.0.md) · [Baseline descriptor](../compatibility/baseline.json)
+
 The accepted master commit is `20a0a4ba48716c90dd92393a06a9b22c21b56a43`. On 2026-12-05, GitHub's latest published final was `v0.12.9`, released from `9c0d4465abbe0d2034f0b7b79646ebdc04b55ff9`. The repository version check accepted `v1.0.0` as the next major and rejected `v1.0`. The accepted source contains the same runtime tree as the integrated lifecycle qualification. [Accepted source](https://github.com/MOMA-AUH/gwflow/commit/20a0a4ba48716c90dd92393a06a9b22c21b56a43) · [Previous release](https://github.com/MOMA-AUH/gwflow/releases/tag/v0.12.9) · [Merged changes](https://github.com/MOMA-AUH/gwflow/compare/v0.12.9...20a0a4ba48716c90dd92393a06a9b22c21b56a43)
 
-**Ready to request release preparation.** The maintainer's request is **Make release v1.0.0**. At that point, recheck current master, the latest published final, and any existing matching release work. Run `python tests/check_release_version.py PREVIOUS_TAG v1.0.0`, substituting the current published tag for `PREVIOUS_TAG`. Present the proposed notes for explicit agreement and reconcile any additional merged changes with that scope. This handoff records a rehearsal. The release request and notes agreement are pending. [Release procedure](../../releasing.md#ask-the-release-assistant)
+When the rehearsal concluded, release preparation was ready to request and both
+the request and notes approval were pending. The planned preparation began by
+checking the proposed tag against the latest published final and reconciling any
+newly merged changes before proposing the notes.
+[Release procedure](../../releasing.md#ask-the-release-assistant)
 
 ## Inputs for release notes
 
@@ -14,7 +22,9 @@ The accepted master commit is `20a0a4ba48716c90dd92393a06a9b22c21b56a43`. On 202
 
 ## Disposable preparation rehearsal
 
-An archive of the accepted commit supplied all source and tests. The following edits belong in the future preparation PR. Paths throughout this record are relative to the repository root.
+An archive of the accepted commit supplied all source and tests. The following
+edits were rehearsed for the preparation PR. Paths throughout this record are
+relative to the repository root.
 
 | File | Rehearsed edit |
 | --- | --- |
@@ -51,13 +61,13 @@ conda create --offline --override-channels -y -p "$FRESH_PREFIX" -c "file://$ART
 "$FRESH_PREFIX/bin/python" -m pip check
 ```
 
-## After the request and notes agreement
+## Planned delivery after notes agreement
 
 1. Recheck the comparison against the agreed source. Apply the rehearsed edits, stage the agreed notes at `docs/releases/v1.0.0.md`, and deliver the preparation PR through required CI and a protected squash merge. Record the resulting master SHA. Use that merge SHA as the release source for every subsequent step. [Preparation and approval](../../releasing.md#ask-the-release-assistant)
 2. Recheck the latest published final and canonical tag. Create the annotated `v1.0.0` tag at the approved merge and push that tag. Verify the full release qualification succeeded on the exact tag and peeled commit, including release simulations. Record its successful run ID and the immutable `gwflow-conda-release` artifact ID selected by the release verifier. [Tag qualification](../../../.github/workflows/release-qualification.yml) · [Bundle selection](../../../tests/select_ci_release.py)
 3. Publish those qualified package bytes to the MOMA-AUH Conda channel. Require a fresh channel install and release smoke with the expected version, source, package hash and publication provenance. Download the following three draft assets into a new directory — `gwflow-1.0.0-py_0.conda` (use the actual qualified build filename), `gwflow-1.0.0-validation.tar.gz`, and `SHA256SUMS`. Run `python tests/release_artifacts.py unpack --bundle DOWNLOADED_ASSETS --output NEW_DIRECTORY --tag v1.0.0 --source RELEASE_SHA`, substituting the downloaded directory, a new destination and the full release commit. Compare both checksum lists, package identity, qualification and publication evidence against the selected bundle. Verify the tag, then publish the checked GitHub draft as a final release with the agreed notes and verified results. [Publication workflow](../../../.github/workflows/release.yml) · [Asset verification](../../releasing.md#stable-release-attachments)
 
-## After publication
+## Planned follow-up after publication
 
 In a protected follow-up PR, synchronize the final GitHub description into `docs/releases/v1.0.0.md` and verify exact text equality. Read the actual published tag, peeled release commit, channel verification and all three downloaded asset digests. Cross-check each digest against the published assets. In the schema-2 baseline descriptor, replace `stable: null` with `stable.original` and `stable.latest` set to the same verified release reference and `stable.intermediate` set to `[]`. Each reference records the version, full source SHA, and each actual asset filename with its published URL and SHA-256. The current bootstrap pin is provisional. The first stable references must come from the published release. [Baseline descriptor](../compatibility/baseline.json) · [Pinned selection](../compatibility/README.md#select-pinned-releases-in-ci)
 

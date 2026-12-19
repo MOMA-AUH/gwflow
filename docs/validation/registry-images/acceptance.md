@@ -44,7 +44,7 @@ The parent specification's user stories map to these public-interface checks:
 | 16–24: warm cache, tag stability, missing-only acquisition, sharing, coordination, placement, and cleanup | [Cache behavior](../../../tests/test_registry_images.py), [concurrent/failing/interrupted frontends](../../../tests/test_registry_concurrency.py), and the [real acceptance case](../../../tests/validate_containers.py) |
 | 25–30: preparation, immutable baselines, later metadata/alias/binding changes, and command-tracking independence | [Local image lifecycle gates](../../../tests/test_containers.py), [ordinary external inputs](../../../tests/test_inputs.py), and [registry recovery](../../../tests/test_registry_recovery.py) |
 | 31–36: producer propagation, independent reuse, result preservation, retry/repair, activity guards, and cleaned reuse | [Registry recovery and graphs](../../../tests/test_registry_recovery.py), [local image recovery](../../../tests/test_container_recovery.py), and [local image graphs](../../../tests/test_container_graphs.py) |
-| 37–38: one dependency model and documented limits | [Input-baseline implementation](../../../src/gwflow/inputs.py), [image decisions](../../adr/0005-treat-images-as-implicit-external-inputs.md), and [user-facing contracts](../../../README.md) |
+| 37–38: one dependency model and documented limits | [v0.4.2 Input-baseline implementation](https://github.com/MOMA-AUH/gwflow/blob/v0.4.2/src/gwflow/inputs.py), [image decisions](../../adr/0005-treat-images-as-implicit-external-inputs.md), and [v0.4.2 README](https://github.com/MOMA-AUH/gwflow/blob/v0.4.2/README.md) |
 | Deployment acceptance | [Recorded local/Slurm results](#recorded-run) and [normalized runtime observations](runtime.json) |
 
 The [domain glossary](../../../CONTEXT.md) and accepted decisions record
@@ -82,7 +82,7 @@ jobs automatically. Missing prerequisites and skipped cases produce a failure,
 not a successful runtime-validation result. Without `--case`, the runner also
 executes the existing container acceptance cases.
 
-The [registry example](../../../examples/registry/workflow.py) selects the same immutable
+The [v0.4.2 registry example](https://github.com/MOMA-AUH/gwflow/blob/v0.4.2/examples/registry/workflow.py) selects the same immutable
 public source:
 
 ```text

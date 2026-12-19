@@ -3,16 +3,15 @@
 Use this guide for routine changes, cleanup, unresolved submissions, and version
 upgrades. Commands below use `align__sample_a` from the [quickstart](../README.md).
 Replace it with the affected Task's exact name. Run commands in the workflow
-directory with its configured environment. The [reference](reference.md) covers authoring,
-command options, storage requirements, and detailed lifecycle behavior.
+directory with its configured environment. This guide and the [reference](reference.md)
+describe the current checkout. For a released installation, consult the guides
+in the matching tag.
 
 ## Compatibility boundary
 
 Each pre-1.0 release supports its own documented authoring interface and record
-format. Cross-version Reuse, retry, and Repair carry no general guarantee.
-Before stable releases are pinned, CI compares two installed versions that share
-dependencies. This provisional comparison covers only the tested versions.
-See the [compatibility evidence](validation/compatibility/README.md).
+format. See the [compatibility evidence](validation/compatibility/README.md)
+for the historical pre-1.0 checks and the current stable upgrade comparisons.
 
 The stable upgrade contract starts at v1.0.0. Forward upgrades within 1.x
 preserve the public authoring API and CLI. An unchanged workflow can reuse
