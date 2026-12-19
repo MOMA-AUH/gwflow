@@ -1,5 +1,9 @@
 # Give managed workflows a dedicated command line
 
+[ADR 0023](0023-show-composite-tasks-as-a-status-tree.md) revises the
+human-readable status rules below for workflows with Composite Tasks.
+Selecting a composite includes its descendants and the default view is a tree.
+
 Starting with v0.6.0, managed workflows use the `gwflow` executable, whose workflow operations require a `gwflow.Workflow`; ordinary `gwf.Workflow` workflows remain under `gwf`. gwflow no longer registers command overrides with gwf, while continuing to use its scheduling and backend services. This gives managed Tasks a command interface suited to their lifecycle without exposing unsupported ordinary-target operations or maintaining ordinary-workflow behavior in the managed CLI.
 
 Ordinary `gwf` workflow commands reject a managed `gwflow.Workflow` with a clear message directing the user to `gwflow`, before scheduling or modifying workflow state. Removing command overrides alone would expose managed Tasks' placeholder targets to ordinary execution, so the executable boundary must be enforced explicitly.

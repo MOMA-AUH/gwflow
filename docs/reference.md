@@ -610,8 +610,11 @@ from current declarations.
 ### JSON status
 
 `gwflow status --json` prints one JSON document, including in a terminal.
-It uses the same Task selectors, repeated `--status` filters, inspection rules,
-and scoped image acquisition as ordinary status. It does not open the browser.
+It uses the same selector syntax, repeated `--status` filters, inspection rules
+and scoped image acquisition as text status. JSON returns only direct matches.
+For example, `gwflow status Pair --json` returns Pair alone. Use
+`gwflow status Pair 'Pair/*' --json` for Pair and all descendants.
+Each record counts only that Task's own jobs. JSON does not open the browser.
 The `cancelled` filter alias selects `canceled` Tasks. A valid selection with no
 matching states succeeds with an empty `tasks` array.
 
@@ -782,19 +785,38 @@ static report; unsupported terminals and encodings select plain output. A
 terminal too small for automatic browser entry gets a brief stderr explanation
 and a plain static report.
 
-| Request | View |
-| --- | --- |
-| `gwflow status` or a filter-only request | Grouped overview |
-| `gwflow status '*'` or any explicit Task selectors | Flat selected Task rows |
-| `gwflow status --details` with or without selectors | Selected Tasks expanded with their jobs |
+If the workflow declares a Composite Task, human-readable status uses a
+**tree by default**, even when the selection contains only ordinary Tasks.
+This applies to the browser and to formatted, plain and redirected reports.
+Use `--tree` or `--grouped` to choose a view explicitly.
 
-Use `--tree` to browse the Task hierarchy. The browser starts with top-level
-Tasks collapsed and opens the paths to explicit matches. For example,
-`gwflow status Pair/Inner --tree` shows Pair as context and focuses Inner.
+| Request | Workflow with a Composite Task | Ordinary-only workflow |
+| --- | --- | --- |
+| `gwflow status` or a filter-only request | Task tree | Grouped overview |
+| `gwflow status '*'` or any explicit Task selectors | Tree revealing direct matches | Flat selected Task rows |
+| `gwflow status --details` with or without selectors | Expanded tree with jobs | Selected Tasks expanded with their jobs |
+
+The browser starts with top-level Tasks collapsed and opens the paths to
+explicit matches. For example, `gwflow status Pair/Inner` includes Inner's
+descendants, shows Pair as context and focuses the collapsed Inner.
 Right reveals its children. The tree uses local names. Enter opens details
 with the full Qualified Task name. Context ancestors contribute no jobs or
 selected Tasks. Siblings appear in dependency order, with declaration order
 breaking ties.
+
+In the [fruit workflow](../tests/fixtures/fruit.py), Market contains Baskets
+and Count. Baskets contains A and B. Use Right on Market, then move to Baskets
+and press Right to see A and B. Once A finishes, Baskets shows `3/8` and
+Market shows `3/13`. Running Market reuses A, runs the remaining ten jobs and
+brings those totals to `8/8` and `13/13`. Press `r` to see the new observations.
+
+```sh
+gwflow status Market              # browse the whole subtree
+gwflow status Market/Baskets/A    # show A with both ancestors as context
+gwflow status Market --grouped    # compare groups within Market
+gwflow status Market --plain      # print every selected level
+gwflow status Market --json       # report only Market and its own progress
+```
 
 The tree groups two or more selected siblings with the same Task implementation
 and effective name prefix. This includes repeated Composite Tasks. For example,
@@ -830,20 +852,21 @@ search with `/` or clear state filters with `f`, `c`, Enter. To inspect an
 origin outside the selection, include its Qualified Task name when starting
 status.
 
-`--tree --details` opens all branches with preparation before children and
+In tree view, `--details` opens all branches with preparation before children and
 Completion after them. Ordinary computation jobs appear between their own
 preparation and completion jobs. Collapsing a branch hides its descendants
 and keeps its own jobs visible. Static trees always expand every selected
-branch and use Qualified Task names. Use `--tree --static` for one formatted
-report, or `--tree --plain` or redirection for an undecorated report with
+branch and use Qualified Task names. Use `--static` for one formatted
+report, or `--plain` or redirection for an undecorated report with
 ASCII connectors.
 
 Use `g` or `--grouped` to compare instances across parents within the selection,
 for example `gwflow status 'Pair/*' --grouped`. This overview combines even
 instances separated in the tree by dependencies. It shows reusable instances
 and completed jobs, counting each job once per group even when a member is
-nested inside another member. Adding `--details` opens expanded Task rows as
-usual. Choose at most one of `--tree` and `--grouped`.
+nested inside another member. `--grouped --details` opens flat Task rows with
+expanded jobs. Choose at most one of `--tree` and `--grouped`. Both are
+incompatible with `--json`.
 
 In the browser, Enter opens the selected group, Task, or job on a full-width
 screen. Breadcrumbs show the current location. Task details lead with state,

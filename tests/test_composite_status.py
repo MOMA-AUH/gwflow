@@ -1,5 +1,6 @@
 """Composite status through the installed CLI and local workers."""
 
+import asyncio
 import json
 import os
 import re
@@ -56,10 +57,10 @@ class FruitStatusTests(LocalBackendTestCase, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(set(market), {"name", "state", "attempt_id", "next_action", "progress", "jobs", "reason"})
         self.assertEqual((market["state"], market["progress"]["total"]), ("failed", 2))
         self.assertIn("Market/Baskets/A failed", market["reason"]["message"])
-        output = self.cli("status", "--plain", "--tree")
+        output = self.cli("status", "--plain")
         for task in ("Market/Baskets", "Market/Count"):
             self.assertRegex(output, task + r"\s+failed.*Task Market/Baskets/A failed")
-        app = self.browser(tree=True)
+        app = self.browser()
         async with app.run_test(size=(80, 24)) as pilot:
             tree = await self.shown(app, pilot, "▸ Market")
             self.assertIn("Descendants: 1 failed, 1 blocked", tree)
@@ -684,13 +685,73 @@ gwf.task(Box(20))
         session.send("q")
         self.assertEqual(session.finish(), 0, session.text)
 
+    async def test_ordinary_selection_uses_the_whole_workflow_to_choose_the_view(self):
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text() +
+                            'gwf.task(Sort("b.txt"), key="west")\n'
+                            'gwf.task(Sort("b.txt"), key="east")\n')
+        (self.work / "a.txt").unlink()  # Only the unselected Market needs it.
+        selectors = ("Sort__*",)
+        static = await asyncio.to_thread(self.cli, "status", *selectors)
+        self.assertIn("2 of 7 Tasks selected", static)
+        self.assertRegex(static, r"\[group\] Sort\s+0/6\s+0/2 reusable")
+        self.assertNotIn("Market", static)
+        app = self.browser(selectors=selectors)
+        async with app.run_test(size=(80, 24)) as pilot:
+            tree = await self.shown(app, pilot, "Showing 2 of 2 selected Tasks")
+            self.assertIn("▾ [group] Sort", tree)
+            self.assertIn("Sort__west", tree)
+            self.assertIn("Sort__east", tree)
+            self.assertNotIn("Market", tree)
+            await pilot.press("q")
+
+    async def test_default_tree_tracks_reuse_across_filtered_refresh(self):
+        app = self.browser()
+        async with app.run_test(size=(80, 24)) as pilot:
+            tree = await self.shown(app, pilot, "Showing 5 of 5 selected Tasks")
+            self.assertRegex(tree, r"▸ Market\s+0/13\b")
+            self.assertNotIn("Baskets", tree)
+            await pilot.press("right", "right", "space", "right")
+            self.assertRegex(visible_text(app), r"▾ Baskets\s+0/8\b")
+            first = await asyncio.to_thread(self.run_complete, "Market/Baskets/A")
+            self.assertIn("Submitted 3 jobs across 1 Task", first)
+            await pilot.press("r")
+            partial = await self.shown(app, pilot, "3/13")
+            self.assertRegex(partial, r"▾ Baskets\s+3/8\b")
+            self.assertRegex(partial, r"\bA\s+3/3.*reusable")
+            await pilot.press("slash", *"baskets", "enter")
+            selected = visible_text(app)
+            self.assertIn("Showing 3 of 5 selected Tasks", selected)
+            self.assertIn("Market (context)", selected)
+            self.assertNotIn("Count", selected)
+            remaining = await asyncio.to_thread(self.run_complete, "Market")
+            self.assertIn("Submitted 10 jobs across 4 Tasks", remaining)
+            await pilot.press("r")
+            refreshed = await self.shown(app, pilot, "8/8")
+            self.assertIn("Showing 3 of 5 selected Tasks", refreshed)
+            self.assertNotIn("Count", refreshed)
+            await pilot.press("slash", "ctrl+shift+a", "backspace", "enter")
+            complete = visible_text(app)
+            self.assertRegex(complete, r"▾ Market\s+13/13.*reusable")
+            self.assertRegex(complete, r"▾ Baskets\s+8/8.*reusable")
+            self.assertEqual(complete.count("3/3"), 3)
+            await pilot.press("enter")
+            self.assertIn("Tasks > Market/Baskets/A", visible_text(app))
+            self.assertIn("Next action: Reuse", visible_text(app))
+            await pilot.press("escape", "home")
+            await pilot.resize_terminal(40, 12)
+            await self.shown(app, pilot, "13/13")
+            await pilot.press("g", "end")
+            self.assertRegex(visible_text(app), r"Market\s+✓ 1/1 \[❯+\]\s+Jobs 13/13")
+            await pilot.press("q")
+
     def test_interactive_tree_starts_collapsed_and_reuses_one_inspection(self):
         self.run_complete("Market/Baskets/A")
         self.run_complete("Market")
         workflow = self.work / "workflow.py"
         workflow.write_text(workflow.read_text() +
                             "\nwith open('workflow-imports', 'a') as stream: stream.write('import\\n')\n")
-        session = TerminalSession([self.executable, "-b", "recovery_fixture", "status", "--tree"],
+        session = TerminalSession([self.executable, "-b", "recovery_fixture", "status"],
                                   cwd=self.work, env=self.inject(record_status=True))
         self.addCleanup(session.close)
         session.wait_for("Showing 5 of 5 selected Tasks")
@@ -717,7 +778,7 @@ gwf.task(Box(20))
             (("Market", "*/A"), 5, "Market"),
         ):
             with self.subTest(selectors=selectors):
-                app = self.browser(tree=True, selectors=selectors)
+                app = self.browser(selectors=selectors)
                 async with app.run_test(size=(80, 24)) as pilot:
                     text = await self.shown(app, pilot, "selected Tasks")
                     self.assertIn(f"Showing {selected} of {selected} selected Tasks", text)
@@ -791,6 +852,8 @@ gwf.task(Box(20))
             help_text = visible_text(app)
             self.assertIn("expand all", help_text)
             self.assertIn("collapse all", help_text)
+            self.assertIn("Enter opens Task details or toggles a sibling group", help_text)
+            self.assertIn("originating", help_text)
             await pilot.press("escape", "f", "space", "c", "enter")
             self.assertIn("State: all", visible_text(app))
             self.assertEqual(visible_text(app).count("0/3"), 3)
@@ -802,10 +865,14 @@ gwf.task(Box(20))
             self.assertEqual(visible_text(app).count("0/3"), 1)
             await pilot.press("g")
             self.assertIn("Reusable", visible_text(app))
+            await pilot.press("question_mark")
+            grouped_help = visible_text(app)
+            self.assertIn("Enter opens a group", grouped_help)
+            self.assertNotIn("expand all", grouped_help)
             await pilot.press("q")
 
     async def test_detailed_tree_brackets_children_and_opens_their_jobs_and_logs(self):
-        app = self.browser(tree=True, details=True)
+        app = self.browser(details=True)
         async with app.run_test(size=(120, 40)) as pilot:
             text = await self.shown(app, pilot, "0/13")
             prepare, complete = "gwflow_prepare", "gwflow_complete"
@@ -839,6 +906,8 @@ gwf.task(Box(20))
             '(("A", first), ("B", second))', '(("B", second), ("A", first))'))
         redirected = self.cli_result("status", "--tree").stdout
         plain = self.terminal_cli("status", "--plain", "--tree", "Market", "*/A", width=120).stdout
+        self.assertEqual(self.cli_result("status").stdout, redirected)
+        self.assertEqual(self.terminal_cli("status", "--plain", "Market", "*/A", width=120).stdout, plain)
         for output in (redirected, plain):
             self.assertNotRegex(output, r"\x1b\[|[❯›└├│]")
             self.assertIn("5 of 5 Tasks selected", output)
@@ -864,6 +933,8 @@ gwf.task(Box(20))
         for width in (40, 120):
             output = self.terminal_cli("status", "--tree", "--static", "*/Baskets",
                                        width=width, no_color=True).stdout
+            self.assertEqual(self.terminal_cli("status", "--static", "*/Baskets",
+                                               width=width, no_color=True).stdout, output)
             self.assertIn("Market (context)", output)
             self.assertIn("└─ Market/Baskets", output)
             self.assertIn("   ├─ Market/Baskets/A", output)
@@ -937,7 +1008,7 @@ gwf.task(Box(20))
 
     def test_child_shows_ancestor_context_without_inspecting_unrelated_siblings(self):
         (self.work / "b.txt").unlink()
-        child = self.cli("status", "Market/Baskets/A", "--plain", "--details")
+        child = self.cli("status", "Market/Baskets/A", "--plain", "--grouped", "--details")
         self.assertIn("1 of 5 Tasks selected", child)
         self.assertIn("Ancestor Tasks: Market, Market/Baskets", child)
         self.assertIn("Market/Baskets/A", child)
@@ -951,13 +1022,14 @@ gwf.task(Box(20))
         self.assertIn("Market/Baskets/B (outside selection)", reader)
 
     async def test_browser_selects_the_subtree_of_a_glob_match(self):
-        app = self.browser(selectors=("*/Baskets",))
+        app = self.browser(selectors=("*/Baskets",), grouped=True, details=True)
         async with app.run_test(size=(120, 30)) as pilot:
             text = await self.shown(app, pilot, "selected Tasks")
             self.assertIn("Showing 3 of 3 selected Tasks", text)
             self.assertIn("Ancestor Tasks: Market", text)
             self.assertRegex(text, r"Market/Baskets\s+0/8\b")
             self.assertIn("Market/Baskets/B", text)
+            self.assertEqual(text.count("gwflow_prepare"), 3)
             self.assertNotIn("Market/Count", text)
             await pilot.press("enter")
             details = await self.shown(app, pilot, "Jobs completed:")
@@ -965,13 +1037,18 @@ gwf.task(Box(20))
             await pilot.press("q")
 
     def test_json_keeps_direct_matches_in_dependency_order_with_only_their_own_jobs(self):
+        children = [("Market/Baskets/A", 3), ("Market/Baskets/B", 3), ("Market/Baskets", 2), ("Market/Count", 3)]
         for selectors, expected in (
+            ((), [*children, ("Market", 2)]),
+            (("Market/*",), children),
             (("Market",), [("Market", 2)]),
             (("Market", "*/Baskets", "*/A"), [("Market/Baskets/A", 3), ("Market/Baskets", 2), ("Market", 2)]),
         ):
             with self.subTest(selectors=selectors):
                 result = self.cli_result("status", "--json", "--details", *selectors)
                 report = consume(result.stdout, details=True, exit_code=result.returncode)
+                self.assertEqual(set(report), {"schema_version", "tasks", "notices"})
+                self.assertEqual(report["schema_version"], 1)
                 self.assertEqual([(row["name"], len(row["jobs"])) for row in report["tasks"]], expected)
                 self.assertEqual([row["progress"] for row in report["tasks"]],
                                  [{"completed": 0, "total": total} for _, total in expected])
@@ -1142,7 +1219,7 @@ gwf.task(Left("results/Pair__A/Join/diagnostics.txt"), alias="Outside")
         self.assertEqual(row["progress"], {"completed": 2, "total": 2})
         prepare, complete = row["jobs"]
         self.assertEqual(complete["name"], "child_7_Pair__A_5_Inner__gwflow_complete")
-        overview = self.cli("status", "--status", "reusable")
+        overview = self.cli("status", "--grouped", "--status", "reusable")
         self.assertRegex(overview, r"(?m)^Inner\s+1/2\s+1 pending; 1 Task matches")
         selector = "Pair__?/Inner"
         static = self.terminal_cli("status", selector, "--static", "--details", width=140, no_color=True).stdout
@@ -1153,7 +1230,10 @@ gwf.task(Left("results/Pair__A/Join/diagnostics.txt"), alias="Outside")
         self.assertIn("Pair__B/Inner/Left.v1__A__B", static)
         session = TerminalSession([self.executable, "status", selector], cwd=self.work, size=(160, 40))
         self.addCleanup(session.close)
-        session.wait_for(inner)
+        session.wait_for("Pair__A (context)")
+        session.wait_for("▸ Inner")
+        session.wait_for("5/5")
+        session.wait_for("Pair__B (context)")
         checkpoint = session.send("g")
         session.wait_for("1/2", after=checkpoint)
         # The newly selected children form the first group in dependency order.
@@ -1235,7 +1315,7 @@ gwf.task(Left("results/Pair__A/Join/diagnostics.txt"), alias="Outside")
             self.assertIn(right, row["reason"]["message"])
             self.assertIn(right, self.cli("status", name, "--plain"))
         repair = self.cli("status", pair, "--details", "--plain")
-        self.assertRegex(repair, r"(?m)^Pair__A/Right\s+repairable\s+2/3")
+        self.assertRegex(repair, r"(?m)^\|- Pair__A/Right\s+repairable\s+2/3")
         self.assertRegex(repair, r"(?m)^Pair__A\s+deferred\s+12/13\s+Own jobs: 2/2")
         self.assertFalse(result.exists())
         self.run_with_fault(right, "child_7_Pair__A_5_Right__gwflow_complete", gate_after_manifest=True)

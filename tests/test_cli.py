@@ -38,6 +38,12 @@ class StartupTests(unittest.TestCase):
                 if arguments == ("--help",):
                     commands = {line.split()[0] for line in result.stdout.split("Commands:")[1].splitlines() if line.strip()}
                     self.assertEqual(commands, {"run", "status", "logs", "cancel", "recover", "clean", "config", "workers", "wait"})
+                if arguments == ("status", "--help"):
+                    help_text = " ".join(result.stdout.split())
+                    self.assertIn("Composite Task", help_text)
+                    self.assertIn("tree by default", help_text)
+                    self.assertIn("gwflow status Market --json", help_text)
+                    self.assertIn("gwflow status Market --grouped", help_text)
                 if arguments == ("--version",):
                     self.assertIn("gwflow", result.stdout)
                     self.assertIn(importlib.metadata.version("gwflow"), result.stdout)

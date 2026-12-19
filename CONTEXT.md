@@ -23,7 +23,7 @@ The set of whole Tasks considered for execution by a run, including selected Tas
 A Qualified Task name or case-sensitive pattern matched against whole Qualified Task names. A wildcard can span multiple levels.
 
 **Selected Tasks**:
-The Tasks directly chosen for a command, before any required upstream dependencies are included. For `run --force`, selecting a Composite Task also selects all its descendants.
+The Tasks chosen for a command, before any required upstream dependencies are included. For `run --force` and human-readable `status`, selecting a Composite Task also selects all its descendants. JSON status selects only direct matches.
 
 **Task name**:
 The local name of a Task instance uses its Task alias or factory name, with an Instance key appended when supplied. Local names are unique among siblings.
@@ -66,6 +66,9 @@ A request to stop a Task's admitted computation and lifecycle jobs, preserving v
 
 **Task progress**:
 The count of completed computation targets and lifecycle jobs, relative to their total, after excluding steps known to require repetition; a required fresh attempt starts at zero, while retries and Repair retain valid completed steps. It measures completed steps rather than time, effort, or eligibility for Reuse; the count is unknown when completion cannot be established.
+
+**Subtree progress**:
+The sum of Task progress for a Task and every descendant, counting each computation target and lifecycle job once with equal weight. If any completed count is unknown, the combined completed count is unknown and the total still includes every job. Filtering keeps the full counts. Subtree progress does not establish Reuse.
 
 **Task state**:
 The primary condition of a Task, summarizing its lifecycle, blockers, and job observations. Blockage, failure, and cancellation take precedence in that order over ongoing work.

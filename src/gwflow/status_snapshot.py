@@ -87,6 +87,7 @@ def capture_snapshot(ctx, destination, selectors):
                         "results_root": str(plan.store.locations['results']),
                         "staging_root": str(plan.store.locations['staging'])},
             "total": len(workflow._tasks),
+            "has_composites": workflow._has_composites,
             "tasks": tasks,
             "notices": notices.getvalue().strip(),
             **tree_structure(workflow, plan, names),

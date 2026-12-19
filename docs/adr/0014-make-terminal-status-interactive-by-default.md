@@ -1,5 +1,9 @@
 # Make terminal status interactive by default
 
+[ADR 0023](0023-show-composite-tasks-as-a-status-tree.md) revises the
+entry views and navigation below for workflows with Composite Tasks.
+The terminal capability checks and ordinary-only defaults still apply.
+
 For v0.8.0, `gwflow status` defaults to an interactive view in an interactive
 terminal, provides an explicit option for a static report, and automatically
 produces useful static output when redirected or piped. The maintainer agreed

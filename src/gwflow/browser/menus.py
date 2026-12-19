@@ -11,17 +11,23 @@ from gwflow.reports.task_status import STATES
 
 
 class HelpView(BrowserView):
-    def __init__(self):
+    def __init__(self, *, tree):
         super().__init__(["Keyboard reference"])
+        self.show_tree_keys = tree
 
     def compose(self) -> ComposeResult:
         yield self.heading()
         with VimScroll():
+            if self.show_tree_keys:
+                yield Static("Right expands or selects the first child. Left collapses or selects the parent.\n"
+                             "Space toggles a branch. Press e to expand all or c to collapse all.\n"
+                             "Enter opens Task details or toggles a sibling group.\n"
+                             "Press p to reveal and cycle through originating problems within the filters.\n"
+                             "Clear search and state filters to restore your previous expansion.")
+            else:
+                yield Static("In Groups, Enter opens a group within the selection. Start status with --tree to browse branches.")
             yield Static("Up/Down or j/k: select a row or scroll\nEnter: open a row or activate a control\n"
                          "Esc: close help or go back; stay at the root\n"
-                         "In the Task tree, Right expands or selects the first child. Left collapses or selects the parent.\n"
-                         "Space toggles a branch. Press e to expand all or c to collapse all.\n"
-                         "In the tree, press p to reveal problems and cycle through their originating Tasks.\n"
                          "Home/End: first/last row or beginning/end of details\nPage Up/Page Down: page through rows or details\n"
                          "Tab/Shift+Tab: move between controls and expandable sections\n"
                          "g: grouped summary within the original selection\n?: keyboard reference\nq: quit\n"

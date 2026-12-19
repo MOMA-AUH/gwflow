@@ -126,6 +126,12 @@ gwflow logs align__sample_a__align --stderr --no-pager
 gwflow logs align__sample_a --history
 ```
 
+If your workflow contains a Composite Task, `gwflow status` opens a tree.
+Press Right to explore children, Enter to inspect a Task's own jobs, and
+`g` to compare groups. Static reports expand every branch. Selecting a
+composite includes its descendants in text reports. `--json` returns only
+direct matches. See [status views and progress](docs/reference.md#status-views-and-progress).
+
 A selected run includes required upstream Tasks and reuses valid results.
 `wait` observes existing work. It does not submit or retry jobs.
 Its default inspection interval is 60 seconds, with no time limit.
