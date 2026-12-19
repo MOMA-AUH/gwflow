@@ -269,9 +269,9 @@ class TaskPrompt(_ProgressPrompt):
 
 
 class TreeGroupPrompt(_ProgressPrompt):
-    def __init__(self, group, columns, prefix):
+    def __init__(self, group, columns, prefix, *, detail=""):
         super().__init__(group.label, group.jobs.completed, group.jobs.total, Text(group.reuse), columns,
-                         group_prefix=prefix)
+                         group_prefix=prefix, detail=detail)
 
 
 class JobPrompt:

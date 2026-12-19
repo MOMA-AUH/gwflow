@@ -8,6 +8,7 @@ from pathlib import Path
 import click
 from gwf.core import pass_context
 
+from gwflow.authoring.dependency_graph import is_composite
 from gwflow.authoring.names import public_job_name
 from gwflow.cli.options import command_hints
 from gwflow.cli.status import status_selection
@@ -49,7 +50,7 @@ def capture_snapshot(ctx, destination, selectors):
         matches = status_selection(workflow, selectors, hints)
         plan = plan_workflow(workflow, ctx, selectors=matches)
         names = subtree_selection(plan, matches)
-        rows = selected_rows(workflow, plan, names=names, hints=hints)
+        rows = selected_rows(workflow, plan, names=names, hints=hints, capture_causes=True)
         scheduler_dir = plan.store.recorded_scheduler_directory(default=ctx.working_dir)
         tasks = []
         for row in rows:
@@ -67,7 +68,8 @@ def capture_snapshot(ctx, destination, selectors):
                           "in_composition": row.in_composition,
                           "explicit_match": bool(selectors) and task.name in matches,
                           "attempt": task.attempt['attempt'] if task.attempt else None,
-                          "state": row.state, "completed": row.completed,
+                          "state": row.state, "own_state": row.own_state, "cause": row.cause,
+                          "composite": is_composite(task.structure), "completed": row.completed,
                           "total": row.total, "detail": row.detail, "jobs": jobs,
                           "next_action": NEXT_ACTIONS[task.action], "reason": row.reason,
                           "reason_summary": row.reason_summary, "input_changes": task.input_changes,

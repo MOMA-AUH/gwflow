@@ -35,6 +35,11 @@ class TaskRow:
     detail: str
     jobs: dict[str, str]
     upstream: str = ""
+    own_state: str = field(init=False)
+    cause: str | None = None
+
+    def __post_init__(self):
+        self.own_state = self.state
 
     @property
     def progress(self):
@@ -357,15 +362,48 @@ def observed_jobs(task):
     return counts, incomplete
 
 
+@dataclass(frozen=True)
+class DependencyProblem:
+    source: TaskRow
+    failed_completion: str | None
+
+    @property
+    def origin(self):
+        return self.source.cause or self.source.task.name
+
+    @property
+    def priority(self):
+        return ATTENTION.index(self.source.state)
+
+
+def inherited_cause(row, upstream, affected):
+    if row.own_state not in ATTENTION:
+        return upstream.origin
+    if row.own_state == "blocked" or row.jobs["gwflow_prepare"] not in ("failed", "canceled"):
+        return None
+    # Local workers can fail every job waiting for a failed producer. A later
+    # problem with that producer doesn't explain an independent preparation failure.
+    preparation = row.task.submissions["gwflow_prepare"]
+    waiting = (preparation.intent or {}).get("waiting_for_completions", {})
+    for name, problem in affected.items():
+        if problem.failed_completion and waiting.get(name) == problem.failed_completion:
+            return problem.origin
+
+
 def explain_dependency(row, problems, hints):
     """Keep the original cause across nested Tasks and canceled dependents."""
     task = row.task
-    causes = [problems[name] for name in producer_names(task.structure) if name in problems]
-    if row.state in ATTENTION:
-        causes.append(row)
-    cause = min(causes, key=lambda item: ATTENTION.index(item.state), default=None)
+    affected = {name: problems[name] for name in producer_names(task.structure) if name in problems}
+    upstream = min(affected.values(), key=lambda problem: problem.priority, default=None)
+    if upstream:
+        row.cause = inherited_cause(row, upstream, affected)
+    cause = upstream.source if upstream else None
+    if row.state in ATTENTION and (not upstream or ATTENTION.index(row.state) < upstream.priority):
+        cause = row
     if cause:
-        problems[task.name] = cause
+        completion = task.submissions.get("gwflow_complete")
+        failed = completion and completion.state in ("failed", "cancelled")
+        problems[task.name] = DependencyProblem(cause, completion.submission if failed else None)
     if not row.in_composition:
         return
     if cause and cause is not row:
@@ -579,15 +617,16 @@ def ancestor_context(names):
     return ""
 
 
-def selected_rows(workflow, plan, *, names=None, statuses=(), hints=CommandHints()):
+def selected_rows(workflow, plan, *, names=None, statuses=(), hints=CommandHints(), capture_causes=False):
     rows = []
     problems = {}
+    trace_dependencies = workflow._has_composites or capture_causes
     for task in task_order(workflow, plan):
         selected = names is None or task.name in names
-        if not selected and not workflow._has_composites:
+        if not selected and not trace_dependencies:
             continue
         row = task_row(task, hints)
-        if workflow._has_composites:
+        if trace_dependencies:
             explain_dependency(row, problems, hints)
         if selected and (not statuses or row.state in statuses):
             rows.append(row)

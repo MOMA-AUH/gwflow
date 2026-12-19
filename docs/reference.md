@@ -817,6 +817,19 @@ the previous expansion and position. Press `r` to refresh while keeping
 the filters, expanded branches, highlighted row and scroll position where
 possible.
 
+Collapsed branches count failed, blocked and canceled descendants across
+the selection before filtering. If A fails, its enclosing Baskets and Market
+can both show the failed state. Market counts one failure for A and one
+blockage for Count if Count depends on A. An independent failure of Baskets'
+own Completion counts separately.
+
+Press `p` to reveal the paths to originating problems and focus the first.
+Press it again to cycle through them in tree order. Navigation stays within
+the current selection and filters. To reveal hidden problems, submit an empty
+search with `/` or clear state filters with `f`, `c`, Enter. To inspect an
+origin outside the selection, include its Qualified Task name when starting
+status.
+
 `--tree --details` opens all branches with preparation before children and
 Completion after them. Ordinary computation jobs appear between their own
 preparation and completion jobs. Collapsing a branch hides its descendants
@@ -864,6 +877,7 @@ Search shows Apply and Cancel because shortcut letters are entered as text.
 | Right / Left in the Task tree | Expand or move to the first child Task / collapse or move to the parent |
 | Space in the Task tree | Toggle the highlighted branch |
 | `e` / `c` in the Task tree | Expand / collapse all branches without changing job visibility |
+| `p` in the Task tree | Reveal and cycle through originating problems |
 | Enter | Open the selected row or activate a control |
 | Esc | Return with focus and scroll position preserved; stay at the root |
 | Tab / Shift+Tab | Move between controls and expandable sections |
