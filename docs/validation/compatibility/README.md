@@ -13,12 +13,8 @@ The candidate uses its own supported Python and dependency versions.
 ## Select pinned releases in CI
 
 The [baseline descriptor](baseline.json) uses schema version 2. Its `stable`
-field selects the comparison mode. Before the first stable publication,
-`stable: null` selects the existing source comparison at `source.commit`.
-The source pin must identify a complete Git commit. This provisional comparison
-exercises the 15 lifecycle journeys supported by that bootstrap.
-
-After stable publication, `stable` contains `original`, `latest`, and an
+field selects the comparison mode. In the current checkout, `stable` contains
+`original`, `latest`, and an
 `intermediate` array. Each release reference contains `version`, `source_commit`,
 and `assets`. Versions use final tags from `v1.0.0` onward. Each asset maps its
 exact filename to an object with its `url` and expected `sha256`.
@@ -45,13 +41,12 @@ python tests/select_compatibility.py plan \
   --output build/validation/compatibility-plan.json
 ```
 
-CI reads only the descriptor in its checkout. It never asks GitHub for a moving
-latest release. After stable publication, the Conda job downloads each selected
-bundle and checks every pinned checksum before restoration. It then invokes the
-independent runner for all 18 cases per selected stable baseline. The source job
-runs the provisional comparison only while `stable` remains null.
-The existing controlled runtime checks continue to test restoration before the
-first stable publication. They do not create or publish releases.
+CI reads only the descriptor in its checkout. The Conda job downloads each
+selected bundle, verifies it, and runs all 18 cases per selected stable baseline.
+Historical checkouts with `stable: null` select the provisional source
+comparison at the full Git commit in `source.commit`. That comparison covers
+the 15 lifecycle journeys supported by the bootstrap. The controlled runtime
+simulations exercise restoration independently of the stable baseline matrix.
 
 To run the stable matrix, first install the candidate independently as described
 below. Use the driver interpreter, candidate variables, and a new evidence root:
@@ -295,9 +290,8 @@ Each invocation requires a new evidence root. The runner retains the workflow,
 storage, command transcript, runtime identities, and result counts. Its
 `coverage.json` identifies the baseline version, runtime independence,
 applicability of the logical-input cases, and which of them passed.
-While `stable` is null, CI tests the pinned bootstrap and exercises logical
-inputs in the independent controlled runtime simulations. Once stable releases
-are pinned, CI requires the full independent comparison for each selected release.
+CI requires the full independent comparison for each selected stable release.
+The controlled runtime simulations also exercise logical inputs.
 
 The logical-input workflow decodes a greeting from plain text or gzip under the
 same declared identity. The baseline finishes the Task and cleans its work. The

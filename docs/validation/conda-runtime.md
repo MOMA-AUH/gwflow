@@ -19,12 +19,13 @@ Each group checks its runtime before and after its tests and records the shared
 source, package, manifest, and fixture identities. This transfer capture alone is
 not release qualification. The `conda` job requires all groups and container
 acceptance to pass. It checks complete suite coverage without skipped cases,
-restores the same builds, runs the release smoke tests, and generates the release
-capture. Its package and dependency manifest match every tested group. Fresh-cache
-restoration and qualification follow. PRs and exact-commit release qualification
-share this pipeline. After successful tag qualification, publication consumes
-the complete qualified bundle without
-building another package. Ordinary master pushes do not repeat qualification.
+restores the same builds, and runs the release smoke tests. When CI selects
+[release-process simulations](README.md#release-process-simulations), the job
+also generates the release capture, qualifies fresh-cache restoration, and
+prepares the release bundle. Its package and dependency manifest match every
+tested group. Exact-tag qualification always runs these steps. Publication
+consumes that qualified bundle without building another package. Ordinary
+`master` pushes do not repeat qualification.
 
 CI builds the three Apptainer fixture images in a separate preparation job.
 Every test group and container acceptance job downloads the same images and
@@ -181,9 +182,10 @@ unchanged runtime dependencies and the smoke command's zero exit status.
 The Conda CI job also uses `tests/validate_conda_runtime.py` to test controlled
 missing and corrupt HTTP downloads with empty caches before real qualification.
 Raw logs stay under ignored `build/validation/conda-runtime/`.
-The `conda-runtime-evidence` artifact contains the manifest, capture record, and
-qualification summary and the combined suite coverage record. The complete
-`gwflow-conda-release` artifact retains the package and qualified release bundle. These CI artifacts do not establish a published stable release.
+The `conda-runtime-evidence` artifact contains the combined suite coverage
+record. When simulations run, it also contains the manifest, capture record,
+and qualification summary. A successful simulation run produces the
+`gwflow-conda-release` artifact with the package and qualified release bundle.
 The [release procedure](../releasing.md) consumes the complete qualified bundle
 from successful release qualification at the exact tagged commit. It retains
 checked release attachments on GitHub after publication.

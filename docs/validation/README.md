@@ -1,26 +1,10 @@
 # Validation
 
-The [integrated v1 lifecycle qualification](managed-lifecycle/v1-candidate.md)
-records the tested candidate, the release-critical decisions across commands,
-and their reproducible test inventory.
-
-The [automatic compaction acceptance record](automatic-compaction/README.md) covers
-installed workers, recovery, concurrent writes, and the retained metadata bound.
-
-The [compaction scale and live Slurm record](compaction-scale/README.md) covers
-metadata counts, planning I/O, cache behavior, and the shared-filesystem journey.
-
-Run checks for the current checkout using the procedures below. The feature
-directories preserve historical acceptance evidence, including tested versions,
-source identifiers, commands, outcomes, and deployment limits. Their results
-apply to the recorded implementation and environment; release numbers and issue
-numbers identify that context inside each record.
-
-The [v0.8.0 candidate record](v0.8.0/acceptance.md) ties the combined regression
-journeys and interactive measurements to the installed release candidate and
-documents the separate publication verification procedure.
-The [v0.8.0 publication record](v0.8.0/publication.md) identifies the published
-artifact and records its successful channel installation and smoke checks.
+Use this guide to validate the current checkout. Start with the
+[local checks](#local-checks), then use the [container setup](#container-setup)
+and [backend acceptance procedure](#live-backend-acceptance) for runtime checks.
+The [historical evidence index](#historical-evidence-index) links to results
+for specific source revisions and environments.
 
 ## Maintainer-led HPC testing
 
@@ -154,8 +138,8 @@ dependency policy, fixtures, workflows, or qualification inputs run the simulati
 A failed comparison or invalid classification cannot select omission.
 
 An unrelated application PR still runs every application test, real container
-acceptance, and the applicable provisional or preserved-release compatibility
-comparison. It produces no qualified release bundle. Explicit release
+acceptance, and the checkout-pinned stable compatibility comparisons. It
+produces no qualified release bundle. Explicit release
 qualification always runs the simulations for its exact source and package,
 regardless of the PR path selection.
 
@@ -387,14 +371,25 @@ Run `python tests/benchmark_task_registration.py` to measure an installed versio
 
 ## Historical evidence index
 
-The [installed compatibility baseline](compatibility/README.md) describes the
-two-environment completed, cleaned, and incomplete Task journeys, the pinned bootstrap source,
-runtime provenance, and how to test a later installed candidate against it.
-The provisional comparison uses the pinned native gwf 3 bootstrap. After the
-first stable release is published, the baseline descriptor selects its verified
-release assets for forward 1.x upgrade checks. Historical records retain their
-original versions and results. The [first stable handoff](managed-lifecycle/v1-release-handoff.md)
-records the transition and its verification steps.
+The [installed compatibility guide](compatibility/README.md) describes how
+CI restores independent runtimes for forward 1.x upgrade checks. The
+[baseline descriptor](compatibility/baseline.json) pins the original v1.0.0
+baseline and the latest stable baseline selected by this checkout. It retains
+the native gwf 3 bootstrap pin for historical context.
+
+- [Integrated v1 lifecycle qualification](managed-lifecycle/v1-candidate.md)
+  records the tested candidate, decisions across commands, and test inventory.
+  The [first stable handoff](managed-lifecycle/v1-release-handoff.md) documents
+  the preparation rehearsal and baseline transition.
+- The [automatic compaction acceptance record](automatic-compaction/README.md)
+  covers installed workers, recovery, concurrent writes, and the retained
+  metadata bound. The [scale and live Slurm record](compaction-scale/README.md)
+  covers metadata counts, planning I/O, and the shared-filesystem journey.
+- The [v0.8.0 candidate record](v0.8.0/acceptance.md) covers regression journeys
+  and interactive measurements. The [publication record](v0.8.0/publication.md)
+  identifies the published artifact and its installation and smoke checks.
+  The interactive status work also has [refresh and filter acceptance](status-browser/acceptance.json)
+  and [captured browser measurements](status-browser/measurements.json).
 
 The release column identifies the release associated with the feature. Tested
 package metadata can precede that release; for example, the registry runs used
@@ -431,11 +426,6 @@ text and reconstruct a line larger than the window across UTF-8 boundaries;
 installed-terminal checks cover streams, history, refresh, and cancellation of
 blocked reads. These checks use no production cluster access.
 
-The v0.8.0 interactive status work has [refresh/filter acceptance](status-browser/acceptance.json)
-and [captured browser measurements](status-browser/measurements.json). These record
-implementation checks for issue #229; release preparation and publication remain
-separate work.
-
 The [collapsed tree measurements](status-browser/tree-measurements.json) for
 [#594](https://github.com/MOMA-AUH/gwflow/issues/594) cover 2,051 Tasks and
 6,150 jobs on an Apple M4 running Linux in Docker. The keyboard sequence opened
@@ -454,9 +444,8 @@ python tests/benchmark_status_browser.py --tree --cycles 12 --output build/valid
 The [live-follow measurements](status-browser/follow-measurements.json) record
 issue #232's actual log-read bytes and resource checks through rapid appends,
 replacement, incomplete UTF-8, and repeated follow/pause/close cycles. The record
-identifies the reviewed source commit and package versions; package metadata is
-still 0.7.0 until release preparation. Reproduce it in an installed candidate
-environment with:
+identifies the reviewed source commit and records the then-installed gwflow
+version, 0.7.0. To measure a current checkout, install it and run:
 
 ```sh
 python tests/benchmark_status_follow.py --output build/validation/status-follow/measurements.json

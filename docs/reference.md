@@ -2454,10 +2454,9 @@ and unresolved submissions. Live upgrades, mixed-version frontends and workers,
 downgrades, and storage relocation fall outside the contract.
 
 Each pre-1.0 release supports its own documented authoring interface and durable
-record format. There is no general pre-1.0 guarantee for cross-version Reuse,
-retry, or Repair. Before stable releases are pinned, the provisional comparison
-tests only the selected source baseline and candidate with shared dependencies.
-See the [compatibility evidence](validation/compatibility/README.md).
+record format. Its historical compatibility results apply to the versions tested.
+Current CI compares the candidate against the pinned stable releases in independent
+environments. See the [compatibility evidence](validation/compatibility/README.md).
 
 Factories must use the managed API. Unsupported factories and records have
 no automatic conversion, migration, or adoption path.
@@ -2487,4 +2486,5 @@ unchanged.
 See the [validation guide](validation/README.md) for current installed-package,
 container, and backend checks and the historical evidence index. The
 [release guide](releasing.md) covers artifact validation and publication;
-[earlier release notes](history.md) preserve the version-specific context.
+[release notes by version](releases/) describe published changes and their
+validation.

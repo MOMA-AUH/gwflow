@@ -65,7 +65,6 @@ comparisons were inapplicable under the checkout-pinned descriptor. Both runs
 used attempt 1 and required no retries. No required test coverage was skipped.
 No release publication ran.
 
-Use the [comparison commands](../README.md#compare-suite-shard-counts) to repeat
-the experiment when the workload or runner environment changes. Compare both
-counts at the same full source SHA and retain complete coverage evidence.
-Do not treat these measurements as a general performance guarantee.
+The [historical comparison commands](https://github.com/MOMA-AUH/gwflow/blob/ade57a7b207b2a6fb34d3e451a9068f7085847c3/docs/validation/README.md#compare-suite-shard-counts)
+describe how to rerun the two- and four-shard experiment on revisions with that
+workflow. Current CI uses [five named suites](../README.md#installed-test-suite).

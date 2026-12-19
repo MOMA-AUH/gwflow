@@ -52,8 +52,9 @@ actual agreement and verified remote state.
    metadata and verified publication results are part of approved delivery.
 2. Prepare a focused release branch/PR when needed. Update `pyproject.toml` and
    `conda-recipe/meta.yaml` together, the README example checkout tag, and any
-   packaged Task fixture dependency bounds that exclude the candidate. Preserve
-   the fixtures' independent package versions. Stage proposed notes in
+   packaged Task fixture dependency bounds that exclude the candidate. For a
+   final release, update the “README for the latest release” link to the same tag.
+   Preserve the fixtures' independent package versions. Stage proposed notes in
    `docs/releases/<tag>.md`, identifying unfinished verification accurately.
    Reuse a matching preparation PR. Skip preparation only when the approved
    merged source already contains the necessary metadata and documentation.

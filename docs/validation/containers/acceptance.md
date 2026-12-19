@@ -353,7 +353,7 @@ no skips. The Conda artifact suite passed with 36 explicit runtime skips and
 its packaged smoke. The seven new recovery checks and two host recovery
 regressions also passed locally.
 
-The #99 demonstration in [test_example.py](../../../tests/test_example.py) uses separate
+The #99 demonstration in [the v0.4.0 example tests](https://github.com/MOMA-AUH/gwflow/blob/v0.4.0/tests/test_example.py) uses separate
 prepared summary/report images and independently installed host factories.
 The image build tests check that gwflow is absent and the package command module
 loads. The workflow completes A/B, verifies a byte/mtime-preserving cleanup
@@ -362,7 +362,7 @@ its staged `sales/summary.csv` and `returns/summary.csv` symlinks resolve to the
 respective retained files. The exact report has rows `apples,17,2,15` and
 `pears,8,1,7`; A/B work remains absent, normal logs remain readable, and unchanged
 runs submit no jobs. The original installed host scenario remains covered.
-See the [public demonstration instructions](../../../examples/packaged/README.md) for
+See the [v0.4.0 packaged example](https://github.com/MOMA-AUH/gwflow/blob/v0.4.0/examples/packaged/README.md) for
 image preparation and local/Slurm usage. CI prepares all three images for the
 installed-package suite; the Conda artifact job explicitly skips runtime cases
 while checking the complete host suite and packaged smoke.
@@ -529,11 +529,11 @@ It is a rejection test, not a migration or cross-version reuse matrix. Existing
 host graph, transfer, storage, inspection and ordinary-gwf tests remain in both
 installed-package suites.
 
-Documentation coverage is in the main [README](../../../README.md): explicit authoring
+Documentation coverage is in the [v0.4.0 README](https://github.com/MOMA-AUH/gwflow/blob/v0.4.0/README.md): explicit authoring
 and executor rules; input naming and tracked companions; requested mounts and
 deployment conflicts; clean environment and scratch ownership; launch/output
 failure and shared recovery; deployment visibility and image stability; and
-frontend pathname/size/mtime limits. The [packaged guide](../../../examples/packaged/README.md)
+frontend pathname/size/mtime limits. The [v0.4.0 packaged guide](https://github.com/MOMA-AUH/gwflow/blob/v0.4.0/examples/packaged/README.md)
 provides repeatable authoring, image preparation, local and Slurm commands.
 
 ## Limits
