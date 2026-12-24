@@ -1,13 +1,16 @@
 """Per-output cleanup through installed commands and managed workers."""
 
+import errno
 import json
 import os
 import shlex
 import shutil
 import subprocess
 import sys
+import time
 
 from gwf.backends.local import Client, get_socket_path
+from gwflow.storage import owned_files
 
 import test_cleanup
 import test_exposed_outputs
@@ -147,11 +150,119 @@ for key in ("A", "B"):
         return [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), phase, owner,
                 "clean", selector or owner, "--delete"]
 
+    def test_cleanup_without_native_no_replace_rename_preserves_reuse(self):
+        self.run_complete()
+        for error, selector, path in (("EINVAL", "Pair/Join", self.diagnostics),
+                                      ("ENOSYS", "Pair/Inner", self.left),
+                                      ("EOPNOTSUPP", "Pair/Right", self.right)):
+            with self.subTest(error=error):
+                receipt = self.interrupt_cleanup("rename_error_" + error, 0, owner=selector)
+                self.assertIn(f"Output {path}: Removed", receipt)
+                self.assertFalse(path.exists())
+                self.assertEqual(list(path.parent.glob(".gwflow-clean-*")), [])
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        self.assertIn("3 already removed", self.cli("clean", "Pair", "--delete"))
+        self.assertNoSubmissions(self.cli("run"))
+
+    def test_move_errors_preserve_the_original_and_allow_retry(self):
+        self.run_complete()
+        original = self.diagnostics.stat()
+        for error, message in (("EIO", os.strerror(errno.EIO)), ("EINVAL:busy_output", "injected busy output")):
+            with self.subTest(error=error):
+                receipt = self.interrupt_cleanup("rename_error_" + error, 1)
+                self.assertIn(message, receipt)
+                self.assertEqual(self.diagnostics.stat().st_ino, original.st_ino)
+                self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
+                self.assertEqual(set(self.summary.parent.iterdir()), {self.summary, self.diagnostics})
+        self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete"))
+
+    def test_fallback_never_replaces_a_concurrent_destination(self):
+        self.run_complete()
+        original = self.diagnostics.stat()
+        self.interrupt_cleanup("rename_error_EINVAL:output_collision", 1)
+        occupied, = self.summary.parent.glob(".gwflow-clean-*")
+        self.assertTrue(occupied.is_symlink())
+        self.assertEqual(occupied.read_text(), "hello\nextra\n")
+        self.assertEqual(self.diagnostics.stat().st_ino, original.st_ino)
+        self.assertIn("Uncertain", self.cli("clean", "Pair/Join", "--delete", success=False))
+        self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
+
+    def test_fallback_preserves_both_files_when_the_source_is_swapped_at_move(self):
+        self.run_complete()
+        saved = self.work / "original"
+
+        def substitute():
+            self.diagnostics.rename(saved)
+            shutil.copy2(saved, self.diagnostics)
+
+        code, receipt = self.during_cleanup(substitute, phase="rename_error_EINVAL:gate_output_move")
+        self.assertNotEqual(code, 0, receipt)
+        self.assertIn("changed", receipt)
+        self.assertIn("Uncertain", self.cli("clean", "Pair/Join", "--delete", success=False))
+        self.assertEqual(saved.read_text(), "12 summary\n")
+        self.assertEqual(self.detached_diagnostics().read_text(), "12 summary\n")
+
+    def test_fallback_detects_an_edit_during_directory_sync_even_if_mtime_is_restored(self):
+        self.run_complete()
+
+        def edit():
+            moved = self.detached_diagnostics()
+            before = moved.stat()
+            # Some shared filesystems report ctime in whole seconds.
+            time.sleep(1.05)
+            moved.write_text("00 changed\n")
+            os.utime(moved, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        code, receipt = self.during_cleanup(edit, phase="rename_error_EINVAL:gate_private_sync")
+        self.assertNotEqual(code, 0, receipt)
+        self.assertIn("Uncertain", self.cli("clean", "Pair/Join", "--delete", success=False))
+        self.assertEqual(self.detached_diagnostics().read_text(), "00 changed\n")
+
+    def test_fallback_resumes_after_unlink_and_after_private_directory_removal(self):
+        self.run_complete()
+        self.interrupt_cleanup("rename_error_missing:during_removal", 94)
+        private, = self.summary.parent.glob(".gwflow-clean-*")
+        self.assertEqual(list(private.iterdir()), [])
+        self.interrupt_cleanup("after_private_removal", 134)
+        self.assertFalse(private.exists())
+        self.assertIn("Already removed", self.cli("clean", "Pair/Join", "--delete"))
+        self.assertNoSubmissions(self.cli("run"))
+
+    def test_verified_fallback_move_requires_its_original_directory_to_resume(self):
+        self.run_complete()
+        original = self.diagnostics.stat()
+        self.interrupt_cleanup("rename_error_ENOSYS:verified_move", 133)
+        private, = self.summary.parent.glob(".gwflow-clean-*")
+        moved, = private.iterdir()
+        self.assertEqual(moved.stat().st_ino, original.st_ino)
+        saved = self.work / "saved"
+        private.rename(saved)
+        for scenario in ("missing", "replacement", "symlink"):
+            with self.subTest(scenario=scenario):
+                if scenario == "replacement":
+                    private.mkdir()
+                if scenario == "symlink":
+                    private.rmdir()
+                    private.symlink_to(saved)
+                refused = self.cli("clean", "Pair/Join", "--delete", success=False)
+                self.assertIn(f"Output {self.diagnostics}: Uncertain", refused)
+                self.assertEqual((saved / moved.name).read_text(), "12 summary\n")
+        private.unlink()
+        saved.rename(private)
+        receipt = self.cli("clean", "Pair/Join", "--delete")
+        self.assertIn(f"Output {self.diagnostics}: Removed", receipt)
+        self.assertEqual(list(self.summary.parent.iterdir()), [self.summary])
+        self.assertNoSubmissions(self.cli("run"))
+
     def interrupt_cleanup(self, phase, expected, **options):
         result = subprocess.run(self.cleanup_command(phase, **options), cwd=self.work,
                                 text=True, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return result.stdout + result.stderr
+
+    def detached_diagnostics(self):
+        remaining, = (path for path in self.summary.parent.rglob("*") if path.is_file() and path != self.summary)
+        return remaining
 
     def during_cleanup(self, change, *, env=None, phase="gate_output_intent", owner="Pair/Join"):
         with subprocess.Popen(self.cleanup_command(phase, owner), cwd=self.work, text=True,
@@ -204,7 +315,7 @@ for key in ("A", "B"):
         receipt = self.cli("clean", "Pair/Join", "--delete", env=env, success=False)
         self.assertIn("declarations changed", receipt)
         self.assertEqual(mapping.read_text(), "diagnostics")
-        self.assertIn("12 summary\n", [path.read_text() for path in self.summary.parent.iterdir()])
+        self.assertEqual(self.detached_diagnostics().read_text(), "12 summary\n")
         wrapper.unlink()
         mapping.write_text("summary")
         self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete", env=env))
@@ -230,7 +341,7 @@ for key in ("A", "B"):
         self.assertNotEqual(code, 0, receipt)
         self.assertIn(f"Output {self.diagnostics}: Uncertain", receipt)
         self.assertIn(join["name"], receipt)
-        self.assertIn("12 summary\n", [path.read_text() for path in self.summary.parent.iterdir()])
+        self.assertEqual(self.detached_diagnostics().read_text(), "12 summary\n")
         overrides.unlink()
         self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete", env=env))
         self.assertEqual(list(self.summary.parent.iterdir()), [self.summary])
@@ -405,7 +516,17 @@ for key in ("A", "B"):
         self.run_complete()
         self.interrupt_cleanup("output_after_rename", 132)
         self.assertFalse(self.diagnostics.exists())
-        remaining, = set(self.summary.parent.iterdir()) - {self.summary}
+        remaining = self.detached_diagnostics()
+        # Probe the same filesystem independently. Native cleanup must still
+        # stage directly beside the output when no-replace is available.
+        (self.work / "probe").touch()
+        with owned_files.directory(self.work) as parent:
+            try:
+                owned_files.rename_exclusive("probe", "moved", parent, parent)
+            except owned_files.ExclusiveRenameUnavailable:
+                self.assertEqual(remaining.parent.parent, self.summary.parent)
+            else:
+                self.assertEqual(remaining.parent, self.summary.parent)
         self.assertEqual(remaining.read_text(), "12 summary\n")
         previous = remaining.stat()
         remaining.write_text("00 changed\n")

@@ -748,6 +748,22 @@ class FreshAttemptTests(LocalBackendTestCase):
         self.settle()
         self.assertEqual(self.replacement_state("a", env)["attempt"], selected["attempt"])
 
+    def test_missing_native_directory_rename_keeps_root_recreation_pending(self):
+        self.run_complete()
+        root = self.work / "work"
+        root.rename(self.work / "saved-work")
+        result = subprocess.run(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "rename_error_EINVAL",
+             "a", "run", "--force", "a"], cwd=self.work, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("atomic no-replace directory rename", result.stderr)
+        self.assertIn(str(root), result.stderr)
+        self.assertNoSubmissions(result.stdout + result.stderr)
+        pending = json.loads((self.work / ".gwf/gwflow/owner.json").read_text())["work_recreation"]
+        self.assertEqual(Path(pending["source"]).stat().st_ino, pending["identity"]["inode"])
+        self.assertFalse(root.exists())
+        self.assertEqual((self.work / "results/a/result.txt").read_text(), "a")
+
     def test_occupied_root_install_preserves_pending_directory_and_results(self):
         self.run_complete()
         root = self.work / "work"

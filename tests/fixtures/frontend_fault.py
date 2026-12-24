@@ -1,5 +1,6 @@
 """Interrupt a real CLI at initialization filesystem boundaries."""
 
+import ctypes
 import os
 import errno
 import json
@@ -64,6 +65,8 @@ def fsync(fd):
     path = Path(os.readlink(f"/proc/self/fd/{fd}"))
     if phase == "output_after_rename" and path == work / "results" / task:
         os._exit(132)
+    if phase == "gate_private_sync" and path.name.startswith(".gwflow-clean-"):
+        gate("output")
     if path.parent.name.startswith(".gwflow-bootstrap-") and path.name.startswith(".pending-"):
         bootstrap_fault("temporary_sync")
     if path == work / ".gwf/gwflow" and (path / "owner.json").exists():
@@ -127,6 +130,8 @@ def replace(source, destination, **kwargs):
     if destination == "record-state.json" and selected:
         if phase == "output_intent":
             os._exit(130)
+        if phase == "verified_move" and not (work / "results" / task / "diagnostics.txt").exists():
+            os._exit(133)
         if phase == "gate_output_intent" or (phase == "gate_detached" and
                                              not (work / "results" / task / "diagnostics.txt").exists()):
             gate("output")
@@ -194,6 +199,10 @@ def replace(source, destination, **kwargs):
 
 def rename(source, destination, **kwargs):
     parent = directory(kwargs, "dst_dir_fd")
+    if phase == "busy_output" and source == "diagnostics.txt":
+        raise OSError(errno.EBUSY, "injected busy output")
+    if phase == "gate_output_move" and source == "diagnostics.txt":
+        gate("output")
     attempt_install = parent is not None and (
         parent.name == "tasks" and destination == task
         or parent.name == "attempts" and parent.parent.name == task)
@@ -211,6 +220,8 @@ def rename(source, destination, **kwargs):
 def unlink(path, **kwargs):
     parent = directory(kwargs, "dir_fd")
     result = original_unlink(path, **kwargs)
+    if parent is not None and parent.name.startswith(".gwflow-clean-"):
+        parent = parent.parent
     if phase == "during_removal" and parent == work / "results" / task:
         os._exit(94)
     if phase == "output_error_after_unlink" and parent == work / "results" / task:
@@ -229,6 +240,8 @@ def rmdir(path, **kwargs):
     if phase == "cleanup_staging_error" and parent is not None and "/staging/" in str(parent) + "/":
         raise OSError("injected staging removal failure")
     result = original_rmdir(path, **kwargs)
+    if phase == "after_private_removal" and str(path).startswith(".gwflow-clean-"):
+        os._exit(134)
     if phase == "cleanup_after_workspace_remove" and parent == work / "work" / task:
         os._exit(104)
     return result
@@ -279,6 +292,23 @@ os.replace, os.unlink, os.rename, os.rmdir = replace, unlink, rename, rmdir
 os.mkdir = mkdir
 os.open, os.fsync = open_file, fsync
 os.link = link
+if phase.startswith("rename_error_"):
+    error_name, _, phase = phase.removeprefix("rename_error_").partition(":")
+    load = ctypes.CDLL
+
+    def failed_rename(src, source, dst, destination, flags):
+        if phase == "output_collision":
+            os.symlink("summary.txt", destination, dir_fd=dst)
+        ctypes.set_errno(getattr(errno, error_name))
+        return -1
+
+    def library(name, **kwargs):
+        result = load(name, **kwargs)
+        if name is None:
+            result.renameat2 = None if error_name == "missing" else failed_rename
+        return result
+
+    ctypes.CDLL = library
 if phase in ("after_work_install", "occupied_at_root_install"):
     rename_new = owned_files.rename_exclusive
 

@@ -352,15 +352,19 @@ def initialization_entries(path):
     return entries
 
 
+class ExclusiveRenameUnavailable(WorkflowError):
+    """The runtime or filesystem cannot perform RENAME_NOREPLACE."""
+
+
 def rename_exclusive(source, destination, src, dst):
     # Linux RENAME_NOREPLACE makes the absence check part of the rename.
     rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
     if rename is None:
-        raise WorkflowError("Managed storage requires atomic no-replace rename")
+        raise ExclusiveRenameUnavailable("The runtime lacks renameat2")
     if rename(src, os.fsencode(source), dst, os.fsencode(destination), _RENAME_NOREPLACE):
         error = ctypes.get_errno()
-        if error in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP):
-            raise WorkflowError("Managed storage requires atomic no-replace rename")
+        if error in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+            raise ExclusiveRenameUnavailable(f"Atomic no-replace rename unavailable: {os.strerror(error)}")
         raise OSError(error, os.strerror(error), destination)
 
 
@@ -385,6 +389,11 @@ def commit_directory(source, destination, *, expected=None, exclusive=False):
         if exclusive:
             try:
                 rename_exclusive(source.name, destination.name, src, dst)
+            except ExclusiveRenameUnavailable as exc:
+                raise WorkflowError(
+                    f"Cannot install {destination}: atomic no-replace directory rename is required. "
+                    "Keep the pending directory and retry with RENAME_NOREPLACE support on this filesystem."
+                ) from exc
             except FileExistsError as exc:
                 raise WorkflowError(f"Managed destination already exists: {destination}") from exc
         else:

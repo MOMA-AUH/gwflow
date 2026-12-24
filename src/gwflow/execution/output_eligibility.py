@@ -127,7 +127,7 @@ def preview(store, inventory, observations, backend, ctx):
             return OutputObservation(path, "uncertain", f"unresolved output cleanup: {error}")
         if detached and entry["state"] == "removed":
             return OutputObservation(path, "already_removed", "confirmed removal from this installation")
-        if detached and not owned_files.exists(output_cleanup.temporary(path, entry)):
+        if detached and not owned_files.exists(output_cleanup.staged_file(path, entry)):
             # The unlink already happened. Reconcile the outcome even if new
             # declarations would prohibit a deletion today.
             return OutputObservation(path, "uncertain", "repeat --delete to confirm the prior removal", resume="confirm")
