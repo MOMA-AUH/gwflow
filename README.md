@@ -25,7 +25,7 @@ apptainer --version
 ```
 
 The README on `master` may describe unreleased changes. See the
-[README for the latest release](https://github.com/MOMA-AUH/gwflow/blob/v1.2.0/README.md)
+[README for the latest release](https://github.com/MOMA-AUH/gwflow/blob/v1.2.1/README.md)
 and the [latest release notes](https://github.com/MOMA-AUH/gwflow/releases/latest).
 For another installed version, run `gwflow --version` and open its source tag
 from the [GitHub tag list](https://github.com/MOMA-AUH/gwflow/tags).
@@ -35,10 +35,10 @@ For development from source, use the [validation guide](docs/validation/README.m
 ## Run the example
 
 Clone the release that matches `gwflow --version`, then enter its example directory.
-For v1.2.0:
+For v1.2.1:
 
 ```sh
-git clone --branch v1.2.0 https://github.com/MOMA-AUH/gwflow.git
+git clone --branch v1.2.1 https://github.com/MOMA-AUH/gwflow.git
 cd gwflow/example
 ```
 
