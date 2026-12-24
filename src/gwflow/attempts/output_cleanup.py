@@ -58,10 +58,17 @@ class InstallationCleanup:
             raise WorkflowError("Invalid output cleanup evidence for this installation")
         for path, entry in record["files"].items():
             if (path not in manifest["outputs"] or not isinstance(entry, dict)
-                    or not valid_identifier(entry.get("token")) or entry.get("state") not in ("intent", "detached", "removed")
+                    or not valid_identifier(entry.get("token"))
+                    or entry.get("state") not in ("intent", "detached", "unlinked", "removed")
+                    or entry["state"] == "unlinked" and "private" not in entry
                     or not isinstance(entry.get("identity"), dict) or entry["identity"] != manifest["files"].get(path)
                     or entry["state"] != "intent" and type(entry.get("detached_ctime_ns")) is not int):
                 raise WorkflowError("Invalid per-file output cleanup evidence")
+            if "private" in entry:
+                private = entry["private"]
+                if (entry["state"] == "intent" or not isinstance(private, dict)
+                        or not valid_identifier(private.get("name")) or type(private.get("inode")) is not int):
+                    raise WorkflowError("Invalid private cleanup directory evidence")
         return record["files"]
 
     def removed(self):
@@ -91,6 +98,16 @@ def temporary(path, entry):
     return path.with_name(".gwflow-clean-" + entry["token"])
 
 
+def staged_file(path, entry):
+    staged = temporary(path, entry)
+    return staged / entry["private"]["name"] if "private" in entry else staged
+
+
+def staged_identity(entry):
+    parent = entry["private"]["inode"] if "private" in entry else entry["identity"]["parent"]
+    return {**entry["identity"], "parent": parent, "ctime_ns": entry["detached_ctime_ns"]}
+
+
 def detached(path, entry):
     """Absence requires proof of a checked rename, never just a deletion intent."""
     expected = entry["identity"]
@@ -106,9 +123,19 @@ def detached(path, entry):
         # distinguish it from a later edit or inode reuse under the private name.
         raise WorkflowError(f"Missing output without verified removal: {path}")
     if owned_files.exists(staged):
-        if (entry["state"] == "removed" or
-                identity(staged) != {**expected, "ctime_ns": entry["detached_ctime_ns"]}):
+        if entry["state"] == "removed":
+            raise WorkflowError(f"Detached output recreated during cleanup: {path}")
+        if "private" in entry:
+            private = entry["private"]
+            with owned_files.directory(staged) as fd:
+                allowed = {private["name"]} if entry["state"] == "detached" else set()
+                if os.fstat(fd).st_ino != private["inode"] or set(os.listdir(fd)) - allowed:
+                    raise WorkflowError(f"Private cleanup directory changed: {staged}")
+        file = staged_file(path, entry)
+        if owned_files.exists(file) and identity(file) != staged_identity(entry):
             raise WorkflowError(f"Detached output changed during cleanup: {path}")
+    elif "private" in entry and entry["state"] == "detached":
+        raise WorkflowError(f"Missing private cleanup directory before confirmed unlink: {staged}")
     return True
 
 

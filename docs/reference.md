@@ -1875,7 +1875,13 @@ installation, it checks for active or unresolved Submissions across all recorded
 Tasks, including Tasks outside the Execution scope. A blocked run preserves the
 recorded directory for retry. An unexplained replacement root is rejected.
 Recreation requires atomic no-replace directory rename on the root's
-filesystem. If a required root goes offline during a run, retry after restoring
+filesystem. If `RENAME_NOREPLACE` is unavailable, gwflow preserves the pending
+replacement and stops before invalidating results. Keep that directory and
+the bookkeeping intact and retry once the runtime and filesystem support
+the operation. Root recreation must install the exact recorded directory
+at a fixed path, so it cannot use the private namespace available for file
+cleanup.
+If a required root goes offline during a run, retry after restoring
 storage access so the frontend can assess recreation. Before each backend
 admission the frontend checks the required roots and, for jobs that need Task
 work, the recorded workspace. A prepared transfer can still install its checked
@@ -2170,13 +2176,24 @@ recovery. Device numbers are checked locally during removal.
 
 gwflow records intent for each file before removing it. It rechecks ownership,
 the installation, Completion, exposure and scheduler activity, then moves
-the file to a private name in the same directory without overwriting anything.
+the file out of its installed location.
 It reloads the workflow in a separate process to catch declaration changes
 during scheduler checks. Keep workflow loading free of side effects.
-It verifies that move before deleting the bytes. A filesystem without atomic
-no-replace rename cannot perform this cleanup. Each confirmed removal stays
-with its installation in the compacted records. Work cleanup starts separately
-after output cleanup.
+
+When available, Linux `RENAME_NOREPLACE` moves the file to a private name
+in the same directory. On filesystems that lack this operation, including
+some BeeGFS mounts, gwflow claims that name by creating a new owner-only
+directory. It moves the file inside under a fresh random name. This requires
+atomic directory creation and atomic file rename between directories on the
+same filesystem. Both methods refuse an occupied cleanup name. Moving the
+file preserves any replacement that arrives at the original path during
+the move. A hard link followed by unlinking the original path could delete
+that replacement. An open reader can prevent a move on some filesystems.
+Close the reader before retrying.
+
+gwflow verifies the moved file against the open original before deleting
+it. Each confirmed removal stays with its installation in the compacted
+records. Work cleanup starts separately after output cleanup.
 
 Check the per-file outcomes after an interruption. Repeat the same
 `clean --delete` command to finish a verified removal or continue with eligible
@@ -2186,9 +2203,13 @@ especially changed paths or a missing file with no verified move. Never
 recreate a removed file by hand.
 Until the file's owner confirms removal, cleanup keeps its readers' work
 and outputs. Repeat cleanup for the owner before cleaning a reader separately.
-If cleanup stopped between the move and durable verification, gwflow cannot
-prove which file occupies the private name. It leaves the bytes untouched
-and blocks replacement. Keep the results and bookkeeping for investigation.
+If cleanup stopped after claiming the private name but before recording a
+verified move, gwflow cannot prove ownership of that name. It leaves the
+bytes untouched and blocks replacement. Keep the results and bookkeeping
+for investigation. After a verified move, retry checks the private directory
+and file identities. gwflow records an empty private directory before
+removing it so a retry can distinguish that removal from a missing directory
+that might still contain the file.
 
 An unchanged run can reuse the producer and its completed readers after
 confirmed removal, even during partial cleanup. Selecting the producer alone
