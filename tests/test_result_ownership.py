@@ -2,9 +2,12 @@
 
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from collections import Counter
 from itertools import permutations
 
 from gwf.exceptions import WorkflowError
@@ -102,24 +105,56 @@ class OwnershipCommandScalingTests(LocalBackendTestCase):
         self.assertRegex(output, r"(?m)^task799\s+pending\s+0/3\b")
         self.assertNotRegex(output, r"(?m)^task(?!799\b)\d+\s")
 
-    def test_initialization_and_planning_comparison_bounds_as_inventory_grows(self):
-        for count in (8, 16, 32):
-            with self.subTest(tasks=count):
-                self.configure_workflow(count)
-                _, report = self.probe("run")
-                comparisons = sum(phase.get("ownership_comparisons", 0) for phase in report["counts"].values())
-                self.assertGreater(comparisons, 0)
-                # Each initialization reads the current complete inventory.
-                # Its two mutation checks must have aggregate quadratic,
-                # rather than cubic, overlap-comparison cost.
-                self.assertLessEqual(comparisons, 2 * count * count)
-                self.finish()
-                for command in (("status",), ("run", "--dry-run")):
-                    _, report = self.probe(*command)
-                    comparisons = sum(phase.get("ownership_comparisons", 0) for phase in report["counts"].values())
-                    self.assertGreater(comparisons, 0)
-                    self.assertLessEqual(comparisons, count)
-                self.assertEqual((self.work / f"results/samples/{count - 1}/report/value").read_text(), "value")
+    def test_fresh_run_of_four_tasks(self):
+        self.check_fresh_run(4)
+
+    def test_fresh_run_of_eight_tasks(self):
+        self.check_fresh_run(8)
+
+    def test_fresh_run_of_sixteen_tasks(self):
+        self.check_fresh_run(16)
+
+    def measure_fresh_run(self, count, *, instrument):
+        self.configure_workflow(count)
+        command = ("run", "--details")
+        if instrument:
+            output, report = self.probe(*command)
+            # Cover every frontend phase, including selection and initialization.
+            measured = sum(map(Counter, report["counts"].values()), Counter())
+            measured["selection_reads"] = sum(
+                n for phase in report["paths"].values() for path, n in phase.items()
+                if path.startswith("read:") and path.endswith("/current.json"))
+        else:
+            start = time.perf_counter()
+            output = self.cli(*command)
+            measured = {"seconds": time.perf_counter() - start}
+        self.assertIn(f"Planned submissions: {3 * count} jobs across {count} Tasks.", output)
+        self.assertIn(f"Submitted {3 * count} jobs across {count} Tasks.", output)
+        self.finish()
+        for index in range(count):
+            self.assertRegex(output, rf"Task task{index}\s+Run\s+")
+            for local in ("gwflow_prepare", "compute", "gwflow_complete"):
+                self.assertIn(f"task{index}__{local}", output)
+            self.assertEqual((self.work / f"results/samples/{index}/report/value").read_text(), "value")
+        reuse = self.cli("run")
+        self.assertNoSubmissions(reuse)
+        self.assertEqual(reuse.count("Reuse"), count)
+
+        return measured
+
+    def check_fresh_run(self, count):
+        measured = self.measure_fresh_run(count, instrument=True)
+        self.assertLessEqual(measured["recorded_task_visits"], 2 * count)
+        self.assertGreater(measured["ownership_comparisons"], 0)
+        self.assertLessEqual(measured["ownership_comparisons"], 3 * count)
+        self.assertGreater(measured["selection_reads"], 0)
+        self.assertLessEqual(measured["selection_reads"], 10 * count)
+
+        for command in (("status",), ("run", "--dry-run")):
+            _, report = self.probe(*command)
+            comparisons = sum(phase.get("ownership_comparisons", 0) for phase in report["counts"].values())
+            self.assertGreater(comparisons, 0)
+            self.assertLessEqual(comparisons, count)
 
 
 class OwnershipMutationTests(LocalBackendTestCase):
@@ -142,6 +177,31 @@ class OwnershipMutationTests(LocalBackendTestCase):
         return {str(path.relative_to(self.work)): (path.read_bytes(), path.stat().st_ino, path.stat().st_mtime_ns)
                 for path in (self.work / "results").rglob("*") if path.is_file()}
 
+    def test_interrupted_first_selection_rechecks_omitted_ownership_on_resume(self):
+        path, original = self.omitted_owner()
+        self.configure_workflow(result_dir="samples/c/report")
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().replace("alias='a'", "alias='c'"))
+        before = self.result_snapshot()
+        interrupted = subprocess.run(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work),
+             "before_removal", "c", "run"],
+            cwd=self.work, capture_output=True, text=True, timeout=30)
+        self.assertEqual(interrupted.returncode, 92, interrupted.stdout + interrupted.stderr)
+        selected = self.task_attempts()["c"]
+        changed = {**original, "result_dir": "samples/c/report/child"}
+        result, = self.scenario([["run"]], [
+            {"pass": 0, "after": "planned", "write": {str(path): changed}},
+        ])
+        self.assertNotEqual(result["exit_code"], 0, result)
+        self.assertIn("ownership conflict", result["output"])
+        self.assertNoSubmissions(result["output"])
+        self.assertEqual(self.result_snapshot(), before)
+        write_record(path, original)
+        self.run_complete()
+        self.assertEqual(self.task_attempts()["c"], selected)
+        self.assertIn("Reuse", self.cli("run"))
+
     def test_initialization_rereads_omitted_ownership_after_planning(self):
         self.check_after_planning(repair=False)
 
@@ -154,11 +214,13 @@ class OwnershipMutationTests(LocalBackendTestCase):
             (self.work / "results/samples/a/report/renamed.txt").unlink()
         selected = record_path(self.work, "a", "attempt.json")
         before = read_record(selected), self.result_snapshot(), (self.work / "trace").read_bytes()
-        for changed, diagnostic in (({**original, "result_dir": "samples/a/report/child"}, "ownership conflict"),
-                                    ({}, "Malformed selected attempt")):
-            with self.subTest(diagnostic=diagnostic):
+        conflict = {**original, "result_dir": "samples/a/report/child"}
+        for fault, diagnostic in (({"write": {str(path): conflict}}, "ownership conflict"),
+                                  ({"write": {str(path): {}}}, "Malformed selected attempt"),
+                                  ({"remove": [str(path)]}, "Malformed selected attempt")):
+            with self.subTest(fault=fault):
                 result, = self.scenario([["run", "a", *([] if repair else ["--force"])]], [
-                    {"pass": 0, "after": "planned", "write": {str(path): changed}},
+                    {"pass": 0, "after": "planned", **fault},
                 ])
                 self.assertNotEqual(result["exit_code"], 0, result)
                 self.assertIn(diagnostic, result["output"])

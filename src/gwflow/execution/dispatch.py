@@ -87,6 +87,14 @@ def _select_attempts(plan, workflow, ctx):
             if activity.reason:
                 raise WorkflowError(f"Task {attempt['task']}: {activity.reason}")
 
+    # The submission guard serializes selections. Check the whole layout
+    # once for new and resumed initializations, including omitted owners.
+    # Replacements also recheck individually at the point of mutation.
+    check_batch = any(task.action == "initialize" or (task.action == "fresh" and task.attempt is None)
+                      for task in plan.tasks)
+    if check_batch:
+        plan.store.validate_result_ownership(workflow._result_dirs)
+
     selected = []
     for task in plan.tasks:
         if task.action in ("fresh", "initialize", "prepare", "continue", "retry", "transfer", "repair", "compact"):
@@ -104,6 +112,9 @@ def _select_attempts(plan, workflow, ctx):
             # A fast completion can finish before its frontend saves the ack.
             # Reconcile it even when no further jobs need submission.
             selected.append((task, task.attempt))
+    if check_batch:
+        # Check the durable selections before admitting any jobs.
+        plan.store.validate_result_ownership(workflow._result_dirs)
     return selected
 
 
