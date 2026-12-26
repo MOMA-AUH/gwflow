@@ -376,6 +376,14 @@ down from 16, 64 and 256. Run `python tests/benchmark_ownership_submission.py`
 against an installed version to collect filesystem counts and separate
 uninstrumented submission times. Worker Completion runs outside the measurement.
 
+The [current Task attempt measurements](attempt-reads-622.json) cover one
+producer and two consumers that each read three Retained outputs. During
+`gwflow run`, 31 recorded lookups opened 31 locks and created 31 access
+markers, down from 62 each. Forcing one consumer reduced both counts from
+38 to 19 while the same 35 JSON decodes remained necessary. Run
+`python tests/benchmark_attempt_reads.py` against an installed version to
+measure frontend operations and separate uninstrumented command times.
+
 ## Historical evidence index
 
 The [installed compatibility guide](compatibility/README.md) describes how

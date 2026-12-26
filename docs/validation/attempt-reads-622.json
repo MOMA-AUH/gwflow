@@ -1,0 +1,192 @@
+{
+  "date": "2026-12-26",
+  "issue": "https://github.com/MOMA-AUH/gwflow/issues/622",
+  "baseline_source": "83c1ce8e92f0150d41f458d46f1d03545afb0e64",
+  "candidate_source": "72322b2c2c40ffb21468d8c1e805ea3d278d9242",
+  "commands": [
+    "python -m pip install --quiet --no-build-isolation --no-deps . tests/fixtures/packaged_tasks/packages/summary-task tests/fixtures/packaged_tasks/packages/report-task",
+    "python -m pip check",
+    "python -m compileall -q src tests example",
+    "python tests/benchmark_attempt_reads.py"
+  ],
+  "scope": [
+    "The same candidate test harness ran against both installations in separate offline Linux containers. Each command started from a completed workflow with one producer and two consumers, each reading three Retained outputs from that producer.",
+    "Counts cover recorded Task lookups in the instrumented frontend. Logical accesses include cached reads. Open counts include attempted opens. Read counts measure stream reads and decode counts measure JSON decodes. Missing counts mean zero. Marker counts cover symlink creation, readlink and removal. These are Python operations.",
+    "Seconds measure three separate uninstrumented CLI invocations after the instrumented run, excluding the subsequent wait. Other test processes shared the host. Timings do not establish a speedup or predict Slurm or BeeGFS performance.",
+    "The planning cache already avoided duplicate physical reads and decodes. The new lookup halves logical reads of the selection and attempt, lock opens and marker operations. During fresh initialization the readiness record can still be absent."
+  ],
+  "baseline": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.1",
+    "sha256": {
+      "gwflow.attempts.records": "e66eb14c1fef6924af0abf0c184fa70da35c8f0c901eef0b14887f8bee5ed785",
+      "gwflow.attempts.store": "b44a9c321586a1794560b6597a410e107c9a9ad719a4193f29a6c944874f715a",
+      "gwflow.storage.owned_files": "91b37b988f98aa138c2a1c0ea0525c2b8e770603fac6fad64f8f8f34ce290ee8"
+    },
+    "runs": [
+      {
+        "command": [
+          "run",
+          "--dry-run"
+        ],
+        "lookups": 31,
+        "counts": {
+          "logical:attempt.json": 62,
+          "logical:current.json": 62,
+          "logical:ready.json": 62,
+          "open:records.lock": 62,
+          "readlink:marker": 124,
+          "remove:marker": 62,
+          "symlink:marker": 62
+        },
+        "seconds": [
+          0.3100222920002125,
+          0.31265545799988104,
+          0.3115167919995656
+        ]
+      },
+      {
+        "command": [
+          "run"
+        ],
+        "lookups": 31,
+        "counts": {
+          "logical:attempt.json": 62,
+          "logical:current.json": 62,
+          "logical:ready.json": 62,
+          "open:records.lock": 62,
+          "readlink:marker": 124,
+          "remove:marker": 62,
+          "symlink:marker": 62
+        },
+        "seconds": [
+          0.26913670899966746,
+          0.27533241700029976,
+          0.27742220900017855
+        ]
+      },
+      {
+        "command": [
+          "run",
+          "--force",
+          "sample0"
+        ],
+        "lookups": 19,
+        "counts": {
+          "decode:attempt.json": 2,
+          "decode:current.json": 17,
+          "decode:record-state.json": 16,
+          "logical:attempt.json": 38,
+          "logical:current.json": 38,
+          "logical:ready.json": 36,
+          "open:attempt.json": 2,
+          "open:current.json": 17,
+          "open:ready.json": 2,
+          "open:record-state.json": 16,
+          "open:records.lock": 38,
+          "read:attempt.json": 2,
+          "read:current.json": 17,
+          "read:record-state.json": 16,
+          "readlink:marker": 76,
+          "remove:marker": 38,
+          "symlink:marker": 38
+        },
+        "seconds": [
+          0.35281541700032903,
+          0.3726941260001695,
+          0.3633030420000978
+        ]
+      }
+    ]
+  },
+  "candidate": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.1",
+    "sha256": {
+      "gwflow.attempts.records": "e27eb181f6535b451d0963eea182758db7646f95c9f7528fa38a67d358d496ca",
+      "gwflow.attempts.store": "9877d2aa95cdb2ad4cbbfbb596e1c717c3da51d3e9f718e8e99fe1e27a1aaecb",
+      "gwflow.storage.owned_files": "2ea816e3fe88d34bfcb49ea67a7f9658c8e1224ef0784da0f04d3c441134e9c8"
+    },
+    "runs": [
+      {
+        "command": [
+          "run",
+          "--dry-run"
+        ],
+        "lookups": 31,
+        "counts": {
+          "logical:attempt.json": 31,
+          "logical:current.json": 31,
+          "logical:ready.json": 31,
+          "open:records.lock": 31,
+          "readlink:marker": 62,
+          "remove:marker": 31,
+          "symlink:marker": 31
+        },
+        "seconds": [
+          0.26356083299970123,
+          0.2671184999999241,
+          0.26182474999995975
+        ]
+      },
+      {
+        "command": [
+          "run"
+        ],
+        "lookups": 31,
+        "counts": {
+          "logical:attempt.json": 31,
+          "logical:current.json": 31,
+          "logical:ready.json": 31,
+          "open:records.lock": 31,
+          "readlink:marker": 62,
+          "remove:marker": 31,
+          "symlink:marker": 31
+        },
+        "seconds": [
+          0.26284383400025035,
+          0.26707366699974955,
+          0.26562095899998894
+        ]
+      },
+      {
+        "command": [
+          "run",
+          "--force",
+          "sample0"
+        ],
+        "lookups": 19,
+        "counts": {
+          "decode:attempt.json": 2,
+          "decode:current.json": 17,
+          "decode:record-state.json": 16,
+          "logical:attempt.json": 19,
+          "logical:current.json": 19,
+          "logical:ready.json": 19,
+          "open:attempt.json": 2,
+          "open:current.json": 17,
+          "open:ready.json": 2,
+          "open:record-state.json": 16,
+          "open:records.lock": 19,
+          "read:attempt.json": 2,
+          "read:current.json": 17,
+          "read:record-state.json": 16,
+          "readlink:marker": 38,
+          "remove:marker": 19,
+          "symlink:marker": 19
+        },
+        "seconds": [
+          0.35270704200002,
+          0.3492600009999478,
+          0.37315558299997065
+        ]
+      }
+    ]
+  }
+}
