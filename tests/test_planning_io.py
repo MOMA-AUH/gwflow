@@ -244,6 +244,12 @@ class ProducerEvidenceTests(LocalBackendTestCase):
                 self.assertNoSubmissions(self.cli("run"))
 
     def test_concurrent_reselection_of_an_omitted_consumer_invalidates_its_lookup(self):
+        self.check_reselection("sample0")
+
+    def test_concurrent_reselection_of_a_selected_consumer_invalidates_its_lookup(self):
+        self.check_reselection("sample1")
+
+    def check_reselection(self, selected):
         self.configure_workflow(consumers=2, references=3)
         self.run_complete()
         selection = next(self.work.glob(".gwf/gwflow/owners/*/tasks/sample1/current.json"))
@@ -251,8 +257,8 @@ class ProducerEvidenceTests(LocalBackendTestCase):
         self.run_complete("sample1", "--force")
         attempt = record_path(self.work, "sample1", "attempt.json")
         self.assertNotEqual(read_record(attempt)["attempt"], previous["attempt"])
-        # Inspecting sample0 still needs a coherent inventory of other owners.
-        first, later = self.scenario([["run", "sample0"], ["run", "sample1", "--dry-run", "--details"]], [
+        # Inspecting sample0 also needs a coherent inventory of other owners.
+        first, later = self.scenario([["run", selected], ["run", "sample1", "--dry-run", "--details"]], [
             {"pass": 0, "after": str(attempt), "write": {str(selection): previous}},
         ])
         self.assertNotEqual(first["exit_code"], 0, first["output"])
