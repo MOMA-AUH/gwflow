@@ -170,7 +170,7 @@ class ManagedCoordinationTests(LocalBackendTestCase):
         self.assertIn("unresolved submission", self.cli("run", success=False))
         self.assertFalse((self.work / "results/sample").exists())
 
-    def slurm_environment(self):
+    def slurm_environment(self: LocalBackendTestCase):
         binaries = self.work / "slurm-bin"
         binaries.mkdir()
         implementation = (FIXTURES / "slurm_command.py").read_text()

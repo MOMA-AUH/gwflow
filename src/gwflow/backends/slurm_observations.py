@@ -95,12 +95,18 @@ class ObservedSlurmOps(SlurmOps):
             return None
         return self.query_error
 
-    def prepare_producer_observations(self, job_ids):
-        """Limit this fresh snapshot's accounting to the consumer's producers."""
+    def prepare_producer_observations(self, submissions):
+        """Batch this consumer's producers and identify names active under other IDs."""
         # get_job_states collects every tracked ID for whole-workflow planning.
         # Keep the backend's name-to-ID mapping for exact identity checks.
         self.tracked_ids.clear()
-        self.prepare_observations(job_ids)
+        # A failed batch blocks admission, but other batches can still
+        # establish an exact producer failure that must be recorded.
+        self.prepare_observations(submissions.values(), allow_missing_accounting=True)
+        # Scan the live queue once for the whole admission. Accounting can
+        # still show the original ID as pending after the live ID changes.
+        return {name for job_id, rows in (self.queue or {}).items() for name, state in rows
+                if name in submissions and submissions[name] != job_id and not state.is_final()}
 
     def prepare_observations(self, job_ids, *, allow_missing_accounting=False):
         self.tracked_ids.update(job_id for job_id in job_ids if is_slurm_job_id(job_id))
