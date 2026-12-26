@@ -4,19 +4,24 @@ import os
 import shlex
 import sys
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import uuid4
 
 from gwf import Target
 from gwf.backends import BackendStatus
+from gwf.backends.slurm import SUBMISSION_ARGS_OPTION
+from gwf.core import Context
 from gwf.exceptions import WorkflowError
 from gwf.log_storage import get_log_paths
 from gwf.scheduling import submit_backend
 
+from gwflow.attempts.store import Store
 from gwflow.attempts.submission_records import identity, intent_path, read_intent, submission_name
 from gwflow.authoring.dependency_graph import predecessors
 from gwflow.authoring.names import public_job_name
 from gwflow.backends.local import LocalSubmissionRejected
+from gwflow.backends.slurm import ManagedSlurmBackend
+from gwflow.backends.slurm_observations import is_slurm_job_id
 from gwflow.inspection import observation_cache
 from gwflow.storage import owned_files
 from gwflow.submissions import activity_checks, tracking
@@ -165,6 +170,27 @@ def submit(store, attempt, intent, target, dependencies, backend, hashes, outcom
     return JobObservation(outcome.local, "active", intent, job_id)
 
 
+def _job_options(workflow, declaration, local):
+    if local == "gwflow_complete":
+        return {**workflow.defaults, **workflow.completion_defaults}
+    if local == "gwflow_prepare":
+        return {**workflow.defaults, **workflow.preparation_defaults}
+    return declaration.targets[local].options
+
+
+def _managed_chain(workflow, task):
+    # gwf appends slurm_args *after* its mandatory afterok option. An
+    # override anywhere in the Task can sever the chain from preparation.
+    if not task.pending or task.pending[0] != "gwflow_prepare":
+        return False
+    declaration = workflow._task_at(task.name)
+    for local in task.pending:
+        args = _job_options(workflow, declaration, local).get(SUBMISSION_ARGS_OPTION) or ()
+        if any(not isinstance(arg, str) or arg.startswith(("-d", "--dep")) for arg in args):
+            return False
+    return True
+
+
 def _job(store, attempt, local, workflow, intent):
     finishing = local == "gwflow_complete"
     preparing = local == "gwflow_prepare"
@@ -174,9 +200,7 @@ def _job(store, attempt, local, workflow, intent):
                attempt["task"], attempt["attempt"], "finish" if finishing else "prepare" if preparing else "execute", intent["admission"]]
     if computing:
         command.append(local)
-    options = ({**workflow.defaults, **workflow.completion_defaults} if finishing
-               else {**workflow.defaults, **workflow.preparation_defaults} if preparing
-               else declaration.targets[local].options)
+    options = _job_options(workflow, declaration, local)
     kwargs = {}
     if computing and declaration.targets[local].executor is not None:
         kwargs["executor"] = declaration.targets[local].executor
@@ -201,8 +225,20 @@ def _log_aliases(working_dir, public_name, job_name):
             owned_files.sync_directory(logs)
 
 
+def _fresh_completion(store, attempt, job, backend, fresh_ids):
+    """Only trust this dispatch's own exact, still selected Slurm acknowledgement."""
+    if (job.state != "active" or fresh_ids.get(job.job_id) is not job
+            or backend.get_tracked_id(Target(job.submission, [], [], {})) != job.job_id):
+        return False
+    with store.records(attempt).access():
+        intent = read_intent(store, attempt, "gwflow_complete")
+        return (intent == job.intent and store.read(
+            attempt, f"admissions/{intent['admission']}/ack.json", "submission-ack",
+            **identity(intent), job_id=job.job_id) is not None)
+
+
 @observation_cache.planning_pass()
-def _producer_dependencies(store, attempt, submitted, backend, ctx):
+def _producer_dependencies(store, attempt, submitted, backend, ctx, fresh_ids):
     producers = []
     for name in attempt["producers"]:
         completion = submitted[name].get("gwflow_complete")
@@ -211,6 +247,10 @@ def _producer_dependencies(store, attempt, submitted, backend, ctx):
         producer = store.producer_attempt(attempt, name)
         activity_checks.require_inactive_history(store, producer, backend, ctx, before_submit=True)
         producers.append((producer, completion))
+
+    if fresh_ids and all(_fresh_completion(store, producer, job, backend, fresh_ids)
+                         for producer, job in producers):
+        return [Target(job.submission, [], [], {}) for _, job in producers]
 
     # Take the admission's live snapshot only after every history check.
     slurm_completions = _slurm_completions(store, producers, ctx)
@@ -239,23 +279,45 @@ def _dependencies(attempt, local, observed):
 class Admission:
     """One dispatch session, including previously admitted producer jobs."""
 
-    store: object
+    store: Store
     workflow: object
-    ctx: object
+    ctx: Context
     backend: object
     hashes: object
     submitted: dict
     needed_roots: set
     finish_without_workspace: set
+    strict_admission: bool
+    fresh_ids: dict[str, JobObservation | None] = field(default_factory=dict)
 
-    def admit(self, task, attempt, local, outcome, waiting_for):
+    def admit_task(self, task, attempt, outcomes):
+        fresh_slurm = (not self.strict_admission and isinstance(self.backend, ManagedSlurmBackend)
+                       and task.action == "fresh" and _managed_chain(self.workflow, task))
+        waiting_for = {name: completion.submission for name in attempt["producers"]
+                       if (completion := self.submitted[name].get("gwflow_complete")) and completion.state == "active"}
+        for local in task.pending:
+            job = self._admit(task, attempt, local, outcomes[task.name, local], waiting_for, fresh_slurm)
+            self.submitted[task.name][local] = job
+            # submit() returns only after publishing the acknowledgement.
+            # A previously tracked ID or repeated acknowledgement needs a
+            # scheduler identity check. Never trust a chain through that ID.
+            if not self.strict_admission and isinstance(self.backend, ManagedSlurmBackend):
+                if not is_slurm_job_id(job.job_id):
+                    fresh_slurm = False
+                    continue
+                fresh_slurm = (fresh_slurm and job.job_id not in self.backend.ops.tracked_ids
+                               and job.job_id not in self.fresh_ids)
+                self.fresh_ids[job.job_id] = job if fresh_slurm else None
+
+    def _admit(self, task, attempt, local, outcome, waiting_for, fresh_slurm):
         def check_admission(dependencies):
             # A continuation can acquire an earlier Submission when its new intent is published.
             if task.action not in ("fresh", "initialize"):
                 activity_checks.require_inactive_history(
                     self.store, attempt, self.backend, self.ctx, before_submit=True,
                     check_finisher=local != "gwflow_complete")
-            producers = _producer_dependencies(self.store, attempt, self.submitted, self.backend, self.ctx)
+            producers = _producer_dependencies(self.store, attempt, self.submitted, self.backend, self.ctx,
+                                               self.fresh_ids if fresh_slurm else None)
             if local == "gwflow_prepare" or "gwflow_prepare" not in task.pending:
                 dependencies[:0] = producers
             self.store.require_submission_storage(

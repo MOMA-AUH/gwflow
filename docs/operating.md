@@ -146,11 +146,32 @@ exact Submission identity in memory. The numeric-only gwf terminal cache is
 ignored, including entries written by earlier frontends. No cache migration is
 performed. If accounting is disabled, only visible queue records supply state.
 
-When `run` rechecks producer Completion submissions, it checks earlier
-submissions first. For each consumer job it then takes a fresh Slurm queue
-snapshot and requests accounting for the producer IDs in batches of up to
-1,024. This also applies when a local consumer needs results from Slurm.
-Each producer must still satisfy its own identity and Completion checks.
+By default, `gwflow -b slurm run` trusts the IDs Slurm just acknowledged for
+fresh attempts in the same run. Once gwflow has saved every producer's
+Completion acknowledgement, it submits consumer preparation with all those
+IDs as mandatory `afterok` dependencies. Computation waits for preparation,
+and Completion waits for computation. For a Composite Task, preparation waits
+for the children and Completion waits for preparation. These jobs need no
+additional frontend producer queries. Workers still check producer attempts,
+inputs, Retained outputs, checked Completion and required record compaction.
+
+If a producer fails or Slurm recycles its ID after acknowledgement, you may
+learn about it later. Dependent jobs may already be submitted and can stay
+pending. Check `gwflow status` and cancel blocked jobs if necessary. A rejected
+submission or lost acknowledgement interrupts the run. Inspect the reported
+Submissions before retrying.
+
+Use `gwflow -b slurm run --strict-admission` to catch failures or changed
+identities before each consumer job, especially on clusters that recycle
+IDs quickly. This costs extra scheduler queries. Both modes keep earlier
+submission and replacement checks. Mixed or inherited dependencies, retries,
+resumed attempts, ambiguous acknowledgements and dependency overrides in
+`slurm_args` use the full checks. Local execution is unchanged.
+
+For each full check, gwflow checks earlier submissions first, then takes a
+fresh Slurm queue snapshot and requests accounting for the producer IDs in
+batches of up to 1,024. This also applies when a local consumer needs results
+from Slurm. Each producer must satisfy its own identity and Completion checks.
 
 Missing history, unreadable queries, and contradictory names leave activity
 unresolved. They cannot establish inactivity or authorize Cancellation.

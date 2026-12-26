@@ -2,10 +2,11 @@
 
 import json
 import shlex
+import shutil
 import time
 
 from record_fixtures import record_path, remove_record
-from support import LocalBackendTestCase
+from support import FIXTURES, LocalBackendTestCase
 import test_managed_recovery
 
 
@@ -33,7 +34,8 @@ class SlurmAdmissionTests(LocalBackendTestCase):
             "@task_template\n"
             "def step(inputs):\n"
             "    task = Task(inputs=inputs)\n"
-            "    job = task.target('compute', inputs=inputs, outputs=['value'])\n"
+            f"    args = {options.get('consumer_args', [])!r} if inputs else []\n"
+            "    job = task.target('compute', inputs=inputs, outputs=['value'], slurm_args=args)\n"
             "    if inputs:\n"
             "        sources = ' '.join('{i%d}' % i for i in range(len(inputs)))\n"
             "        job << shell('cat ' + sources + ' > value', **{f'i{i}': src for i, src in enumerate(inputs)})\n"
@@ -55,23 +57,61 @@ class SlurmAdmissionTests(LocalBackendTestCase):
         self.finish()
         return env
 
-    def measured_run(self, env, backend="slurm", *, success=True):
+    def measured_run(self, env, backend="slurm", *, strict=False, success=True):
+        options = ["--strict-admission"] if strict else []
         started = time.perf_counter()
-        run = self.cli("-b", backend, "run", "consumer", success=success,
+        run = self.cli("-b", backend, "run", "consumer", *options, success=success,
                        env={**env, "GWFLOW_TEST_RECORD_SLURM_QUERIES": "1"})
-        print(f"\n{backend} run {time.perf_counter() - started:.3f}s")
+        print(f"\n{backend} run {options} {time.perf_counter() - started:.3f}s")
         return run, self.slurm_records("queries")
 
-    def test_active_producer_checks_share_one_queue_and_accounting_batch_per_consumer_job(self):
-        self.check_active_producers(2)
+    def test_fresh_consumer_uses_both_acknowledged_completions_without_more_queries(self):
+        self.check_active_producers(2, strict=False)
 
-    def test_more_producers_and_unrelated_queue_rows_keep_the_same_query_counts(self):
+    def test_composite_waits_for_child_and_reader_waits_for_both_completions(self):
+        shutil.copy(FIXTURES / "composites.py", self.work / "library.py")
+        gate = f"while [ ! -e {shlex.quote(str(self.release))} ]; do sleep .05; done; "
+        (self.work / "workflow.py").write_text(
+            "from gwflow import Workflow\n"
+            "from library import Inner, Left\n"
+            "gwf = Workflow()\n"
+            f"inner = gwf.task(Inner('input.txt', trace={gate!r}))\n"
+            "gwf.task(Left(inner.outputs['value']), alias='consumer')\n"
+        )
+        env = self.slurm_environment()
+        try:
+            run, queries = self.measured_run(env)
+            self.assertIn("Submitted 8 jobs across 3 Tasks", run)
+            self.assertEqual([(q["command"], q["submitted"]) for q in queries], [("squeue", 0)])
+            _, _, child, prepare, complete, reader, _, _ = self.slurm_records("submitted")
+            self.assertTrue(prepare["name"].startswith("Inner__gwflow_prepare__"))
+            self.assertTrue(complete["name"].startswith("Inner__gwflow_complete__"))
+            self.assertTrue(reader["name"].startswith("consumer__gwflow_prepare__"))
+            self.assertIn("--dependency=afterok:" + child["id"], prepare["args"])
+            self.assertIn("--dependency=afterok:" + prepare["id"], complete["args"])
+            self.assertIn(f"--dependency=afterok:{complete['id']}:{child['id']}", reader["args"])
+        finally:
+            self.release.touch()
+        self.finish()
+        self.assertEqual((self.work / "results/consumer/value.txt").read_text(), "hello\n")
+        self.assertNoSubmissions(self.cli("-b", "slurm", "run", "consumer", env=env))
+
+    def test_strict_producer_checks_share_one_queue_and_accounting_batch_per_consumer_job(self):
+        self.check_active_producers(2, strict=True)
+
+    def test_more_producers_and_unrelated_queue_rows_keep_the_same_strict_query_counts(self):
+        self.check_larger_graph(strict=True)
+
+    def test_more_producers_need_no_additional_frontend_queries_by_default(self):
+        self.check_larger_graph(strict=False)
+
+    def check_larger_graph(self, *, strict):
         self.configure_workflow(producers=6)
         # The fixture submits the first producer's held Completion as 10003.
         rows = [f"{i}|R|other{i}" for i in range(20000, 24096)]
         (self.work / "slurm-observations.json").write_text(json.dumps({
             "squeue": {"10003": {"extra_rows": rows}}}))
-        self.check_active_producers(6)
+        self.check_active_producers(6, strict=strict)
 
     def test_existing_tracking_does_not_expand_producer_accounting_batches(self):
         env = self.slurm_environment()
@@ -91,6 +131,85 @@ class SlurmAdmissionTests(LocalBackendTestCase):
             self.assertCountEqual(batch, completions)
         self.finish()
 
+    def test_dependency_override_on_computation_requires_checks_from_preparation(self):
+        # A later sbatch option could bypass preparation. Check both producers
+        # even before admitting the first job of that consumer.
+        self.configure_workflow(consumer_args=["--dependency=afterok:10001"])
+        self.check_recycled_id()
+
+    def test_conflicting_tracking_requires_a_fresh_identity_check(self):
+        (self.work / ".gwf").mkdir(exist_ok=True)
+        (self.work / ".gwf/slurm-backend-tracked.json").write_text(json.dumps({"another-submission": "10006"}))
+        self.check_recycled_id()
+
+    def test_strict_admission_detects_a_recycled_id_before_preparation(self):
+        self.check_recycled_id("--strict-admission")
+
+    def test_duplicate_acknowledged_ids_cannot_identify_both_producers(self):
+        # Slurm has already returned 10003 for p0. Its queue record cannot
+        # establish p1's identity even if a second acknowledgement repeats it.
+        (self.work / "slurm-observations.json").write_text(json.dumps({
+            "sbatch": {"10006": {"reported_id": "10003"}}}))
+        try:
+            result, queries = self.measured_run(self.slurm_environment(), success=False)
+            jobs = self.slurm_records("submitted")
+            self.assertEqual(len(jobs), 6)
+            self.assertIn(jobs[-1]["name"], result)
+            self.assertIn(6, [q["submitted"] for q in queries if q["command"] == "squeue"])
+        finally:
+            self.release.touch()
+
+    def test_one_inherited_producer_requires_rechecking_both_completions(self):
+        self.check_recycled_id(inherit=True)
+
+    def check_recycled_id(self, *options, inherit=False):
+        env = self.slurm_environment()
+        (self.work / "slurm-observations.json").write_text(json.dumps({
+            "squeue": {"10006": {"name": "another-submission"}}}))
+        try:
+            if inherit:
+                self.cli("-b", "slurm", "run", "p0", env=env)
+            result = self.cli("-b", "slurm", "run", "consumer", *options, env=env, success=False)
+            jobs = self.slurm_records("submitted")
+            self.assertEqual(len(jobs), 6)
+            self.assertIn(jobs[-1]["name"], result)
+        finally:
+            self.release.touch()
+
+    def test_lost_producer_acknowledgement_interrupts_submission_and_blocks_retry(self):
+        self.check_lost_acknowledgement()
+
+    def test_sbatch_rejection_does_not_retry_without_the_required_dependency(self):
+        # The acknowledged ID is unavailable to sbatch when preparation asks
+        # to wait for it. Never fall back to a submission without afterok.
+        (self.work / "slurm-observations.json").write_text(json.dumps({
+            "sbatch": {"10006": {"reported_id": "92999"}}}))
+        try:
+            result = self.cli("-b", "slurm", "run", "consumer", env=self.slurm_environment(), success=False)
+            self.assertIn("Invalid controlled Slurm job identifier: 92999", result)
+            self.assertIn("consumer__gwflow_prepare: acceptance unconfirmed", result)
+            self.assertEqual(len(self.slurm_records("submitted")), 6)
+        finally:
+            self.release.touch()
+
+    def test_strict_admission_also_stops_on_a_lost_acknowledgement(self):
+        self.check_lost_acknowledgement("--strict-admission")
+
+    def check_lost_acknowledgement(self, *options):
+        env = self.slurm_environment()
+        try:
+            run = self.cli("-b", "slurm", "run", "consumer", *options, success=False,
+                           env={**env, "GWFLOW_TEST_SLURM_LOSE_ACK": "p1__gwflow_complete"})
+            self.assertIn("lost Slurm acknowledgement", run)
+            self.assertIn("p1__gwflow_complete: acceptance unconfirmed", run)
+            jobs = self.slurm_records("submitted")
+            self.assertEqual(len(jobs), 6)
+            retry = self.cli("-b", "slurm", "run", "consumer", *options, env=env, success=False)
+            self.assertIn(jobs[-1]["name"], retry)
+            self.assertEqual(self.slurm_records("submitted"), jobs)
+        finally:
+            self.release.touch()
+
     def test_cancellation_between_admissions_blocks_the_next_job_and_survives_expired_history(self):
         env = self.slurm_environment()
         # The first accounting batch sees both held Completions. The second
@@ -98,7 +217,8 @@ class SlurmAdmissionTests(LocalBackendTestCase):
         (self.work / "slurm-observations-after-sacct.json").write_text(json.dumps({
             "squeue": {"10006": {"missing": True}}, "sacct": {"10006": {"state": "CANCELLED"}}}))
         try:
-            result = self.cli("-b", "slurm", "run", "consumer", "--details", env=env, success=False)
+            result = self.cli("-b", "slurm", "run", "consumer", "--strict-admission", "--details",
+                              env=env, success=False)
             jobs = self.slurm_records("submitted")
             self.assertEqual(len(jobs), 7)
             self.assertTrue(jobs[-1]["name"].startswith("consumer__gwflow_prepare__"))
@@ -113,6 +233,61 @@ class SlurmAdmissionTests(LocalBackendTestCase):
         finally:
             self.release.touch()
 
+    def test_failed_compaction_after_admission_blocks_the_consumer_until_retry(self):
+        self.check_late_failure()
+
+    def test_worker_refuses_damaged_producer_output_despite_successful_dependencies(self):
+        shutil.copy(FIXTURES / "job_fault.py", self.work)
+        (self.work / "job-fault.json").write_text(json.dumps({"gate_before_preparation": True}))
+        env = self.slurm_environment()
+        try:
+            self.cli("-b", "slurm", "run", "consumer",
+                     env={**env, "GWFLOW_TEST_SLURM_JOB_FAULT": "consumer__gwflow_prepare"})
+            self.release.touch()
+            self.wait_for((self.work / "preparation-held").exists)
+            (self.work / "results/p1/value").write_text("damaged")
+        finally:
+            self.release.touch()
+            (self.work / "preparation-release").touch()
+        self.settle()
+        logs = self.cli("-b", "slurm", "logs", "consumer__gwflow_prepare", "--stderr", "--no-pager", env=env)
+        self.assertIn("Expected producer p1", logs)
+        self.assertFalse((self.work / "results/consumer/value").exists())
+
+    def test_strict_admission_also_requires_compaction_and_rechecks_at_retry(self):
+        self.check_late_failure("--strict-admission")
+
+    def check_late_failure(self, *options):
+        shutil.copy(FIXTURES / "job_fault.py", self.work)
+        (self.work / "job-fault.json").write_text(json.dumps({"compaction_fault": "error-during-deletion"}))
+        env = self.slurm_environment()
+        try:
+            run = self.cli("-b", "slurm", "run", "consumer", *options,
+                           env={**env, "GWFLOW_TEST_SLURM_JOB_FAULT": "p1__gwflow_complete"})
+            self.assertIn("Submitted 9 jobs across 3 Tasks", run)
+        finally:
+            self.release.touch()
+        self.settle()
+        self.assertEqual((self.work / "results/p1/value").read_bytes(), b"x")
+        self.assertFalse((self.work / "results/consumer/value").exists())
+        preview = self.cli("-b", "slurm", "run", "consumer", "--dry-run", env=env)
+        self.assertIn("compaction", preview)
+        self.assertNotRegex(preview, r"Task consumer\s+Reuse")
+
+        run = self.cli("-b", "slurm", "run", "consumer", *options,
+                       env={**env, "GWFLOW_TEST_RECORD_SLURM_QUERIES": "1"})
+        self.assertIn("Submitted 4 jobs across 2 Tasks", run)
+        self.settle()
+        jobs = self.slurm_records("submitted")
+        completion = jobs[9]
+        self.assertTrue(completion["name"].startswith("p1__gwflow_complete__"))
+        expected = [jobs[2]["id"], completion["id"]]
+        checks = [q["submitted"] for q in self.slurm_records("queries")
+                  if q["command"] == "sacct" and accounting_ids(q) == expected]
+        self.assertEqual(checks, [10, 11, 12])
+        self.assertEqual((self.work / "results/consumer/value").read_bytes(), b"xx")
+        self.assertNoSubmissions(self.cli("-b", "slurm", "run", "consumer", *options, env=env))
+
     def test_exact_cancellation_is_recorded_even_while_accounting_is_unavailable(self):
         env = self.slurm_environment()
         # One exact terminal row remains visible in the live snapshot while
@@ -121,7 +296,7 @@ class SlurmAdmissionTests(LocalBackendTestCase):
             "squeue": {"10006": {"reported_state": "CA"}}}))
         (self.work / "sacct-error").touch()
         try:
-            result = self.cli("-b", "slurm", "run", "consumer", env=env, success=False)
+            result = self.cli("-b", "slurm", "run", "consumer", "--strict-admission", env=env, success=False)
             self.assertIn("Controlled scheduler query failure", result)
             self.assertEqual(len(self.slurm_records("submitted")), 6)
             (self.work / "sacct-error").unlink()
@@ -138,7 +313,7 @@ class SlurmAdmissionTests(LocalBackendTestCase):
         (self.work / "slurm-observations.json").write_text(json.dumps({
             "squeue": {"10006": {"reported_id": "92999"}}}))
         try:
-            result = self.cli("-b", "slurm", "run", "consumer", env=env, success=False)
+            result = self.cli("-b", "slurm", "run", "consumer", "--strict-admission", env=env, success=False)
             jobs = self.slurm_records("submitted")
             self.assertEqual(len(jobs), 6)
             self.assertIn(jobs[-1]["name"], result)
@@ -191,9 +366,10 @@ class SlurmAdmissionTests(LocalBackendTestCase):
         self.finish()
         self.assertEqual((self.work / "results/consumer/value").read_bytes(), b"xx")
 
-    def check_active_producers(self, count):
+    def check_active_producers(self, count, *, strict):
+        env = self.slurm_environment()
         try:
-            result, queries = self.measured_run(self.slurm_environment())
+            result, queries = self.measured_run(env, strict=strict)
         finally:
             self.release.touch()
         consumer_start = 3 * count
@@ -214,8 +390,8 @@ class SlurmAdmissionTests(LocalBackendTestCase):
         report_timings("before dispatch", [q for q in queries if q["submitted"] == 0])
         report_timings("producer", [q for q in queries if q["submitted"] > 0])
         # Fresh attempts have no earlier submissions. The initial dispatch
-        # query precedes all sbatch calls, then only consumer admissions query.
-        admissions = [consumer_start, consumer_start + 1, consumer_start + 2]
+        # query precedes all sbatch calls. Only strict mode queries again.
+        admissions = [consumer_start, consumer_start + 1, consumer_start + 2] if strict else []
         self.assertEqual([q["submitted"] for q in queries if q["command"] == "squeue"], [0, *admissions])
         accounting = [q for q in queries if q["command"] == "sacct"]
         self.assertEqual([q["submitted"] for q in accounting], admissions)
@@ -223,3 +399,9 @@ class SlurmAdmissionTests(LocalBackendTestCase):
             self.assertCountEqual(accounting_ids(query), completions)
         self.finish()
         self.assertEqual((self.work / "results/consumer/value").read_bytes(), b"x" * count)
+        options = ["--strict-admission"] if strict else []
+        reuse = self.cli("-b", "slurm", "run", "consumer", *options, env=env)
+        self.assertNoSubmissions(reuse)
+        self.assertEqual(self.slurm_records("submitted"), jobs)
+        for task in [*producers, "consumer"]:
+            self.assertRegex(reuse, rf"Task {task}\s+Reuse\s+")

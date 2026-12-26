@@ -44,6 +44,12 @@ class StartupTests(unittest.TestCase):
                     self.assertIn("tree by default", help_text)
                     self.assertIn("gwflow status Market --json", help_text)
                     self.assertIn("gwflow status Market --grouped", help_text)
+                if arguments == ("run", "--help"):
+                    help_text = " ".join(result.stdout.split())
+                    self.assertIn("--strict-admission", help_text)
+                    self.assertIn("before each consumer job", help_text)
+                    self.assertIn("IDs acknowledged in this run", help_text)
+                    self.assertIn("dependent jobs pending", help_text)
                 if arguments == ("--version",):
                     self.assertIn("gwflow", result.stdout)
                     self.assertIn(importlib.metadata.version("gwflow"), result.stdout)
