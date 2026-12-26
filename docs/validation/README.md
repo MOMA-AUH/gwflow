@@ -384,6 +384,15 @@ markers, down from 62 each. Forcing one consumer reduced both counts from
 `python tests/benchmark_attempt_reads.py` against an installed version to
 measure frontend operations and separate uninstrumented command times.
 
+The [fresh Slurm admission measurements](slurm-admission-623.json) vary one
+or three producers and three or six consumer jobs independently. With three
+producers and six consumer jobs, producer record reads fell from 252 to 48.
+Lock opens and access marker creations each fell from 54 to 18. Both versions
+issued only the initial frontend queue query. Run
+`python tests/benchmark_slurm_admission.py` against an installed version for
+filesystem counts and separate submission timings with controlled Slurm
+commands and a local worker.
+
 ## Historical evidence index
 
 The [installed compatibility guide](compatibility/README.md) describes how

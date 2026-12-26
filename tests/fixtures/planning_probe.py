@@ -22,6 +22,7 @@ import time
 class Probe:
     def __init__(self):
         self.phase = "startup"
+        self.start_alias = os.environ.get("GWFLOW_PROBE_START_ALIAS")
         self.frames = {}
         self.counts = defaultdict(Counter)
         self.paths = defaultdict(Counter)
@@ -144,6 +145,9 @@ class Probe:
 
         def counted(*args, **kwargs):
             path = self.path(args[1] if name == "symlink" else args[0], kwargs)
+            if name == "symlink" and self.start_alias == os.path.basename(path):
+                self.paths.clear()
+                self.start_alias = None
             if name in ("open", "symlink", "remove", "readlink"):
                 self.lookup_operation(name, path)
             category = ("directory_opens" if args[1] & os.O_DIRECTORY else "file_opens") if name == "open" else name

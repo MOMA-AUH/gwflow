@@ -25,13 +25,17 @@ def consolidate(records, root, *, phase="compacted", remove=True):
     return state
 
 
+def selected_attempt_directory(work, task):
+    task_root = next((work / '.gwf/gwflow').glob('owners/*/tasks/' + task))
+    current = json.loads((task_root / 'current.json').read_text())
+    return task_root / 'attempts' / current['attempt']
+
+
 def record_path(work, task, pattern):
     """Locate selected logical evidence for corruption tests in either phase."""
     from fnmatch import fnmatch
 
-    task_root = next((work / '.gwf/gwflow').glob('owners/*/tasks/' + task))
-    current = json.loads((task_root / 'current.json').read_text())
-    root = task_root / 'attempts' / current['attempt']
+    root = selected_attempt_directory(work, task)
     state = json.loads((root / 'record-state.json').read_text())
     names = (state['records'] if state['phase'] != 'individual'
              else (str(path.relative_to(root)) for path in root.rglob('*.json')))

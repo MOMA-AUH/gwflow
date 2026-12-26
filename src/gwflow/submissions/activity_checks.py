@@ -28,17 +28,23 @@ from gwflow.submissions.observations import (
 )
 
 
+def submission_history(store, attempt):
+    """Check selected intents against the complete archive under one lock."""
+    with store.records(attempt).access():
+        selected = {local: read_intent(store, attempt, local) for local in lifecycle_jobs(attempt["executions"])}
+        return selected["gwflow_complete"], earlier_admission_tokens(store, attempt, selected.values())
+
+
 def require_inactive_history(store, attempt, backend, ctx, *, before_submit=False, check_finisher=False):
     """Protect an admission from earlier work and a still-selected dependent Completion."""
     with ExitStack() as resources:
         finisher = None
         if before_submit:
             resources.enter_context(observation_cache.planning_pass())
-            with store.records(attempt).access():
-                selected = {local: read_intent(store, attempt, local) for local in lifecycle_jobs(attempt["executions"])}
-                finisher = selected["gwflow_complete"] if check_finisher else None
-                if finisher is None and not earlier_admission_tokens(store, attempt, selected.values()):
-                    return
+            completion, earlier = submission_history(store, attempt)
+            finisher = completion if check_finisher else None
+            if finisher is None and not earlier:
+                return
             backend = resources.enter_context(submission_observer(backend, ctx))
         conflicts = superseded_activity(store, attempt, backend, ctx, for_submission=True)
         if conflicts:

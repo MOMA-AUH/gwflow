@@ -2,7 +2,7 @@
 
 import json
 import os
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from copy import copy, deepcopy
 from pathlib import Path
 from uuid import uuid4
@@ -356,23 +356,27 @@ class Store:
             if destination := self._existing_destination(name, result_dir):
                 raise WorkflowError(f"Unowned existing Task destination: {destination}")
             return None
-        attempt = self._selected_attempt(name, result_dir)
-        if attempt is None:
-            if (self._existing_destination(name, result_dir) is not None
-                    or owned_files.exists(self._task_dir(name)) and not self.unselected_initialization(name)):
-                raise WorkflowError(f"Missing ownership/attempt evidence for Task {name!r}; existing files are not adopted")
-        return attempt
+        with self._selected_attempt(name, result_dir) as attempt:
+            if attempt is not None:
+                return attempt
+        if (self._existing_destination(name, result_dir) is not None
+                or owned_files.exists(self._task_dir(name)) and not self.unselected_initialization(name)):
+            raise WorkflowError(f"Missing ownership/attempt evidence for Task {name!r}; existing files are not adopted")
+        return None
 
     @observation_cache.observation()
     def recorded_current(self, name):
-        return self._selected_attempt(name, _RECORDED_DESTINATION)
+        with self._selected_attempt(name, _RECORDED_DESTINATION) as attempt:
+            return attempt
 
+    @contextmanager
     def _selected_attempt(self, name, result_dir):
         # Selection is published independently of the attempt lock.
         recorded = result_dir is _RECORDED_DESTINATION
         with owned_files.stable_json(self._task_dir(name) / "current.json") as current:
             if current is None and not recorded:
-                return None
+                yield None
+                return
             if (not _matches(current, "current", owner=self.owner["owner"], task=name)
                     or not valid_identifier(current.get("attempt"))):
                 if recorded:
@@ -390,7 +394,7 @@ class Store:
                 ready = self.read(attempt, "ready.json", "ready")
                 if ready is not None:
                     self._workspace_identity(attempt, ready)
-                return attempt
+                yield attempt
 
     def unselected_initialization(self, name):
         """Recognize abandoned owned plans, never completed work or submissions."""
@@ -466,8 +470,16 @@ class Store:
                 raise ResultOwnershipConflict(f"Results directory ownership conflict: Task {name!r} at {path} "
                                               f"overlaps Task {previous!r} at {previous_path}")
 
+    @contextmanager
+    def observing_producer(self, attempt, name):
+        """Keep the selected producer locked for short reads of its own records."""
+        with self._selected_attempt(name, _RECORDED_DESTINATION) as producer:
+            yield self._bound_producer(attempt, name, producer)
+
     def producer_attempt(self, attempt, name):
-        producer = self.recorded_current(name)
+        return self._bound_producer(attempt, name, self.recorded_current(name))
+
+    def _bound_producer(self, attempt, name, producer):
         if producer["attempt"] != attempt["producers"][name]:
             raise WorkflowError(f"Expected producer {name} attempt {attempt['producers'][name]} changed; a fresh consumer attempt is required")
         return producer
