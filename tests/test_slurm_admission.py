@@ -1,11 +1,15 @@
 """Revalidate producer Completion submissions through the installed run command."""
 
+from collections import Counter
 import json
 import shlex
 import shutil
+import subprocess
+import sys
 import time
+from uuid import uuid4
 
-from record_fixtures import record_path, remove_record
+from record_fixtures import read_record, record_path, remove_record, write_record
 from support import FIXTURES, LocalBackendTestCase
 import test_managed_recovery
 
@@ -39,6 +43,9 @@ class SlurmAdmissionTests(LocalBackendTestCase):
             "    if inputs:\n"
             "        sources = ' '.join('{i%d}' % i for i in range(len(inputs)))\n"
             "        job << shell('cat ' + sources + ' > value', **{f'i{i}': src for i, src in enumerate(inputs)})\n"
+            f"        for i in range({options.get('computations', 1) - 1}):\n"
+            "            extra = task.target(f'extra{i}', inputs=inputs, outputs=[f'copy{i}'])\n"
+            "            extra << shell('cat ' + sources + f' > copy{i}', **{f'i{k}': src for k, src in enumerate(inputs)})\n"
             "    else:\n"
             f"        job << {gate + 'printf x > value'!r}\n"
             "    task.retain('value', source=job.output('value'), path='value')\n"
@@ -67,6 +74,87 @@ class SlurmAdmissionTests(LocalBackendTestCase):
 
     def test_fresh_consumer_uses_both_acknowledged_completions_without_more_queries(self):
         self.check_active_producers(2, strict=False)
+
+    def interrupted_consumer(self, edit, *, force=False):
+        env = self.slurm_environment()
+        options = []
+        if force:
+            self.release.touch()
+            self.cli("-b", "slurm", "run", "p1", env=env)
+            self.finish()
+            self.release.unlink()
+            options = ["--force", "p1"]
+        env["GWFLOW_TEST_RECORD_SLURM_QUERIES"] = "1"
+        with subprocess.Popen(
+            [sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work), "gate_admission_compute",
+             "consumer", "-b", "slurm", "run", "consumer", *options], cwd=self.work, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        ) as process:
+            try:
+                self.wait_for((self.work / "frontend-held").exists)
+                jobs = self.slurm_records("submitted")
+                self.assertEqual(len(jobs), 10 if force else 7)
+                self.assertTrue(jobs[-1]["name"].startswith("consumer__gwflow_prepare__"))
+                token = jobs[-2]["name"].rsplit("__", 1)[1]
+                edit(record_path(self.work, "p1", f"admissions/{token}/ack.json"))
+            finally:
+                (self.work / "frontend-release").touch()
+                output, _ = process.communicate(timeout=30)
+                self.release.touch()
+        self.assertEqual(process.returncode, 1, output)
+        self.assertEqual(self.slurm_records("submitted"), jobs)
+        return output
+
+    def test_failed_producer_completion_between_admissions_stops_computation(self):
+        def fail(ack):
+            identity = read_record(ack)
+            del identity["job_id"]
+            write_record(ack.with_name("outcome.json"),
+                         {**identity, "kind": "gwflow.job-outcome", "state": "failed"})
+            (self.work / "slurm-observations.json").write_text(json.dumps({
+                "squeue": {"10006": {"missing": True}}, "sacct": {"10006": {"state": "FAILED"}}}))
+
+        self.assertIn("failed", self.interrupted_consumer(fail))
+
+    def test_recorded_slurm_failure_between_admissions_stops_computation(self):
+        def cancel(ack):
+            write_record(ack.with_name("slurm-failure.json"),
+                         {**read_record(ack), "kind": "gwflow.slurm-completion-failure", "state": "cancelled"})
+
+        self.assertIn("cancelled", self.interrupted_consumer(cancel))
+
+    def test_reselected_producer_between_admissions_stops_computation(self):
+        def replace(ack):
+            attempts = ack.parents[3]
+            previous = next(path for path in attempts.iterdir() if path != ack.parents[2])
+            current = attempts.parent / "current.json"
+            selected = json.loads(current.read_text())
+            current.write_text(json.dumps({**selected, "attempt": previous.name}))
+
+        self.assertIn("Expected producer p1 attempt", self.interrupted_consumer(replace, force=True))
+
+    def test_superseded_live_completion_between_admissions_stops_computation(self):
+        def replace(ack):
+            selected = record_path(self.work, "p1", "submissions/*/gwflow_complete-intent.json")
+            intent = read_record(selected)
+            token = uuid4().hex
+            updated = {**intent, "admission": token, "submission": intent["job"] + "__" + token}
+            write_record(selected, updated)
+            write_record(ack.parent.parent / token / "intent.json", updated)
+
+        self.assertIn("earlier submissions prevent submission", self.interrupted_consumer(replace))
+        self.assertIn(7, [q["submitted"] for q in self.slurm_records("queries")])
+
+    def test_missing_acknowledgement_between_admissions_requires_full_checks(self):
+        self.interrupted_consumer(remove_record)
+        self.assertIn(7, [q["submitted"] for q in self.slurm_records("queries")])
+
+    def test_conflicting_acknowledgement_between_admissions_requires_full_checks(self):
+        def conflict(ack):
+            write_record(ack, {**read_record(ack), "job_id": "10003"})
+
+        self.interrupted_consumer(conflict)
+        self.assertIn(7, [q["submitted"] for q in self.slurm_records("queries")])
 
     def test_composite_waits_for_child_and_reader_waits_for_both_completions(self):
         shutil.copy(FIXTURES / "composites.py", self.work / "library.py")
@@ -434,3 +522,82 @@ class SlurmAdmissionTests(LocalBackendTestCase):
         self.assertEqual(self.slurm_records("submitted"), jobs)
         for task in [*producers, "consumer"]:
             self.assertRegex(reuse, rf"Task {task}\s+Reuse\s+")
+
+
+class FreshProducerReadTests(LocalBackendTestCase):
+    workers = 1
+    configure_workflow = SlurmAdmissionTests.configure_workflow
+    slurm_environment = SlurmAdmissionTests.slurm_environment
+    slurm_records = SlurmAdmissionTests.slurm_records
+
+    def submit_graph(self, producers, computations, *, probe) -> dict:
+        self.configure_workflow(producers=producers, computations=computations)
+        # Hold the only worker before it touches records. Count frontend I/O
+        # from the consumer preparation log alias through the last admission.
+        shutil.copy(FIXTURES / "job_fault.py", self.work)
+        (self.work / "job-fault.json").write_text(json.dumps({"gate_before_preparation": True}))
+        env = {**self.slurm_environment(), "GWFLOW_TEST_SLURM_JOB_FAULT": "p0__gwflow_prepare",
+               "GWFLOW_TEST_RECORD_SLURM_QUERIES": "1"}
+        command = ("-b", "slurm", "run", "consumer")
+        report = self.work / "probe.json"
+        try:
+            if probe:
+                result = subprocess.run(
+                    [sys.executable, str(FIXTURES / "planning_probe.py"), str(report), *command],
+                    cwd=self.work, capture_output=True, text=True, timeout=60,
+                    env={**env, "GWFLOW_PROBE_START_ALIAS": "consumer__gwflow_prepare.stdout"})
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            else:
+                start = time.perf_counter()
+                self.cli(*command, env=env)
+                elapsed = time.perf_counter() - start
+            jobs = self.slurm_records("submitted")
+            queries = self.slurm_records("queries")
+        finally:
+            (self.work / "release").touch()
+            (self.work / "preparation-release").touch()
+        self.assertEqual([(q["command"], q["submitted"]) for q in queries], [("squeue", 0)])
+        self.assertEqual(len(jobs), producers * 3 + computations + 2)
+        prepare, *targets, complete = jobs[3 * producers:]
+        for job, parents in [(prepare, jobs[2:3 * producers:3]), (complete, targets),
+                             *((target, [prepare]) for target in targets)]:
+            self.assertIn("--dependency=afterok:" + ":".join(item["id"] for item in parents), job["args"])
+        self.finish()
+        self.assertEqual((self.work / "results/consumer/value").read_bytes(), b"x" * producers)
+        self.assertNoSubmissions(self.cli(*command, env=env))
+        if not probe:
+            return {"seconds": elapsed}
+        counts = Counter()
+        for paths in json.loads(report.read_text())["paths"].values():
+            for operation, count in paths.items():
+                action, _, path = operation.partition(":")
+                if "/tasks/p" not in path:
+                    continue
+                name = path.split("/")[-1]
+                if name.startswith(".record-access-"):
+                    counts[action + ":marker"] += count
+                elif action == "read" or name == "records.lock":
+                    counts[action + ":" + name] += count
+                counts[action] += count
+        return {"producers": producers, "consumer_jobs": computations + 2,
+                "sbatch": len(jobs), "squeue": len(queries), "sacct": 0, "operations": dict(sorted(counts.items()))}
+
+    def check_reads(self, producers, computations):
+        counts = self.submit_graph(producers, computations, probe=True)["operations"]
+        observations = producers * (computations + 2)
+        for key in ("file_opens:records.lock", "symlink:marker", "remove:marker"):
+            self.assertEqual(counts[key], observations, counts)
+        for key in ("current.json", "attempt.json", "ready.json", "gwflow_complete-intent.json", "ack.json"):
+            self.assertEqual(counts["read:" + key], producers, counts)
+        # Three selected intents, three archives, selection, attempt, ready
+        # and ack per producer, plus a current record-state per admission.
+        self.assertLessEqual(counts["read"], producers * 10 + observations, counts)
+
+    def test_one_producer(self):
+        self.check_reads(1, 1)
+
+    def test_more_consumer_jobs_share_unchanged_producer_records(self):
+        self.check_reads(1, 4)
+
+    def test_more_producers_share_unchanged_records_across_jobs(self):
+        self.check_reads(3, 4)

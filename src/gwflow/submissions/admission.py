@@ -3,6 +3,7 @@
 import os
 import shlex
 import sys
+from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from uuid import uuid4
@@ -15,7 +16,9 @@ from gwf.log_storage import get_log_paths
 from gwf.scheduling import submit_backend
 
 from gwflow.attempts.store import Store
-from gwflow.attempts.submission_records import identity, intent_path, read_intent, submission_name
+from gwflow.attempts.submission_records import (
+    identity, intent_path, read_intent, slurm_completion_failure, submission_name,
+)
 from gwflow.authoring.dependency_graph import predecessors
 from gwflow.authoring.names import public_job_name
 from gwflow.backends.local import LocalSubmissionRejected
@@ -244,34 +247,56 @@ class Admission:
     finish_without_workspace: set
     strict_admission: bool
     fresh_ids: dict[str, JobObservation | None] = field(default_factory=dict, init=False)
+    producer_json: OrderedDict = field(default_factory=OrderedDict, init=False)
 
-    def _fresh_completion(self, attempt, job: JobObservation):
-        """Only trust this dispatch's own exact, still selected Slurm acknowledgement."""
-        if (job.state != "active" or not isinstance(job.job_id, str)
-                or self.fresh_ids.get(job.job_id) is not job
-                or not isinstance(self.backend, ManagedSlurmBackend)
-                or self.backend.get_tracked_id(Target(job.submission, [], [], {})) != job.job_id):
-            return False
-        with self.store.records(attempt).access():
-            intent = read_intent(self.store, attempt, "gwflow_complete")
-            return (intent == job.intent and self.store.read(
-                attempt, f"admissions/{intent['admission']}/ack.json", "submission-ack",
-                **identity(intent), job_id=job.job_id) is not None)
+    def _fresh_completion(self, job: JobObservation):
+        """Require this dispatch's unambiguous Submission and Slurm ID."""
+        return (job.state == "active" and isinstance(job.job_id, str) and job.submission is not None
+                and self.fresh_ids.get(job.job_id) is job
+                and isinstance(self.backend, ManagedSlurmBackend)
+                and self.backend.get_tracked_id(Target(job.submission, [], [], {})) == job.job_id)
+
+    def _still_acknowledged(self, consumer, name, job):
+        """Check the selected producer, its history and its receipt together."""
+        with self.store.observing_producer(consumer, name) as attempt:
+            intent, earlier = activity_checks.submission_history(self.store, attempt)
+            if earlier or intent is None or intent != job.intent:
+                return False
+            archive = f"admissions/{intent['admission']}"
+            if self.store.exists(attempt, f"{archive}/slurm-failure.json"):
+                failure = slurm_completion_failure(self.store, attempt, intent)
+                if failure is not None:
+                    raise WorkflowError(f"Producer {name} Completion submission {job.submission} "
+                                        f"was {failure['state']}. Run again.")
+            outcome = f"{archive}/outcome.json"
+            if self.store.exists(attempt, outcome):
+                result = self.store.read(attempt, outcome, "job-outcome", **identity(intent))
+                if result is None or result.get("state") not in ("complete", "compacting"):
+                    raise WorkflowError(f"Producer {name} Completion submission {job.submission} failed or has "
+                                        "an unreadable outcome. Run again.")
+            return self.store.read(attempt, f"{archive}/ack.json", "submission-ack",
+                                   **identity(intent), job_id=job.job_id) is not None
 
     @observation_cache.planning_pass()
     def _producer_dependencies(self, attempt, fresh_chain):
         store, backend, ctx = self.store, self.backend, self.ctx
-        producers = []
+        completions = {}
         for name in attempt["producers"]:
             completion = self.submitted[name].get("gwflow_complete")
             if completion is None or completion.submission is None:
                 raise WorkflowError(f"Producer {name} has no available Completion submission")
+            completions[name] = completion
+
+        if fresh_chain and all(map(self._fresh_completion, completions.values())):
+            with observation_cache.planning_pass(decoded_json=self.producer_json):
+                if all(self._still_acknowledged(attempt, name, job) for name, job in completions.items()):
+                    return [Target(job.submission, [], [], {}) for job in completions.values()]
+
+        producers = []
+        for name, completion in completions.items():
             producer = store.producer_attempt(attempt, name)
             activity_checks.require_inactive_history(store, producer, backend, ctx, before_submit=True)
             producers.append((producer, completion))
-
-        if fresh_chain and all(self._fresh_completion(producer, job) for producer, job in producers):
-            return [Target(job.submission, [], [], {}) for _, job in producers]
 
         # Take the admission's live snapshot only after every history check.
         slurm_completions = _slurm_completions(store, producers, ctx)

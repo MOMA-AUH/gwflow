@@ -155,6 +155,13 @@ for the children and Completion waits for preparation. These jobs need no
 additional frontend producer queries. Workers still check producer attempts,
 inputs, Retained outputs, checked Completion and required record compaction.
 
+Before each consumer job, gwflow checks the selected producer attempt,
+current and archived Submission identities, earlier submissions and saved
+Completion acknowledgement under one producer record lock. It releases
+the lock before checking another producer or contacting Slurm. Unchanged
+files can share decoded JSON during this run. A recorded Completion failure
+stops admission.
+
 If a producer fails or Slurm recycles its ID after acknowledgement, you may
 learn about it later. Dependent jobs may already be submitted and can stay
 pending. Check `gwflow status` and cancel blocked jobs if necessary. A rejected
