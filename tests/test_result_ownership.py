@@ -152,9 +152,11 @@ class OwnershipCommandScalingTests(LocalBackendTestCase):
 
         for command in (("status",), ("run", "--dry-run")):
             _, report = self.probe(*command)
-            comparisons = sum(phase.get("ownership_comparisons", 0) for phase in report["counts"].values())
-            self.assertGreater(comparisons, 0)
-            self.assertLessEqual(comparisons, count)
+            counts = sum(map(Counter, report["counts"].values()), Counter())
+            # Verify the visit counter against a known nonempty inventory.
+            self.assertGreaterEqual(counts["recorded_task_visits"], count)
+            self.assertGreater(counts["ownership_comparisons"], 0)
+            self.assertLessEqual(counts["ownership_comparisons"], count)
 
 
 class OwnershipMutationTests(LocalBackendTestCase):
@@ -177,6 +179,12 @@ class OwnershipMutationTests(LocalBackendTestCase):
         return {str(path.relative_to(self.work)): (path.read_bytes(), path.stat().st_ino, path.stat().st_mtime_ns)
                 for path in (self.work / "results").rglob("*") if path.is_file()}
 
+    def assert_refused_after_planning(self, arguments, fault, diagnostic):
+        result, = self.scenario([["run", *arguments]], [{"pass": 0, "after": "planned", **fault}])
+        self.assertNotEqual(result["exit_code"], 0, result)
+        self.assertIn(diagnostic, result["output"])
+        self.assertNoSubmissions(result["output"])
+
     def test_interrupted_first_selection_rechecks_omitted_ownership_on_resume(self):
         path, original = self.omitted_owner()
         self.configure_workflow(result_dir="samples/c/report")
@@ -190,12 +198,7 @@ class OwnershipMutationTests(LocalBackendTestCase):
         self.assertEqual(interrupted.returncode, 92, interrupted.stdout + interrupted.stderr)
         selected = self.task_attempts()["c"]
         changed = {**original, "result_dir": "samples/c/report/child"}
-        result, = self.scenario([["run"]], [
-            {"pass": 0, "after": "planned", "write": {str(path): changed}},
-        ])
-        self.assertNotEqual(result["exit_code"], 0, result)
-        self.assertIn("ownership conflict", result["output"])
-        self.assertNoSubmissions(result["output"])
+        self.assert_refused_after_planning([], {"write": {str(path): changed}}, "ownership conflict")
         self.assertEqual(self.result_snapshot(), before)
         write_record(path, original)
         self.run_complete()
@@ -219,12 +222,7 @@ class OwnershipMutationTests(LocalBackendTestCase):
                                   ({"write": {str(path): {}}}, "Malformed selected attempt"),
                                   ({"remove": [str(path)]}, "Malformed selected attempt")):
             with self.subTest(fault=fault):
-                result, = self.scenario([["run", "a", *([] if repair else ["--force"])]], [
-                    {"pass": 0, "after": "planned", **fault},
-                ])
-                self.assertNotEqual(result["exit_code"], 0, result)
-                self.assertIn(diagnostic, result["output"])
-                self.assertNoSubmissions(result["output"])
+                self.assert_refused_after_planning(["a"] if repair else ["a", "--force"], fault, diagnostic)
                 self.assertEqual((read_record(selected), self.result_snapshot(), (self.work / "trace").read_bytes()), before)
                 write_record(path, original)
 
