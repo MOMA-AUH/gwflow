@@ -23,9 +23,9 @@ from gwflow.submissions import activity_checks, tracking
 from gwflow.submissions.log_paths import check_log_alias
 from gwflow.submissions.observations import (
     JobObservation,
+    admitting_slurm,
     backend_identity,
     observe_intents,
-    refresh_slurm_observations,
     submission_observer,
 )
 
@@ -44,34 +44,53 @@ class SubmissionOutcome:
     failed: bool = False
 
 
-@observation_cache.planning_pass()
-def producer_dependency(store, attempt, completion, backend, ctx):
+def _slurm_completions(store, producers, ctx):
+    """Observe all producer identities before a refusal can hide another failure."""
+    jobs = [(attempt, job) for attempt, job in producers if job.intent["backend"] == {"name": "slurm"}]
+    if not jobs:
+        return {}
+    slurm = admitting_slurm(ctx)
+    # Recently acknowledged jobs may lack tracking. Conversely, a local
+    # consumer can have only the Slurm tracking entry for an exact name.
+    submissions = {job.submission: job.job_id if job.job_id is not None
+                   else slurm.get_tracked_id(Target(job.submission, [], [], {})) for _, job in jobs}
+    conflicts = slurm.ops.prepare_producer_observations(submissions)
+    observations = {}
+    for attempt, job in jobs:
+        completion = observe_intents(store, attempt, slurm, "slurm", {job.local: job.intent},
+                                     tolerate_state_errors=True, allow_missing_accounting=True)[job.local]
+        observations[attempt["task"]] = completion
+        if (completion.state in ("failed", "cancelled")
+                and completion.backend_state in (BackendStatus.FAILED, BackendStatus.CANCELLED)):
+            # A later absence from accounting cannot undo this refusal.
+            store.publish(attempt, f"admissions/{completion.intent['admission']}/slurm-failure.json",
+                          "slurm-completion-failure", **identity(completion.intent),
+                          job_id=completion.job_id, state=completion.state)
+    # Available evidence can disqualify producers during an accounting
+    # outage. It must never authorize admission while a query has failed.
+    if slurm.ops.query_error is not None:
+        raise WorkflowError(f"Cannot verify producer Completion submissions: {slurm.ops.query_error}. Run again.")
+    if conflicts:
+        raise WorkflowError("Unresolved producer Completion submission under another Slurm ID: "
+                            + ", ".join(sorted(conflicts)))
+    return observations
+
+
+def producer_dependency(store, attempt, original, backend, ctx, slurm_completions):
     """Return a freshly verified active dependency, or validate checked output."""
-    error = None
-    original = completion
-    if completion.intent["backend"] == {"name": "slurm"}:
-        current = [completion]
-        _, error = refresh_slurm_observations(store, attempt, current, ctx)
-        completion = current[0]
-    elif completion.state == "active" and completion.intent["backend"]["name"] == "local":
+    completion = slurm_completions.get(attempt["task"], original)
+    if completion.state == "active" and completion.intent["backend"]["name"] == "local":
         with submission_observer(backend, ctx) as observer:
             completion = observe_intents(store, attempt, observer, ctx.backend,
                                   {"gwflow_complete": completion.intent}, check_admitting_local=True)["gwflow_complete"]
-    if error is None and original.state == "active" and completion.state == "active":
+    if original.state == "active" and completion.state == "active":
         if (completion.job_id is None or completion.job_id != original.job_id
                 or completion.intent["backend"] != backend_identity(backend, ctx.backend)):
             raise WorkflowError(f"Unresolved producer Completion submission: {completion.submission}")
         return completion
-    if error is not None or completion.state != "complete":
-        if (completion.intent["backend"] == {"name": "slurm"} and completion.state in ("failed", "cancelled")
-                and completion.backend_state in (BackendStatus.FAILED, BackendStatus.CANCELLED)):
-            # Keep the scheduler's finding separate from the worker's checked
-            # outcome. A later absence from accounting cannot undo this refusal.
-            store.publish(attempt, f"admissions/{completion.intent['admission']}/slurm-failure.json",
-                          "slurm-completion-failure", **identity(completion.intent),
-                          job_id=completion.job_id, state=completion.state)
+    if completion.state != "complete":
         raise WorkflowError(f"Producer {attempt['task']} Completion submission {completion.submission} "
-                            f"cannot satisfy its consumer: {error or completion.state}. Run again.")
+                            f"cannot satisfy its consumer: {completion.state}. Run again.")
     if not store.execution_ready(attempt):
         raise WorkflowError(f"Producer {attempt['task']} lacks checked Completion or required record compaction")
 
@@ -182,17 +201,24 @@ def _log_aliases(working_dir, public_name, job_name):
             owned_files.sync_directory(logs)
 
 
+@observation_cache.planning_pass()
 def _producer_dependencies(store, attempt, submitted, backend, ctx):
-    dependencies = []
+    producers = []
     for name in attempt["producers"]:
         completion = submitted[name].get("gwflow_complete")
         if completion is None or completion.submission is None:
             raise WorkflowError(f"Producer {name} has no available Completion submission")
         producer = store.producer_attempt(attempt, name)
         activity_checks.require_inactive_history(store, producer, backend, ctx, before_submit=True)
-        active = producer_dependency(store, producer, completion, backend, ctx)
+        producers.append((producer, completion))
+
+    # Take the admission's live snapshot only after every history check.
+    slurm_completions = _slurm_completions(store, producers, ctx)
+    dependencies = []
+    for producer, completion in producers:
+        active = producer_dependency(store, producer, completion, backend, ctx, slurm_completions)
         if active is not None:
-            tracking.restore_tracking(backend, ctx.backend, {name: active})
+            tracking.restore_tracking(backend, ctx.backend, {producer["task"]: active})
             dependencies.append(Target(active.submission, [], [], {}))
     return dependencies
 

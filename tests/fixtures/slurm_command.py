@@ -1,6 +1,13 @@
 """Controlled Slurm command-line contract, executing jobs on real local workers."""
 
+import time
+
+# Include fixture imports in command measurements. The enclosing run also
+# includes interpreter startup, process teardown and the frontend's work.
+started = time.perf_counter()
+
 import argparse
+import atexit
 import io
 import fcntl
 import json
@@ -9,7 +16,6 @@ import re
 import shlex
 from pathlib import Path
 import sys
-import time
 
 from gwf.backends.local import Client, LocalStatus, get_socket_path
 from gwf.executors import deserialize
@@ -91,7 +97,8 @@ if command == "sbatch":
     mapping_path.write_text(json.dumps(mapping))
     with (work / "slurm-submitted.jsonl").open("a") as stream:
         stream.write(json.dumps({"id": str(job_id), "name": effective.job_name, "partition": effective.partition,
-                                 "args": sys.argv[1:], "script": script, "log_paths": log_paths}) + "\n")
+                                 "args": sys.argv[1:], "script": script, "log_paths": log_paths,
+                                 "seconds": time.perf_counter() - started}) + "\n")
     lost_ack = os.environ.get("GWFLOW_TEST_SLURM_LOSE_ACK")
     if lost_ack and submission_name.startswith(lost_ack + "__"):
         raise SystemExit("Controlled lost Slurm acknowledgement")
@@ -122,8 +129,12 @@ elif command in ("squeue", "sacct"):
         if os.environ.get("GWFLOW_TEST_SACCT_ERROR_JOB") in requested:
             raise SystemExit("Controlled scheduler accounting batch failure")
     if os.environ.get("GWFLOW_TEST_RECORD_SLURM_QUERIES"):
-        with (work / "slurm-queries.jsonl").open("a") as stream:
-            stream.write(json.dumps({"command": command, "args": sys.argv[1:]}) + "\n")
+        @atexit.register
+        def record_query():
+            query = {"command": command, "args": sys.argv[1:], "submitted": len(submissions),
+                     "seconds": time.perf_counter() - started}
+            with (work / "slurm-queries.jsonl").open("a") as stream:
+                stream.write(json.dumps(query) + "\n")
     if (work / "slurm-query-error").exists() or (work / f"{command}-error").exists():
         raise SystemExit("Controlled scheduler query failure")
     if not (work / "forgotten-slurm-history").exists():

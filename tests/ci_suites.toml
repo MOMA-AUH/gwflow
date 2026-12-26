@@ -65,6 +65,7 @@ execution = [
     "test_registry_concurrency",
     "test_registry_images",
     "test_registry_recovery",
+    "test_slurm_admission",
     "test_slurm_completion",
     "test_slurm_identity",
     "test_submission",
