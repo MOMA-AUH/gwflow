@@ -1908,10 +1908,15 @@ prove rejection or inactivity. Unresolved submissions block run with the Task
 and submission name. Status and run preview show the same decision without
 modifying managed records. Later matching execution evidence can resolve
 uncertainty automatically, and expired scheduler history does not invalidate
-checked Completion. Before submitting a consumer, gwflow checks the producer's
-exact Slurm Completion Submission again. If Slurm reports cancellation or
-failure, gwflow records that outcome and stops the run. The producer must retry
-Completion even if that scheduler entry later expires. A successful retry keeps
+checked Completion.
+
+For fresh Slurm attempts, the [default admission policy](operating.md#slurm-submission-identity)
+uses producer Completion IDs acknowledged and saved in this run as mandatory
+`afterok` dependencies. With `run --strict-admission`, or when the default
+policy falls back to full checks, gwflow rechecks each producer's exact Slurm
+Completion Submission before each consumer job. If Slurm reports cancellation
+or failure during these checks, gwflow records it and stops the run. The producer
+must retry Completion even if that scheduler entry later expires. A successful retry keeps
 the producer's valid computation. Retries require inactivity for every execution
 being replaced.
 

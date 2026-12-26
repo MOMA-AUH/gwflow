@@ -102,7 +102,7 @@ if command == "sbatch":
     lost_ack = os.environ.get("GWFLOW_TEST_SLURM_LOSE_ACK")
     if lost_ack and submission_name.startswith(lost_ack + "__"):
         raise SystemExit("Controlled lost Slurm acknowledgement")
-    print(job_id)
+    print(overrides.get("sbatch", {}).get(job_id, {}).get("reported_id", job_id))
 elif command in ("squeue", "sacct"):
     if command == "squeue" and any("%E" in arg for arg in sys.argv) and (work / "hold-installation-query").exists():
         (work / "installation-query-held").touch()

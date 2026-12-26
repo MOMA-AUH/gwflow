@@ -20,8 +20,12 @@ from gwflow.submissions.admission import SubmissionOutcome
 @click.argument("selectors", nargs=-1)
 @click.option("-d", "--dry-run", is_flag=True, help="Preview the execution plan without submitting jobs.")
 @click.option("-f", "--force", is_flag=True, help="Start fresh attempts for selected Tasks and all their children.")
+@click.option("--strict-admission", is_flag=True,
+              help="Recheck Slurm producers before each consumer job to catch failures sooner. "
+                   "By default fresh jobs trust IDs acknowledged in this run. "
+                   "Failures may surface later and leave dependent jobs pending.")
 @pass_context
-def run(ctx, selectors, dry_run, force, details, plain):
+def run(ctx, selectors, dry_run, force, strict_admission, details, plain):
     """Run Task names or quoted globs with their required upstream Tasks.
 
     Show the execution plan, confirmed submission progress, and final outcome.
@@ -42,7 +46,7 @@ def run(ctx, selectors, dry_run, force, details, plain):
         outcomes = {(task.name, local): SubmissionOutcome(task.name, local)
                     for task in plan.tasks for local in task.pending}
         try:
-            submit_plan(plan, workflow, ctx, dry_run=dry_run, outcomes=outcomes,
+            submit_plan(plan, workflow, ctx, dry_run=dry_run, strict_admission=strict_admission, outcomes=outcomes,
                         progress=report.submission_progress(outcomes.values()))
         except BaseException:
             if not dry_run and not plan.blocked:

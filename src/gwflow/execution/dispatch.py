@@ -19,7 +19,7 @@ def _require_inactive_roots(store, roots, backend, ctx, consumers):
             raise WorkflowError(f"Cannot recreate {', '.join(roots)} root: {activity.reason}")
 
 
-def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
+def submit_plan(plan, workflow, ctx, *, dry_run, strict_admission, outcomes, progress):
     if plan.blocked:
         raise WorkflowError("; ".join(f"Task {task.name}: {task.reason}" for task in plan.blocked))
     if dry_run:
@@ -31,7 +31,8 @@ def submit_plan(plan, workflow, ctx, *, dry_run, outcomes, progress):
         needed_roots, finish_without_workspace = _recheck_storage(plan, ctx, has_pending)
         selected = _select_attempts(plan, workflow, ctx)
         if selected:
-            _dispatch(plan, workflow, ctx, selected, needed_roots, finish_without_workspace, outcomes, progress)
+            _dispatch(plan, workflow, ctx, selected, needed_roots, finish_without_workspace, outcomes, progress,
+                      strict_admission=strict_admission)
 
 
 def _recheck_storage(plan, ctx, has_pending):
@@ -150,17 +151,15 @@ def _reconcile(store, task, attempt, observed, backend, ctx):
     return attempt
 
 
-def _dispatch(plan, workflow, ctx, selected, needed_roots, finish_without_workspace, outcomes, progress):
+def _dispatch(plan, workflow, ctx, selected, needed_roots, finish_without_workspace, outcomes, progress, *,
+              strict_admission):
     submitted = {task.name: dict(task.submissions) for task in plan.tasks}
     with progress, create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend:
         with get_spec_hashes(working_dir=ctx.working_dir, config=ctx.config) as hashes:
             session = admission.Admission(plan.store, workflow, ctx, backend, hashes, submitted,
-                                          needed_roots, finish_without_workspace)
+                                          needed_roots, finish_without_workspace, strict_admission)
             for task, attempt in selected:
                 observed = _refresh_submissions(plan.store, task, attempt, backend, ctx)
                 attempt = _reconcile(plan.store, task, attempt, observed, backend, ctx)
                 submitted[task.name] = observed
-                waiting_for = {name: completion.submission for name in attempt["producers"]
-                               if (completion := submitted[name].get("gwflow_complete")) and completion.state == "active"}
-                for local in task.pending:
-                    observed[local] = session.admit(task, attempt, local, outcomes[task.name, local], waiting_for)
+                session.admit_task(task, attempt, outcomes)
