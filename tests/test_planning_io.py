@@ -4,11 +4,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 from uuid import uuid4
 
-from record_fixtures import record_path, read_record, write_record, remove_record
+from record_fixtures import record_path, read_record, write_record, remove_record, restore_individual
 
 from support import TASK_FACTORY, FIXTURES, LocalBackendTestCase
 import test_fresh
@@ -160,7 +161,7 @@ class ProducerEvidenceTests(LocalBackendTestCase):
     probe = PlanningObservationTests.probe
     scenario = PlanningObservationTests.scenario
 
-    def configure_workflow(self, consumers=1, references=1):
+    def configure_workflow(self, consumers=1, references=1, *, before_copy=""):
         source = (
             TASK_FACTORY + "from gwflow import Task, Workflow, shell\n"
             "gwf = Workflow()\n"
@@ -173,7 +174,7 @@ class ProducerEvidenceTests(LocalBackendTestCase):
         source += "reference = gwf.task(task, alias='reference')\n"
         incoming = ", ".join(f"reference.outputs['value{index}']" for index in range(references))
         parameters = ", ".join(f"i{index}=reference.outputs['value{index}']" for index in range(references))
-        command = "cat " + " ".join("{i" + str(index) + "}" for index in range(references)) + " > copy.txt"
+        command = before_copy + "cat " + " ".join("{i" + str(index) + "}" for index in range(references)) + " > copy.txt"
         for index in range(consumers):
             source += (
                 f"task = empty_task(inputs=[{incoming}])\n"
@@ -196,6 +197,92 @@ class ProducerEvidenceTests(LocalBackendTestCase):
         self.assertTrue(producer_reads)
         self.assertEqual(max(producer_reads.values()), 1)
         self.assertLessEqual(report["paths"]["planning"].get("stat:" + str(self.work / "input.txt"), 0), 2)
+
+    def test_repeated_references_use_one_record_session_per_lookup(self):
+        self.configure_workflow(consumers=2, references=3)
+        self.run_complete()
+        for command in (("run", "--dry-run"), ("run",)):
+            with self.subTest(command=command):
+                output, report = self.probe(*command)
+                self.assertEqual(output.count("Reuse"), 3)
+                self.assertNoSubmissions(output)
+                self.assert_single_session(report)
+
+    def assert_single_session(self, report):
+        lookups = report["recorded_lookups"]
+        self.assertGreater(len(lookups), 3)
+        for counts in lookups:
+            for key in ("open:records.lock", "symlink:marker", "remove:marker", "logical:current.json",
+                        "logical:attempt.json", "logical:ready.json"):
+                self.assertEqual(counts[key], 1, counts)
+            for name in ("current.json", "record-state.json", "attempt.json", "ready.json"):
+                for operation in ("open", "read", "decode"):
+                    self.assertLessEqual(counts.get(f"{operation}:{name}", 0), 1, counts)
+
+    def test_repeated_references_keep_retry_and_fresh_attempt_decisions(self):
+        gate = self.work / "fail"
+        gate.touch()
+        self.configure_workflow(references=3, before_copy=f"test ! -e {shlex.quote(str(gate))} || exit 7; ")
+        self.cli("run")
+        self.settle()
+        failed = self.task_attempts()
+        gate.unlink()
+        for flags, action in (((), "Retry"), (("--force",), "Run")):
+            with self.subTest(action=action):
+                self.assertRegex(self.cli("run", "sample0", *flags, "--dry-run"), rf"Task sample0\s+{action}")
+                output, report = self.probe("run", "sample0", *flags)
+                self.assertRegex(output, r"Task reference\s+Reuse")
+                self.assertRegex(output, rf"Task sample0\s+{action}")
+                self.assert_single_session(report)
+                for name in ("current.json", "record-state.json", "attempt.json"):
+                    self.assertTrue(any(f"decode:{name}" in counts for counts in report["recorded_lookups"]), name)
+                self.settle()
+                current = self.task_attempts()
+                self.assertEqual(current["reference"], failed["reference"])
+                self.assertEqual(current["sample0"] == failed["sample0"], action == "Retry")
+                self.assertEqual((self.work / "results/sample0/copy.txt").read_text(), "hello\n" * 3)
+                self.assertNoSubmissions(self.cli("run"))
+
+    def test_concurrent_reselection_of_an_omitted_consumer_invalidates_its_lookup(self):
+        self.check_reselection("sample0")
+
+    def test_concurrent_reselection_of_a_selected_consumer_invalidates_its_lookup(self):
+        self.check_reselection("sample1")
+
+    def check_reselection(self, selected):
+        self.configure_workflow(consumers=2, references=3)
+        self.run_complete()
+        selection = next(self.work.glob(".gwf/gwflow/owners/*/tasks/sample1/current.json"))
+        previous = json.loads(selection.read_text())
+        self.run_complete("sample1", "--force")
+        attempt = record_path(self.work, "sample1", "attempt.json")
+        self.assertNotEqual(read_record(attempt)["attempt"], previous["attempt"])
+        # Inspecting sample0 also needs a coherent inventory of other owners.
+        first, later = self.scenario([["run", selected], ["run", "sample1", "--dry-run", "--details"]], [
+            {"pass": 0, "after": str(attempt), "write": {str(selection): previous}},
+        ])
+        self.assertNotEqual(first["exit_code"], 0, first["output"])
+        self.assertIn("changed", first["output"])
+        self.assertNoSubmissions(first["output"])
+        self.assertIn("Attempt: " + previous["attempt"], later["output"])
+
+    def test_removed_attempt_during_ownership_inspection_blocks_submission(self):
+        self.configure_workflow(consumers=2, references=3)
+        self.run_complete()
+        attempt = record_path(self.work, "sample1", "attempt.json")
+        original = read_record(attempt)
+        for compacted in (True, False):
+            with self.subTest(compacted=compacted):
+                if not compacted:
+                    restore_individual(self.work, "sample1")
+                first, later = self.scenario([["run", "sample0"], ["run", "sample0", "--dry-run"]], [
+                    {"pass": 0, "after": str(attempt), "remove": [str(attempt)]},
+                ])
+                write_record(attempt, original)
+                for result in (first, later):
+                    self.assertNotEqual(result["exit_code"], 0, result["output"])
+                    self.assertNoSubmissions(result["output"])
+                self.assertIn("Malformed selected attempt", later["output"])
 
     def test_single_consumer_reads_each_producer_record_once(self):
         self.check_shared_evidence(1, 1)

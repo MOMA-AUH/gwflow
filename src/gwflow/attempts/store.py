@@ -26,6 +26,9 @@ from gwflow.inspection import observation_cache
 from gwflow.inspection.errors import InspectionBlocker, ResultOwnershipConflict
 from gwflow.storage import owned_files
 
+# Composite Tasks have an explicit destination of None.
+_RECORDED_DESTINATION = object()
+
 
 def _overlap(left, right):
     return left == right or left in right.parents or right in left.parents
@@ -188,7 +191,9 @@ class Store:
         return self.locations["work"] / task_directory(attempt["task"]) / attempt["attempt"]
 
     def workspace_identity(self, attempt):
-        ready = self.read(attempt, "ready.json", "ready")
+        return self._workspace_identity(attempt, self.read(attempt, "ready.json", "ready"))
+
+    def _workspace_identity(self, attempt, ready):
         if (ready is None or ready.get("workspace") != str(self.workspace(attempt))
                 or not owned_files.valid_identity(ready.get("workspace_identity"))):
             raise WorkflowError("Missing or malformed workspace ownership evidence")
@@ -351,25 +356,41 @@ class Store:
             if destination := self._existing_destination(name, result_dir):
                 raise WorkflowError(f"Unowned existing Task destination: {destination}")
             return None
-        task_dir = self._task_dir(name)
-        current = owned_files.read_json(task_dir / "current.json")
-        if current is None:
+        attempt = self._selected_attempt(name, result_dir)
+        if attempt is None:
             if (self._existing_destination(name, result_dir) is not None
-                    or owned_files.exists(task_dir) and not self.unselected_initialization(name)):
+                    or owned_files.exists(self._task_dir(name)) and not self.unselected_initialization(name)):
                 raise WorkflowError(f"Missing ownership/attempt evidence for Task {name!r}; existing files are not adopted")
-            return None
-        if (not _matches(current, "current", owner=self.owner["owner"], task=name)
-                or not valid_identifier(current.get("attempt"))):
-            raise WorkflowError(f"Invalid current-attempt evidence for Task {name!r}")
-        with self.records(current).access():
-            attempt = self.read(current, "attempt.json", "attempt")
-            if attempt is None or not valid_attempt(attempt):
-                raise WorkflowError(f"Missing, malformed or unsupported managed attempt for Task {name!r}; existing data is not adopted")
-            if attempt.get("result_dir") != result_dir:
-                raise WorkflowError(f"Recorded Task results location changed for {name!r}")
-            if self.read(attempt, "ready.json", "ready") is not None:
-                self.workspace_identity(attempt)
-            return attempt
+        return attempt
+
+    @observation_cache.observation()
+    def recorded_current(self, name):
+        return self._selected_attempt(name, _RECORDED_DESTINATION)
+
+    def _selected_attempt(self, name, result_dir):
+        # Selection is published independently of the attempt lock.
+        recorded = result_dir is _RECORDED_DESTINATION
+        with owned_files.stable_json(self._task_dir(name) / "current.json") as current:
+            if current is None and not recorded:
+                return None
+            if (not _matches(current, "current", owner=self.owner["owner"], task=name)
+                    or not valid_identifier(current.get("attempt"))):
+                if recorded:
+                    raise WorkflowError(f"Missing selected producer attempt for Task {name!r}")
+                raise WorkflowError(f"Invalid current-attempt evidence for Task {name!r}")
+            with self.records(current).access(verify_attempt_files=True):
+                attempt = self.read(current, "attempt.json", "attempt")
+                if attempt is None or not valid_attempt(attempt):
+                    if recorded:
+                        raise WorkflowError(f"Malformed selected attempt for Task {name!r}")
+                    raise WorkflowError(f"Missing, malformed or unsupported managed attempt for Task {name!r}; "
+                                        "existing data is not adopted")
+                if not recorded and attempt["result_dir"] != result_dir:
+                    raise WorkflowError(f"Recorded Task results location changed for {name!r}")
+                ready = self.read(attempt, "ready.json", "ready")
+                if ready is not None:
+                    self._workspace_identity(attempt, ready)
+                return attempt
 
     def unselected_initialization(self, name):
         """Recognize abandoned owned plans, never completed work or submissions."""
@@ -401,17 +422,6 @@ class Store:
                 or not external_files.valid(record.get("inputs"), self.input_paths(attempt))):
             raise WorkflowError("Missing or malformed input preparation baseline")
         return record
-
-    @observation_cache.observation()
-    def recorded_current(self, name):
-        current = owned_files.read_json(self._task_dir(name) / "current.json")
-        if (not _matches(current, "current", owner=self.owner["owner"], task=name)
-                or not valid_identifier(current.get("attempt"))):
-            raise WorkflowError(f"Missing selected producer attempt for Task {name!r}")
-        record = self.read(current, "attempt.json", "attempt")
-        if record is None or not valid_attempt(record):
-            raise WorkflowError(f"Malformed selected attempt for Task {name!r}")
-        return self.current(name, record["result_dir"])
 
     def recorded_tasks(self, *, names=None):
         if self.owner is None:

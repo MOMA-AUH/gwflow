@@ -153,7 +153,7 @@ class AttemptRecords:
         return state
 
     @contextmanager
-    def access(self, *, write=False):
+    def access(self, *, write=False, verify_attempt_files=False):
         """One coherent logical observation or short exclusive mutation."""
         active = _current.get()
         if active is not None:
@@ -181,7 +181,11 @@ class AttemptRecords:
                 current = os.stat(_LOCK, dir_fd=directory, follow_symlinks=False)
                 if owned_files._signature(current) != owned_files._signature(info):
                     raise WorkflowError("Attempt record lock changed while acquiring access")
+                if verify_attempt_files:
+                    handles.enter_context(owned_files.unchanged_files(directory, _STATE))
                 state = RecordAccess(self._load(directory, fd), directory, info, marker=marker)
+                if verify_attempt_files and state.document["phase"] == "individual":
+                    handles.enter_context(owned_files.unchanged_files(directory, "attempt.json", "ready.json"))
                 token = _current.set((self, write, state))
                 try:
                     yield state
