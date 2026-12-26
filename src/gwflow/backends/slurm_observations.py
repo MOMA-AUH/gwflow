@@ -95,6 +95,13 @@ class ObservedSlurmOps(SlurmOps):
             return None
         return self.query_error
 
+    def prepare_producer_observations(self, job_ids):
+        """Limit this fresh snapshot's accounting to the consumer's producers."""
+        # get_job_states collects every tracked ID for whole-workflow planning.
+        # Keep the backend's name-to-ID mapping for exact identity checks.
+        self.tracked_ids.clear()
+        self.prepare_observations(job_ids)
+
     def prepare_observations(self, job_ids, *, allow_missing_accounting=False):
         self.tracked_ids.update(job_id for job_id in job_ids if is_slurm_job_id(job_id))
         if self._observation_error(allow_missing_accounting) is not None:

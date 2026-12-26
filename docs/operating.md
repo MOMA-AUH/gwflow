@@ -146,6 +146,12 @@ exact Submission identity in memory. The numeric-only gwf terminal cache is
 ignored, including entries written by earlier frontends. No cache migration is
 performed. If accounting is disabled, only visible queue records supply state.
 
+When `run` rechecks producer Completion submissions, it checks earlier
+submissions first. For each consumer job it then takes a fresh Slurm queue
+snapshot and requests accounting for the producer IDs in batches of up to
+1,024. This also applies when a local consumer needs results from Slurm.
+Each producer must still satisfy its own identity and Completion checks.
+
 Missing history, unreadable queries, and contradictory names leave activity
 unresolved. They cannot establish inactivity or authorize Cancellation.
 Independent checked Completion remains valid, including when another job has

@@ -23,6 +23,7 @@ from gwflow.submissions import activity_checks, tracking
 from gwflow.submissions.log_paths import check_log_alias
 from gwflow.submissions.observations import (
     JobObservation,
+    admitting_slurm,
     backend_identity,
     observe_intents,
     refresh_slurm_observations,
@@ -44,7 +45,6 @@ class SubmissionOutcome:
     failed: bool = False
 
 
-@observation_cache.planning_pass()
 def producer_dependency(store, attempt, completion, backend, ctx):
     """Return a freshly verified active dependency, or validate checked output."""
     error = None
@@ -182,17 +182,27 @@ def _log_aliases(working_dir, public_name, job_name):
             owned_files.sync_directory(logs)
 
 
+@observation_cache.planning_pass()
 def _producer_dependencies(store, attempt, submitted, backend, ctx):
-    dependencies = []
+    producers = []
     for name in attempt["producers"]:
         completion = submitted[name].get("gwflow_complete")
         if completion is None or completion.submission is None:
             raise WorkflowError(f"Producer {name} has no available Completion submission")
         producer = store.producer_attempt(attempt, name)
         activity_checks.require_inactive_history(store, producer, backend, ctx, before_submit=True)
+        producers.append((producer, completion))
+
+    # Take the admission's live snapshot only after every producer's history
+    # check. Newly acknowledged IDs may not yet be in gwf's tracking file.
+    slurm_ids = [job.job_id for _, job in producers if job.intent["backend"] == {"name": "slurm"}]
+    if slurm_ids:
+        admitting_slurm(ctx).ops.prepare_producer_observations(slurm_ids)
+    dependencies = []
+    for producer, completion in producers:
         active = producer_dependency(store, producer, completion, backend, ctx)
         if active is not None:
-            tracking.restore_tracking(backend, ctx.backend, {name: active})
+            tracking.restore_tracking(backend, ctx.backend, {producer["task"]: active})
             dependencies.append(Target(active.submission, [], [], {}))
     return dependencies
 
