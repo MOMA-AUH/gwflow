@@ -7,7 +7,7 @@ import os
 import re
 import stat
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
 from pathlib import Path
 from uuid import uuid4
@@ -314,6 +314,35 @@ def read_json(path, *, parent_directory=None, validate=None, select=None):
         return None
     except OSError as exc:
         raise WorkflowError(f"Cannot read managed evidence {path}: {exc}") from exc
+
+
+@contextmanager
+def unchanged_files(directory, *names):
+    """Detect replacement, removal or publication without reopening evidence."""
+    def signature(name):
+        try:
+            return _signature(os.stat(name, dir_fd=directory, follow_symlinks=False))
+        except FileNotFoundError:
+            return None
+
+    expected = {name: signature(name) for name in names}
+    yield
+    for name, previous in expected.items():
+        if signature(name) != previous:
+            raise WorkflowError(f"Managed file changed while observing evidence: {name}")
+
+
+@contextmanager
+def stable_json(path):
+    """Check that the file naming a selected record survives the lookup unchanged."""
+    with ExitStack() as checks:
+        try:
+            parent = checks.enter_context(_read_directory(path.parent))
+        except FileNotFoundError:
+            yield None
+            return
+        checks.enter_context(unchanged_files(parent, path.name))
+        yield read_json(path, parent_directory=nullcontext(parent))
 
 
 def publish(path, record, *, replace=True, parent_directory=None):

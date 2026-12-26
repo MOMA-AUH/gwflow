@@ -34,6 +34,8 @@ class Probe:
         self.peak_cached_documents = 0
         self.producer_depth = 0
         self.peak_producer_depth = 0
+        self.lookup = None
+        self.lookups = []
 
     def switch(self, phase):
         now = time.perf_counter()
@@ -44,6 +46,13 @@ class Probe:
         if event == "call":
             module = frame.f_globals.get("__name__", "")
             name = frame.f_code.co_name
+            if module == "gwflow.attempts.store" and name == "recorded_current":
+                self.lookup = Counter()
+            if (self.lookup is not None and module == "gwflow.storage.owned_files"
+                    and name == "read_json" and frame.f_locals["path"].name == "current.json"):
+                self.lookup["logical:current.json"] += 1
+            if self.lookup is not None and frame.f_code.co_qualname == "AttemptRecords.read":
+                self.lookup["logical:" + frame.f_locals["name"]] += 1
             if (module == "gwflow.attempts.store" and name == "_overlap"
                     and frame.f_back.f_code.co_name == "validate_result_ownership"):
                 self.counts[self.phase]["ownership_comparisons"] += 1
@@ -63,6 +72,7 @@ class Probe:
                         path = self.fds.get(stream.fileno(), str(getattr(stream, "name", "unknown")))
                     except (OSError, ValueError, io.UnsupportedOperation):
                         path = str(getattr(stream, "name", "unknown"))
+                    self.lookup_operation("decode", path)
                     if path.endswith("/record-state.json"):
                         self.document_decodes[path] += 1
             phase = None
@@ -85,6 +95,10 @@ class Probe:
                 self.frames[id(frame)] = self.phase
                 self.switch(phase)
         elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.attempts.store"
+              and frame.f_code.co_name == "recorded_current"):
+            self.lookups.append(self.lookup)
+            self.lookup = None
+        elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.attempts.store"
               and frame.f_code.co_name == "recorded_tasks" and arg is not None):
             self.counts[self.phase]["recorded_task_visits"] += len(arg)
         elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.attempts.store"
@@ -105,6 +119,16 @@ class Probe:
                     path = None
                 if path:
                     self.paths[self.phase]["read:" + path] += 1
+                    self.lookup_operation("read", path)
+
+    def lookup_operation(self, operation, path):
+        if self.lookup is None:
+            return
+        name = os.path.basename(path)
+        if name.startswith(".record-access-"):
+            name = "marker"
+        if name in ("marker", "records.lock", "current.json", "record-state.json", "attempt.json", "ready.json"):
+            self.lookup[operation + ":" + name] += 1
 
     def path(self, value, kwargs):
         if isinstance(value, int):
@@ -119,7 +143,9 @@ class Probe:
         self.originals[name] = original
 
         def counted(*args, **kwargs):
-            path = self.path(args[0], kwargs)
+            path = self.path(args[1] if name == "symlink" else args[0], kwargs)
+            if name in ("open", "symlink", "remove", "readlink"):
+                self.lookup_operation(name, path)
             category = ("directory_opens" if args[1] & os.O_DIRECTORY else "file_opens") if name == "open" else name
             self.counts[self.phase][category] += 1
             self.paths[self.phase][category + ":" + path] += 1
@@ -140,7 +166,8 @@ class Probe:
         setattr(os, name, counted)
 
     def __enter__(self):
-        for name in ("fstat", "open", "dup", "close", "stat", "lstat", "readlink", "listdir", "read", "access"):
+        for name in ("fstat", "open", "dup", "close", "stat", "lstat", "readlink", "listdir",
+                     "read", "access", "symlink", "remove"):
             self.operation(name)
         sys.setprofile(self.profile)
         return self
@@ -154,6 +181,7 @@ class Probe:
     def report(self):
         return {"counts": dict(self.counts), "paths": dict(self.paths), "seconds": dict(self.seconds),
                 "document_decodes": dict(self.document_decodes),
+                "recorded_lookups": self.lookups,
                 "peak_cached_documents": self.peak_cached_documents,
                 "peak_producer_depth": self.peak_producer_depth,
                 "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
