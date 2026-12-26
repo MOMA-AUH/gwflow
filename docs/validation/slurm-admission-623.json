@@ -2,7 +2,7 @@
   "date": "2026-12-26",
   "issue": "https://github.com/MOMA-AUH/gwflow/issues/623",
   "baseline_source": "f95e79eafb55b11db5496151f2f6e9051f06eb17",
-  "candidate_source": "934d43567c162d6bd009b031927d5c0a6f5845f1",
+  "candidate_source": "bbe554c4b157148a0cb4ddadcd8a5bc82dbe1b8e",
   "commands": [
     "python -m pip install --quiet --no-build-isolation --no-deps . tests/fixtures/packaged_tasks/packages/summary-task tests/fixtures/packaged_tasks/packages/report-task",
     "python -m pip check",
@@ -68,9 +68,9 @@
           "symlink:marker": 9
         },
         "seconds": [
-          1.2470632499998828,
-          1.5849668760001805,
-          1.471734417999869
+          1.4096319169993876,
+          1.700512083999456,
+          1.614067876000263
         ]
       },
       {
@@ -110,9 +110,9 @@
           "symlink:marker": 18
         },
         "seconds": [
-          1.8009121259992753,
-          1.7281586669996614,
-          1.751758375999998
+          2.0221845010000834,
+          2.0577313759995377,
+          2.037058292000438
         ]
       },
       {
@@ -152,9 +152,9 @@
           "symlink:marker": 27
         },
         "seconds": [
-          2.2213182929999675,
-          2.317883208999774,
-          2.3492527090002113
+          2.7956442519998745,
+          2.664154293000138,
+          2.3535843350000505
         ]
       },
       {
@@ -194,9 +194,9 @@
           "symlink:marker": 54
         },
         "seconds": [
-          3.30900612700043,
-          2.9866578350001873,
-          3.3087250010003117
+          2.8094161259996326,
+          3.005538000999877,
+          2.79652841799998
         ]
       }
     ]
@@ -212,7 +212,7 @@
       "gwflow.storage.owned_files": "2ea816e3fe88d34bfcb49ea67a7f9658c8e1224ef0784da0f04d3c441134e9c8",
       "gwflow.submissions.admission": "0bd1791347f743dc510342ad1892a69ba656b6ec7b839bf8cc5b960cbd0c47ea",
       "gwflow.submissions.activity_checks": "bd0619481498b43a137395a180ca719b05cc88f851a8adc09d19361d23db9911",
-      "gwflow.inspection.observation_cache": "dcb20104d346e071ccd92f5ac4b340790be3f3f19f30919a0ea8144dc9494975"
+      "gwflow.inspection.observation_cache": "022724e91adccc40bc7cbb8a9d8ed9fb2e7eb90ffeda0da41c599a404e9c8b15"
     },
     "runs": [
       {
@@ -252,9 +252,9 @@
           "symlink:marker": 3
         },
         "seconds": [
-          1.4588631669994356,
-          1.7082006259997797,
-          1.647729917000106
+          1.6962649589995635,
+          1.6159103339996364,
+          1.5612175850001222
         ]
       },
       {
@@ -294,9 +294,9 @@
           "symlink:marker": 6
         },
         "seconds": [
-          2.1419894600003317,
-          2.313624460000028,
-          1.9900740009998117
+          2.197444250999979,
+          1.8717679589999534,
+          1.9328321679995497
         ]
       },
       {
@@ -336,9 +336,9 @@
           "symlink:marker": 9
         },
         "seconds": [
-          2.3493712099998447,
-          2.317405460000373,
-          2.394067126000664
+          2.9263983349992486,
+          3.241098709000653,
+          2.439992417999747
         ]
       },
       {
@@ -378,9 +378,9 @@
           "symlink:marker": 18
         },
         "seconds": [
-          2.854724668000017,
-          2.9831789600002594,
-          2.832703584000228
+          2.817508043000089,
+          2.817494835000616,
+          3.052873460000228
         ]
       }
     ]
