@@ -2,7 +2,7 @@
   "date": "2026-12-26",
   "issue": "https://github.com/MOMA-AUH/gwflow/issues/622",
   "baseline_source": "83c1ce8e92f0150d41f458d46f1d03545afb0e64",
-  "candidate_source": "72322b2c2c40ffb21468d8c1e805ea3d278d9242",
+  "candidate_source": "f5a83aaffaf9daff5c59b7200b5ea507cd48b0cc",
   "commands": [
     "python -m pip install --quiet --no-build-isolation --no-deps . tests/fixtures/packaged_tasks/packages/summary-task tests/fixtures/packaged_tasks/packages/report-task",
     "python -m pip check",
@@ -109,8 +109,8 @@
     "gwf": "3.0.0",
     "gwflow": "1.2.1",
     "sha256": {
-      "gwflow.attempts.records": "e27eb181f6535b451d0963eea182758db7646f95c9f7528fa38a67d358d496ca",
-      "gwflow.attempts.store": "9877d2aa95cdb2ad4cbbfbb596e1c717c3da51d3e9f718e8e99fe1e27a1aaecb",
+      "gwflow.attempts.records": "bab5ba169fdf505d2dd4cb859dca1fbeb2a1e6bee8ce2675b4d592a2691315d1",
+      "gwflow.attempts.store": "fc577c95dbcabff3abe423bc0dd84f48b4069caf58447e4007e06f05e2125992",
       "gwflow.storage.owned_files": "2ea816e3fe88d34bfcb49ea67a7f9658c8e1224ef0784da0f04d3c441134e9c8"
     },
     "runs": [
@@ -130,9 +130,9 @@
           "symlink:marker": 31
         },
         "seconds": [
-          0.26356083299970123,
-          0.2671184999999241,
-          0.26182474999995975
+          0.2886137499999677,
+          0.29783945799999856,
+          0.2837367090000953
         ]
       },
       {
@@ -150,9 +150,9 @@
           "symlink:marker": 31
         },
         "seconds": [
-          0.26284383400025035,
-          0.26707366699974955,
-          0.26562095899998894
+          0.2889077909999287,
+          0.31537416699984533,
+          0.2817819589999999
         ]
       },
       {
@@ -182,9 +182,9 @@
           "symlink:marker": 19
         },
         "seconds": [
-          0.35270704200002,
-          0.3492600009999478,
-          0.37315558299997065
+          0.48970829199970467,
+          0.431493749999845,
+          0.444549041999835
         ]
       }
     ]
