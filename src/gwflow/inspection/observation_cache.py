@@ -4,9 +4,16 @@ from collections import OrderedDict
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
+from typing import NamedTuple
 
-_current: ContextVar[tuple[dict, ExitStack, OrderedDict | None] | None] = ContextVar(
-    "gwflow_planning_observations", default=None)
+
+class _Pass(NamedTuple):
+    facts: dict
+    resources: ExitStack
+    decoded_json: OrderedDict | None
+
+
+_current: ContextVar[_Pass | None] = ContextVar("gwflow_planning_observations", default=None)
 
 
 def active():
@@ -27,7 +34,7 @@ def observation():
 def planning_pass(*, decoded_json=None):
     facts = {}
     with ExitStack() as resources:
-        token = _current.set((facts, resources, decoded_json))
+        token = _current.set(_Pass(facts, resources, decoded_json))
         try:
             yield
         finally:
@@ -40,11 +47,10 @@ def resource(kind, open_resource):
     scope = _current.get()
     if scope is None:
         return None
-    facts, resources, _ = scope
     key = "resource", kind
-    if key not in facts:
-        facts[key] = resources.enter_context(open_resource())
-    return facts[key]
+    if key not in scope.facts:
+        scope.facts[key] = scope.resources.enter_context(open_resource())
+    return scope.facts[key]
 
 
 def reuse(kind, key, observe, *, refresh=False, select=None):
@@ -52,16 +58,16 @@ def reuse(kind, key, observe, *, refresh=False, select=None):
     if scope is None:
         value = observe()
         return value if select is None else deepcopy(select(value))
-    facts, _, decoded_json = scope
     # Only managed JSON with a fresh path and file signature can cross
     # passes. Never share absent reads, handles or derived observations.
-    if decoded_json is not None and kind == "json" and key is not None:
-        facts = decoded_json
-        if key in decoded_json:
-            decoded_json.move_to_end(key)
-        elif len(decoded_json) >= 256:
-            decoded_json.popitem(last=False)
+    if scope.decoded_json is not None and kind == "json" and key is not None:
+        facts = scope.decoded_json
+        if key in facts:
+            facts.move_to_end(key)
+        elif len(facts) >= 256:
+            facts.popitem(last=False)
     else:
+        facts = scope.facts
         key = kind, key
     if refresh:
         facts.pop(key, None)

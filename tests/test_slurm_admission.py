@@ -9,7 +9,7 @@ import sys
 import time
 from uuid import uuid4
 
-from record_fixtures import read_record, record_path, remove_record, write_record
+from record_fixtures import read_record, record_path, remove_record, selected_attempt_directory, write_record
 from support import FIXTURES, LocalBackendTestCase
 import test_managed_recovery
 
@@ -42,10 +42,11 @@ class SlurmAdmissionTests(LocalBackendTestCase):
             "    job = task.target('compute', inputs=inputs, outputs=['value'], slurm_args=args)\n"
             "    if inputs:\n"
             "        sources = ' '.join('{i%d}' % i for i in range(len(inputs)))\n"
-            "        job << shell('cat ' + sources + ' > value', **{f'i{i}': src for i, src in enumerate(inputs)})\n"
+            "        files = {f'i{i}': src for i, src in enumerate(inputs)}\n"
+            "        job << shell('cat ' + sources + ' > value', **files)\n"
             f"        for i in range({options.get('computations', 1) - 1}):\n"
             "            extra = task.target(f'extra{i}', inputs=inputs, outputs=[f'copy{i}'])\n"
-            "            extra << shell('cat ' + sources + f' > copy{i}', **{f'i{k}': src for k, src in enumerate(inputs)})\n"
+            "            extra << shell('cat ' + sources + f' > copy{i}', **files)\n"
             "    else:\n"
             f"        job << {gate + 'printf x > value'!r}\n"
             "    task.retain('value', source=job.output('value'), path='value')\n"
@@ -124,9 +125,10 @@ class SlurmAdmissionTests(LocalBackendTestCase):
         self.assertIn("cancelled", self.interrupted_consumer(cancel))
 
     def test_reselected_producer_between_admissions_stops_computation(self):
-        def replace(ack):
-            attempts = ack.parents[3]
-            previous = next(path for path in attempts.iterdir() if path != ack.parents[2])
+        def replace(_ack):
+            attempt = selected_attempt_directory(self.work, "p1")
+            attempts = attempt.parent
+            previous = next(path for path in attempts.iterdir() if path != attempt)
             current = attempts.parent / "current.json"
             selected = json.loads(current.read_text())
             current.write_text(json.dumps({**selected, "attempt": previous.name}))
@@ -134,13 +136,14 @@ class SlurmAdmissionTests(LocalBackendTestCase):
         self.assertIn("Expected producer p1 attempt", self.interrupted_consumer(replace, force=True))
 
     def test_superseded_live_completion_between_admissions_stops_computation(self):
-        def replace(ack):
+        def replace(_ack):
             selected = record_path(self.work, "p1", "submissions/*/gwflow_complete-intent.json")
             intent = read_record(selected)
             token = uuid4().hex
             updated = {**intent, "admission": token, "submission": intent["job"] + "__" + token}
             write_record(selected, updated)
-            write_record(ack.parent.parent / token / "intent.json", updated)
+            attempt = selected_attempt_directory(self.work, "p1")
+            write_record(attempt / "admissions" / token / "intent.json", updated)
 
         self.assertIn("earlier submissions prevent submission", self.interrupted_consumer(replace))
         self.assertIn(7, [q["submitted"] for q in self.slurm_records("queries")])
