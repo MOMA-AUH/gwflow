@@ -857,7 +857,8 @@ class Store:
         # Scheduler queries can take time. Verify current filesystem evidence
         # and inputs after the query, immediately before installing or removing work.
         self.validate_roots()
-        self.validate_result_ownership({attempt["task"]: attempt["result_dir"]})
+        if record["previous"] is not None or record["result_identity"] is not None:
+            self.validate_result_ownership({attempt["task"]: attempt["result_dir"]})
         if self.initialization(attempt) != record:
             raise WorkflowError("Task initialization evidence changed before result removal")
         if self.current(attempt["task"], attempt["result_dir"]) != attempt:
@@ -884,7 +885,8 @@ class Store:
 
     def select_fresh_attempt(self, observation, result_dir, *, tracking, managed_tmpdir, producers):
         self.validate_roots()
-        self.validate_result_ownership({observation.name: result_dir})
+        if observation.attempt is not None:
+            self.validate_result_ownership({observation.name: result_dir})
         if self.current(observation.name, result_dir) != observation.attempt:
             raise WorkflowError("Task selection changed before initialization")
         attempt_id, operation, preparation = uuid4().hex, uuid4().hex, uuid4().hex
