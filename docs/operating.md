@@ -158,8 +158,10 @@ inputs, Retained outputs, checked Completion and required record compaction.
 If a producer fails or Slurm recycles its ID after acknowledgement, you may
 learn about it later. Dependent jobs may already be submitted and can stay
 pending. Check `gwflow status` and cancel blocked jobs if necessary. A rejected
-submission or lost acknowledgement interrupts the run. Inspect the reported
-Submissions before retrying.
+submission or lost acknowledgement interrupts the run. The local cluster
+must return a single positive decimal job ID from `sbatch --parsable`.
+An empty or malformed response, or an ID qualified with a cluster name,
+leaves acceptance unconfirmed. Inspect the reported Submissions before retrying.
 
 Use `gwflow -b slurm run --strict-admission` to catch failures or changed
 identities before each consumer job, especially on clusters that recycle

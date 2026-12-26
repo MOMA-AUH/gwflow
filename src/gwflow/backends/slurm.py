@@ -10,8 +10,22 @@ from gwf.backends.utils import call
 from gwf.executors import render_exec_script
 from gwf.log_storage import get_log_paths
 
-from gwflow.backends.slurm_observations import ObservedSlurmOps
+from gwflow.backends.slurm_observations import ObservedSlurmOps, is_slurm_job_id
 from gwflow.backends.tracking import ManagedTrackingBackend
+
+
+def overrides_dependency(options):
+    """gwf appends slurm_args after its mandatory afterok option."""
+    for arg in options.get(SUBMISSION_ARGS_OPTION) or ():
+        if not isinstance(arg, str) or arg.startswith("--dep"):
+            return True
+        # These common resource options take a value, e.g. -pdebug.
+        # Other short options may bundle -d, e.g. -vdafterok:1234.
+        if arg.startswith(("--", "-A", "-C", "-p", "-q")):
+            continue
+        if arg.startswith("-") and "d" in arg:
+            return True
+    return False
 
 
 def _slurm_log_pattern(path):
@@ -35,7 +49,12 @@ class ManagedSlurmOps(ObservedSlurmOps):
         elif self.log_mode == "none":
             args.extend(("--output=/dev/null", "--error=/dev/null"))
         submission.options = {**target.options, SUBMISSION_ARGS_OPTION: args}
-        return super().submit_target(submission, dependencies)
+        job_id = super().submit_target(submission, dependencies)
+        # A successful command can still leave acceptance uncertain. Never
+        # publish an empty ID or splice an arbitrary string into afterok.
+        if not is_slurm_job_id(job_id):
+            raise BackendError(f"Slurm did not return a supported numeric job ID for {target.name}")
+        return job_id
 
     def compile_script(self, target):
         with render_exec_script(target) as script:

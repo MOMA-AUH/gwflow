@@ -106,7 +106,7 @@ class SlurmAdmissionTests(LocalBackendTestCase):
         self.check_larger_graph(strict=False)
 
     def check_larger_graph(self, *, strict):
-        self.configure_workflow(producers=6)
+        self.configure_workflow(producers=6, consumer_args=["-pdebug", "--account=department"])
         # The fixture submits the first producer's held Completion as 10003.
         rows = [f"{i}|R|other{i}" for i in range(20000, 24096)]
         (self.work / "slurm-observations.json").write_text(json.dumps({
@@ -135,6 +135,10 @@ class SlurmAdmissionTests(LocalBackendTestCase):
         # A later sbatch option could bypass preparation. Check both producers
         # even before admitting the first job of that consumer.
         self.configure_workflow(consumer_args=["--dependency=afterok:10001"])
+        self.check_recycled_id()
+
+    def test_short_dependency_override_combined_with_verbose_requires_checks(self):
+        self.configure_workflow(consumer_args=["-vdafterok:10001"])
         self.check_recycled_id()
 
     def test_conflicting_tracking_requires_a_fresh_identity_check(self):
@@ -178,6 +182,31 @@ class SlurmAdmissionTests(LocalBackendTestCase):
 
     def test_lost_producer_acknowledgement_interrupts_submission_and_blocks_retry(self):
         self.check_lost_acknowledgement()
+
+    def test_malformed_preparation_id_cannot_become_two_computation_dependencies(self):
+        self.check_invalid_id("10007", "10001:10002", "consumer__gwflow_prepare")
+
+    def test_cluster_qualified_acknowledgement_cannot_authorize_a_local_dependency(self):
+        self.check_invalid_id("10006", "10006;other", "p1__gwflow_complete")
+
+    def test_strict_admission_reports_empty_final_completion_id_as_unconfirmed(self):
+        self.check_invalid_id("10009", "", "consumer__gwflow_complete", "--strict-admission")
+
+    def check_invalid_id(self, actual, reported, name, *options):
+        (self.work / "slurm-observations.json").write_text(json.dumps({
+            "sbatch": {actual: {"reported_id": reported}}}))
+        env = self.slurm_environment()
+        try:
+            result = self.cli("-b", "slurm", "run", "consumer", *options, env=env, success=False)
+            self.assertIn("Slurm did not return a supported numeric job ID", result)
+            self.assertIn(name + ": acceptance unconfirmed", result)
+            jobs = self.slurm_records("submitted")
+            self.assertEqual(jobs[-1]["id"], actual)
+            retry = self.cli("-b", "slurm", "run", "consumer", *options, env=env, success=False)
+            self.assertIn(jobs[-1]["name"], retry)
+            self.assertEqual(self.slurm_records("submitted"), jobs)
+        finally:
+            self.release.touch()
 
     def test_sbatch_rejection_does_not_retry_without_the_required_dependency(self):
         # The acknowledged ID is unavailable to sbatch when preparation asks
