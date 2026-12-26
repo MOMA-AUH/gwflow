@@ -85,6 +85,9 @@ class Probe:
                 self.frames[id(frame)] = self.phase
                 self.switch(phase)
         elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.attempts.store"
+              and frame.f_code.co_name == "recorded_tasks" and arg is not None):
+            self.counts[self.phase]["recorded_task_visits"] += len(arg)
+        elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.attempts.store"
               and frame.f_code.co_name == "require_producers"):
             self.producer_depth -= 1
         elif (event == "return" and frame.f_globals.get("__name__") == "gwflow.attempts.records"

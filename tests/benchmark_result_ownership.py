@@ -21,8 +21,8 @@ def measure(store, count, *, growing, profile):
     recorded = [{"task": f"task{i}", "result_dir": f"samples/{i}/report"} for i in reversed(range(count))]
     def validate():
         if growing:
-            # The initialization and finish-initialization boundaries each
-            # validate the then-current complete recorded inventory.
+            # Simulate the historical pair of scans per initialization.
+            # benchmark_ownership_submission.py measures the current CLI.
             for size in range(1, count + 1):
                 for _ in range(2):
                     store.validate_result_ownership({}, attempts=recorded[:size])

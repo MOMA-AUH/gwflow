@@ -369,6 +369,13 @@ The [Task registration measurements](task-registration/measurements.json)
 cover authoring 200, 400, and 800 independent Tasks before planning starts.
 Run `python tests/benchmark_task_registration.py` to measure an installed version.
 
+The [result ownership measurements](result-ownership-submission-621.json)
+compare fresh submissions of 4, 8 and 16 independent Tasks using local workers.
+The frontend visited 4, 8 and 16 recorded Tasks across all inventory scans,
+down from 16, 64 and 256. Run `python tests/benchmark_ownership_submission.py`
+against an installed version to collect filesystem counts and separate
+uninstrumented submission times. Worker Completion runs outside the measurement.
+
 ## Historical evidence index
 
 The [installed compatibility guide](compatibility/README.md) describes how
