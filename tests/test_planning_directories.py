@@ -7,6 +7,7 @@ import sys
 import time
 from unittest.mock import patch
 
+from record_fixtures import read_record, record_path, restore_individual, write_record
 from support import TASK_FACTORY, LocalBackendTestCase
 import test_planning_io
 import test_transfer
@@ -349,6 +350,101 @@ class CommandDirectoryTests(SubmissionFixture):
 class ShallowCommandDirectoryTests(CommandDirectoryTests):
     depth = 0
     filter_error = "ENOSYS"
+
+
+class CleanupOwnershipTests(SubmissionFixture):
+    scenario = test_planning_io.PlanningObservationTests.scenario
+
+    def configure_workflow(self):
+        self.write_workflow("printf done > value")
+
+    def complete_transfers(self, transfers):
+        self.run_complete()
+        attempt = self.task_attempts()["task0"]
+        for _ in range(transfers - 1):
+            (self.work / "results/task0/value").unlink()
+            self.run_complete("task0")
+        self.assertEqual(self.task_attempts()["task0"], attempt)
+        return attempt
+
+    def measure(self, *, transfers, instrument):
+        def clean(*args):
+            if not instrument:
+                return self.measure_command("clean", *args, instrument=False)
+            output, report = self.probe("clean", *args)
+            paths = [item for phase in report["paths"].values() for item in phase.items()]
+            return output, {
+                "lock_opens": sum(n for path, n in paths
+                                  if path.startswith("file_opens:") and path.endswith("/records.lock")),
+                "marker_creations": sum(n for path, n in paths
+                                        if path.startswith("symlink:") and "/.record-access-" in path),
+            }
+
+        attempt = self.complete_transfers(transfers)
+        workspace = self.work / "work/task0" / attempt
+        staging = list((self.work / ".gwf/gwflow/staging" / attempt).iterdir())
+        self.assertEqual(len(staging), transfers)
+        preview, before = clean()
+        self.assertIn(f"{self.tasks} eligible", preview)
+        receipt, after = clean("task0", "--delete")
+        self.assertIn("1 removed", receipt)
+        for path in [workspace, *staging]:
+            self.assertIn(f"Known removed: {path}", receipt)
+            self.assertFalse(path.exists())
+        self.assert_reusable_results()
+        return {"clean": before, "clean task0 --delete": after}
+
+    def test_compacted_cleanup_bounds_record_locks_and_markers(self):
+        for command, counts in self.measure(transfers=3, instrument=True).items():
+            with self.subTest(command=command):
+                self.assertGreater(counts["lock_opens"], 0)
+                self.assertEqual(counts["marker_creations"], counts["lock_opens"])
+                # Three transfers used 17 and 97 sessions before grouping.
+                self.assertLessEqual(counts["lock_opens"], 14 if command == "clean" else 83)
+
+    def test_explicit_cleanup_groups_ownership_for_every_transfer_and_recheck(self):
+        attempt = self.complete_transfers(3)
+        restore_individual(self.work, "task0")
+        command = ("clean", "--attempt", attempt)
+        preview, before = self.probe(*command)
+        receipt, after = self.probe(*command, "--delete")
+        self.assertIn("1 eligible", preview)
+        self.assertIn("1 removed", receipt)
+        evidence = ["cleanup.json", "ready.json"] + ["staging.json"] * 3
+        self.assertEqual(before["cleanup_sessions"], [evidence])
+        # Initial eligibility, deletion recheck and a fresh check for each
+        # directory being removed (workspace and three staging directories).
+        self.assertEqual(after["cleanup_sessions"], [evidence] * 6)
+
+    def test_bad_staging_evidence_is_reported_from_the_same_check(self):
+        self.run_complete()
+        restore_individual(self.work, "task0")
+        write_record(record_path(self.work, "task0", "operations/*/staging.json"), {})
+        preview, report = self.probe("clean")
+        self.assertIn("Blocked — Missing or malformed transfer staging ownership", preview)
+        self.assertIn("Staging paths unavailable", preview)
+        self.assertEqual(report["cleanup_sessions"], [["cleanup.json", "ready.json", "staging.json"]])
+
+    def test_changed_staging_evidence_after_path_selection_protects_work(self):
+        self.run_complete()
+        attempt = self.task_attempts()["task0"]
+        restore_individual(self.work, "task0")
+        staging = record_path(self.work, "task0", "operations/*/staging.json")
+        original = read_record(staging)
+        command = ["clean", "--attempt", attempt, "--delete"]
+        refused, = self.scenario([command], [
+            {"pass": 0, "after": "published:cleanup.json", "write": {str(staging): {}}},
+        ])
+        self.assertNotEqual(refused["exit_code"], 0)
+        self.assertIn("malformed transfer staging ownership", refused["output"])
+        workspace = self.work / "work/task0" / attempt
+        self.assertTrue(workspace.exists())
+        write_record(staging, original)
+        self.assertIn(f"Known removed: {workspace}", self.cli(*command))
+        workspace.mkdir()
+        (workspace / "keep").touch()
+        self.assertIn("Blocked", self.cli(*command, success=False))
+        self.assertTrue((workspace / "keep").exists())
 
 
 class CommandDirectoryFaultTests(SubmissionFixture):

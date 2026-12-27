@@ -40,6 +40,8 @@ class Probe:
         self.peak_producer_depth = 0
         self.lookup = None
         self.lookups = []
+        self.read_marker = None
+        self.cleanup_evidence = defaultdict(set)
 
     def switch(self, phase):
         now = time.perf_counter()
@@ -175,6 +177,15 @@ class Probe:
                 self.start_alias = None
             if name in ("open", "symlink", "remove", "readlink"):
                 self.lookup_operation(name, path)
+            # Individual records expose which ownership files were checked
+            # under each marker, even on a cache hit or an absent cleanup file.
+            if name == "symlink" and os.path.basename(path).startswith(".record-access-r-"):
+                self.read_marker = path
+            elif name == "remove" and path == self.read_marker:
+                self.read_marker = None
+            elif (self.read_marker and name in ("stat", "open")
+                  and os.path.basename(path) in ("cleanup.json", "ready.json", "staging.json")):
+                self.cleanup_evidence[self.read_marker].add(path)
             category = ("directory_opens" if args[1] & os.O_DIRECTORY else "file_opens") if name == "open" else name
             self.counts[self.phase][category] += 1
             self.paths[self.phase][category + ":" + path] += 1
@@ -210,6 +221,9 @@ class Probe:
         return {"counts": dict(self.counts), "paths": dict(self.paths), "seconds": dict(self.seconds),
                 "document_decodes": dict(self.document_decodes),
                 "recorded_lookups": self.lookups,
+                "cleanup_sessions": [sorted(map(os.path.basename, paths))
+                                     for paths in self.cleanup_evidence.values() if any(
+                                         path.endswith("/staging.json") for path in paths)],
                 "peak_cached_documents": self.peak_cached_documents,
                 "peak_producer_depth": self.peak_producer_depth,
                 "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
