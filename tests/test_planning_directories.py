@@ -202,6 +202,10 @@ class SubmissionDirectoryTests(SubmissionFixture):
                 self.assertLessEqual(counts["directory_opens"], opens)
                 checks = 210 + 5 * depth if phase == "fresh" else 1100 + 40 * depth
                 self.assertLessEqual(counts["directory_checks"], checks * self.tasks)
+                # Count the ancestry subset separately so reductions in
+                # unrelated root checks cannot hide repeated record walks.
+                ancestry = 120 + 4 * depth if phase == "fresh" else 800 + 40 * depth
+                self.assertLessEqual(counts["ancestry_stats"], ancestry * self.tasks)
 
 
 class DeepSubmissionDirectoryTests(SubmissionDirectoryTests):
