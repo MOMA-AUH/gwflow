@@ -1,8 +1,13 @@
 """Scoped managed reads through installed CLI and real filesystem faults."""
 
+import os
+import shlex
 import shutil
+import sys
+import time
+from unittest.mock import patch
 
-from support import LocalBackendTestCase
+from support import TASK_FACTORY, LocalBackendTestCase
 import test_planning_io
 import test_transfer
 
@@ -123,3 +128,129 @@ class DirectoryRecoveryTests(LocalBackendTestCase):
         self.assertRegex(self.cli("run", "--dry-run"), r"Task a\s+Reuse")
         self.assertEqual((self.work / "results/samples/a/report" / nested).read_text(), "second")
         self.assertEqual((self.work / "trace").read_text().splitlines(), ["compute"])
+
+
+class SubmissionFixture(LocalBackendTestCase):
+    probe = test_planning_io.PlanningObservationTests.probe
+    depth = 0
+    tasks = 1
+
+    def make_workdir(self):
+        path = super().make_workdir().joinpath(*(["d"] * self.depth))
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def configure_workflow(self):
+        command = f"test -e {shlex.quote(str(self.work / 'retry'))} && printf done > value"
+        (self.work / "workflow.py").write_text(
+            TASK_FACTORY + "from gwflow import Workflow\ngwf = Workflow()\n"
+            "task = empty_task(inputs=[])\n"
+            "target = task.target('compute', inputs=[], outputs=['value'])\n"
+            f"target << {command!r}\n"
+            "task.retain('value', source=target.output('value'), path='value')\n"
+            f"for index in range({self.tasks}):\n"
+            "    gwf.task(task, alias=f'task{index}')\n"
+        )
+
+
+class SubmissionDirectoryTests(SubmissionFixture):
+    def measure(self, *, instrument):
+        def submit(jobs):
+            if instrument:
+                output, report = self.probe("run", "--details")
+                counts = {key: sum(phase.get(key, 0) for phase in report["counts"].values())
+                          for key in ("directory_opens", "directory_checks", "directory_fstats",
+                                      "ancestry_stats", "openat2_success", "openat2_unavailable")}
+                counts["peak_descriptors"] = report["peak_opened_descriptors"]
+            else:
+                start = time.perf_counter()
+                output = self.cli("run", "--details")
+                counts = {"seconds": time.perf_counter() - start}
+            self.assertIn(f"Submitted {jobs * self.tasks} jobs across {self.tasks} Task", output)
+            self.settle()
+            return counts
+
+        fresh = submit(3)
+        attempts = self.task_attempts()
+        self.assertEqual(len(attempts), self.tasks)
+        (self.work / "retry").touch()
+        retry = submit(2)
+        self.assertEqual(self.task_attempts(), attempts)
+        reuse = self.cli("run")
+        self.assertNoSubmissions(reuse)
+        self.assertEqual(reuse.count("Reuse"), self.tasks)
+        for index in range(self.tasks):
+            self.assertEqual((self.work / f"results/task{index}/value").read_text(), "done")
+        return {"fresh": fresh, "retry": retry}
+
+    def test_submission_traversal_is_bounded(self):
+        for phase, counts in self.measure(instrument=True).items():
+            with self.subTest(phase=phase):
+                self.assertGreater(counts["directory_checks"], 0)
+                self.assertGreater(counts["peak_descriptors"], 0)
+                self.assertLessEqual(counts["peak_descriptors"], 67)
+                # Bootstrap and creation still walk components. Retry also
+                # inspects every prior job during ordinary planning.
+                if (counts["openat2_unavailable"] or sys.platform != "linux" or sys.maxsize < 2**32
+                        or os.uname().machine not in ("aarch64", "x86_64")):
+                    opens = (2100 + 300 * self.depth) * self.tasks
+                else:
+                    self.assertGreater(counts["openat2_success"], 0)
+                    opens = 120 + 470 * self.tasks + (30 + 8 * self.tasks) * self.depth
+                self.assertLessEqual(counts["directory_opens"], opens)
+                checks = 210 + 5 * self.depth if phase == "fresh" else 1100 + 40 * self.depth
+                self.assertLessEqual(counts["directory_checks"], checks * self.tasks)
+
+
+class DeepSubmissionDirectoryTests(SubmissionDirectoryTests):
+    tasks = 4
+    depth = 20
+
+
+@patch.dict(os.environ, GWFLOW_PROBE_FILTER_OPENAT2="1")
+class FilteredSubmissionDirectoryTests(SubmissionDirectoryTests):
+    def measure(self, *, instrument):
+        phases = super().measure(instrument=instrument)
+        for counts in phases.values():
+            self.assertEqual(counts["openat2_success"], 0)
+        return phases
+
+
+class SubmissionDirectoryFaultTests(SubmissionFixture):
+    scenario = test_planning_io.PlanningObservationTests.scenario
+
+    def refuse(self, publication="gwflow_prepare-intent.json", **action):
+        result, = self.scenario([["run"]], [{"pass": 0, "after": "published:" + publication, **action}])
+        self.assertNotEqual(result["exit_code"], 0, result)
+        self.assertNoSubmissions(result["output"])
+        self.assertEqual(result["directories_before"], result["directories_after"])
+
+    def test_renamed_ancestor_cannot_authorize_submission_through_a_symlink(self):
+        root = self.work / ".gwf/gwflow/owners"
+        saved = self.work / "saved"
+        self.refuse(rename={str(root): str(saved)}, symlink={str(root): str(saved)})
+        self.assertFalse(list(saved.rglob("rejected.json")))
+        self.assertFalse(list(saved.rglob(".record-access-*")))
+
+    def test_replacement_during_publication_cannot_receive_writes(self):
+        root = self.work / ".gwf/gwflow/owners"
+        outside = self.work / "outside"
+        outside.mkdir()
+        (outside / "sentinel").write_text("outside")
+        self.refuse(rename={str(root): str(self.work / "saved"), str(outside): str(root)})
+        self.assertEqual(list(root.iterdir()), [root / "sentinel"])
+        self.assertEqual((root / "sentinel").read_text(), "outside")
+
+    def test_substituting_a_parent_even_with_the_original_leaf_refuses_admission(self):
+        self.refuse(replace_parent=[str(self.work / ".gwf/gwflow/owners")])
+
+    def test_missing_work_root_stays_missing_after_selection(self):
+        work = self.work / "work"
+        self.refuse("current.json", rename={str(work): str(self.work / "saved")})
+        self.assertFalse(work.exists())
+
+    def test_interrupted_publication_closes_directories(self):
+        self.refuse(interrupt=True)
+
+    def test_failed_publication_closes_directories(self):
+        self.refuse(error=True)

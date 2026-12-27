@@ -6,6 +6,7 @@ import json
 import os
 import re
 import stat
+import sys
 from collections import OrderedDict
 from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
@@ -20,6 +21,41 @@ from gwflow.storage.relative_paths import relative_path
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _RENAME_NOREPLACE = 1
 _existing_roots = ContextVar("gwflow_existing_storage_roots", default=())
+
+
+# Linux openat2 resolves *all* components without following links. Use
+# only ABIs with this syscall number and the standard three-u64 open_how.
+_SYS_OPENAT2 = 437
+_RESOLVE_NO_SYMLINKS = 0x04
+_AT_FDCWD = -100
+_syscall = (ctypes.CDLL(None, use_errno=True).syscall
+            if sys.platform == "linux" and os.uname().machine in ("aarch64", "x86_64")
+            and ctypes.sizeof(ctypes.c_void_p) == 8 else None)
+_submission_root: ContextVar[Path | None] = ContextVar("gwflow_submission_root", default=None)
+
+
+@contextmanager
+def submission_directories(root):
+    """Anchor short record observations at the managed bookkeeping root."""
+    token = _submission_root.set(root)
+    try:
+        yield
+    finally:
+        _submission_root.reset(token)
+
+
+def _openat2(path, syscall):
+    how = (ctypes.c_uint64 * 3)(_DIRECTORY_FLAGS, 0, _RESOLVE_NO_SYMLINKS)
+    fd = syscall(_SYS_OPENAT2, _AT_FDCWD, os.fsencode(path), how, ctypes.sizeof(how))
+    if fd >= 0:
+        return fd
+    error = ctypes.get_errno()
+    if error in (errno.ENOSYS, errno.EPERM, errno.ENAMETOOLONG):
+        # Older kernels, syscall filters and paths requiring relative walks.
+        return None
+    if error in (errno.ELOOP, errno.ENOTDIR):
+        raise WorkflowError(f"Managed directory contains a symlink or non-directory: {path}")
+    raise OSError(error, os.strerror(error), str(path))
 
 
 @contextmanager
@@ -46,6 +82,21 @@ def directory(path, *, create=False):
     path = Path(path)
     if not path.is_absolute():
         raise WorkflowError(f"Managed location must be absolute: {path}")
+    if ".." in path.parts or "\0" in str(path):
+        raise WorkflowError(f"Invalid managed directory: {path}")
+    if _submission_root.get() is not None and _syscall is not None:
+        try:
+            opened = _openat2(path, _syscall)
+        except FileNotFoundError:
+            if not create:
+                raise
+            opened = None
+        if opened is not None:
+            try:
+                yield opened
+            finally:
+                os.close(opened)
+            return
     # Descendant writers may create entries below a root, never its missing
     # ancestors. Opening each protected component makes an offline root fail closed.
     protected_depth = 0
@@ -55,8 +106,6 @@ def directory(path, *, create=False):
     fd = os.open("/", _DIRECTORY_FLAGS)
     try:
         for depth, part in enumerate(path.parts[1:], 1):
-            if part in (".", ".."):
-                raise WorkflowError(f"Invalid managed directory: {path}")
             if create and depth > protected_depth:
                 try:
                     os.mkdir(part, dir_fd=fd)
@@ -86,6 +135,7 @@ class _ReadDirectories:
     def __init__(self):
         self.handles = OrderedDict()
         self.ancestry = {}
+        self.root = _submission_root.get()
 
     def __enter__(self):
         return self
@@ -102,62 +152,86 @@ class _ReadDirectories:
         self.handles.move_to_end(path)
         return self.handles[path][0]
 
+    def components(self, path):
+        if path not in self.ancestry:
+            # Resolve the shared prefix in one no-symlink lookup. Retain
+            # every component below it, including the attempt's parents.
+            chain = [path]
+            for parent in path.parents:
+                if chain[-1] == self.root:
+                    break
+                chain.append(parent)
+            self.ancestry[path] = list(reversed(chain))
+        return self.ancestry[path]
+
+    def _retain(self, path, fd):
+        try:
+            info = os.fstat(fd)
+            self.handles[path] = fd, (info.st_dev, info.st_ino)
+        except BaseException:
+            os.close(fd)
+            raise
+        if len(self.handles) > self.limit:
+            _, (old, _) = self.handles.popitem(last=False)
+            os.close(old)
+
     def open(self, path):
         parent = None
-        if path not in self.ancestry:
-            self.ancestry[path] = [(p, p.name or "/") for p in (*reversed(path.parents), path)]
-        for current, part in self.ancestry[path]:
+        for current in self.components(path):
+            part = current.name or "/"
             if current in self.handles:
                 fd, identity = self.handles[current]
-                info = os.stat(part, dir_fd=parent, follow_symlinks=False)
+                if current == self.root:
+                    with directory(current) as opened:
+                        info = os.fstat(opened)
+                else:
+                    info = os.stat(part, dir_fd=parent, follow_symlinks=False)
                 if not stat.S_ISDIR(info.st_mode) or (info.st_dev, info.st_ino) != identity:
                     raise WorkflowError(f"Managed directory changed while observing evidence: {current}")
                 self.handles.move_to_end(current)
             else:
-                try:
-                    fd = os.open(part, _DIRECTORY_FLAGS, dir_fd=parent)
-                except OSError as exc:
-                    if exc.errno in (errno.ELOOP, errno.ENOTDIR):
-                        raise WorkflowError(f"Managed directory contains a symlink or non-directory: {path}") from exc
-                    raise
-                try:
-                    info = os.fstat(fd)
-                    self.handles[current] = fd, (info.st_dev, info.st_ino)
-                except BaseException:
-                    os.close(fd)
-                    raise
-                if len(self.handles) > self.limit:
-                    _, (old, _) = self.handles.popitem(last=False)
-                    os.close(old)
+                if current == self.root:
+                    with directory(current) as opened:
+                        fd = os.dup(opened)
+                else:
+                    try:
+                        fd = os.open(part, _DIRECTORY_FLAGS, dir_fd=parent)
+                    except OSError as exc:
+                        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                            raise WorkflowError(f"Managed directory contains a symlink or non-directory: {path}") from exc
+                        raise
+                self._retain(current, fd)
             parent = fd
+        assert parent is not None
         return parent
 
 
 @contextmanager
-def _read_directory(path):
+def _read_directory(path, *, recheck=False, write=False):
     path = Path(path)
     if not path.is_absolute() or ".." in path.parts:
         raise WorkflowError(f"Invalid managed directory: {path}")
     reader = observation_cache.resource("directories", _ReadDirectories)
-    if reader is None:
-        with directory(path) as fd:
-            yield fd
-    elif len(path.parts) > reader.limit:
-        # Very deep paths use bounded fresh traversal rather than retaining
-        # their entire ancestry. Check the configured pathname after reading.
-        with directory(path) as fd:
-            expected = os.fstat(fd)
-            yield fd
-            with directory(path) as current:
-                observed = os.fstat(current)
-                if (expected.st_dev, expected.st_ino) != (observed.st_dev, observed.st_ino):
-                    raise WorkflowError(f"Managed directory changed while observing evidence: {path}")
-    else:
-        fd = reader.borrow(path)
+    with ExitStack() as handles:
+        if write and _submission_root.get() is not None and reader is None:
+            # Pin the ancestry for this exclusive access only. Even moving
+            # the original attempt into a replacement parent must fail.
+            reader = handles.enter_context(_ReadDirectories())
+        if reader is None and not recheck:
+            with directory(path) as fd:
+                yield fd
+            return
+        if reader is not None and len(reader.components(path)) > reader.limit:
+            reader = None
+        fd = reader.borrow(path) if reader is not None else handles.enter_context(directory(path))
+        expected = os.fstat(fd)
         yield fd
-        # A retained handle may now name a displaced directory. Recheck every
-        # link from / before accepting evidence read through that handle.
-        reader.open(path)
+        # The cache can evict a borrowed handle while evidence is being
+        # inspected. Always compare against the original identity.
+        current = reader.open(path) if reader is not None else handles.enter_context(directory(path))
+        observed = os.fstat(current)
+        if (expected.st_dev, expected.st_ino) != (observed.st_dev, observed.st_ino):
+            raise WorkflowError(f"Managed directory changed while observing evidence: {path}")
 
 
 def identity(path):

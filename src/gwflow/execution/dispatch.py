@@ -8,6 +8,7 @@ from gwflow.authoring.dependency_graph import producer_names
 from gwflow.backends.factory import create_backend
 from gwflow.display.activity import activity as report_activity
 from gwflow.inspection import observation_cache
+from gwflow.storage import owned_files
 from gwflow.submissions import activity_checks, admission, tracking
 from gwflow.submissions import observations as job_observations
 
@@ -27,7 +28,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, strict_admission, outcomes, pro
     has_pending = any(task.pending for task in plan.tasks)
     if has_pending:
         plan.store.check_scheduler_directory(ctx.working_dir, claim=True)
-    with plan.store.preserve_roots():
+    with plan.store.preserve_roots(), owned_files.submission_directories(plan.store.root):
         needed_roots, finish_without_workspace = _recheck_storage(plan, ctx, has_pending)
         selected = _select_attempts(plan, workflow, ctx)
         if selected:

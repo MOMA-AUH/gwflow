@@ -165,7 +165,9 @@ class AttemptRecords:
             yield state
             return
         try:
-            with owned_files._read_directory(self._root) as borrowed, ExitStack() as handles:
+            # Revalidate the borrowed directory once, before releasing the
+            # attempt lock and marker, even if inspection evicted its handle.
+            with ExitStack() as handles, owned_files._read_directory(self._root, recheck=True, write=write) as borrowed:
                 # Metadata inspection may evict the borrowed cache entry while
                 # this session still needs its original directory identity.
                 directory = os.dup(borrowed)
@@ -189,7 +191,7 @@ class AttemptRecords:
                 token = _current.set((self, write, state))
                 try:
                     yield state
-                    self._verify_access(state, cached=True)
+                    self._verify_lock(state)
                 finally:
                     _current.reset(token)
                     state.close()
@@ -283,18 +285,22 @@ class AttemptRecords:
             owned_files.sync_directory(state.directory)
             self._verify_access(state)
 
-    def _verify_access(self, state, *, cached=False):
+    def _verify_access(self, state):
         # Recheck the pinned directory's current name and persistent lock,
         # including when metadata inspection has evicted the cached handle.
-        with (owned_files._read_directory if cached else owned_files.directory)(self._root) as directory:
+        with owned_files.directory(self._root) as directory:
             opened, current = os.fstat(state.directory), os.fstat(directory)
             if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
                 raise WorkflowError("Attempt record directory changed during access")
-            if state.marker is not None and not cached:
+            if state.marker is not None:
                 state.marker.verify(directory)
-            lock = os.stat(_LOCK, dir_fd=directory, follow_symlinks=False)
-            if owned_files._signature(lock) != owned_files._signature(state.lock):
-                raise WorkflowError("Attempt record lock changed during access")
+            self._verify_lock(state)
+
+    @staticmethod
+    def _verify_lock(state):
+        lock = os.stat(_LOCK, dir_fd=state.directory, follow_symlinks=False)
+        if owned_files._signature(lock) != owned_files._signature(state.lock):
+            raise WorkflowError("Attempt record lock changed during access")
 
     def version(self):
         """A revision/file identity token for derived, observation-scoped facts."""

@@ -129,11 +129,12 @@ class Store:
 
     def validate_roots(self, *, required=()):
         for key, path in self.locations.items():
-            if owned_files.exists(path):
+            try:
                 with owned_files.directory(path):
                     pass
-            elif key in required:
-                raise WorkflowError(f"Missing managed {key} root; restore storage access and rerun gwflow run")
+            except FileNotFoundError:
+                if key in required:
+                    raise WorkflowError(f"Missing managed {key} root; restore storage access and rerun gwflow run")
 
     def require_submission_storage(self, attempt, *, needs_workspace):
         self.validate_roots(required=("work", "results", "staging") if needs_workspace else ("results", "staging"))

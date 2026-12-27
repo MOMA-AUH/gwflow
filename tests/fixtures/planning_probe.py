@@ -9,10 +9,13 @@ GWFLOW_PROBE_MEMORY=1 for optional Python allocation tracing (with extra overhea
 """
 
 from collections import Counter, defaultdict
+import ctypes
+import errno
 import io
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 import resource
 import tracemalloc
@@ -44,6 +47,18 @@ class Probe:
         self.changed, self.phase = now, phase
 
     def profile(self, frame, event, arg):
+        if (frame.f_code.co_name == "_openat2"
+                and frame.f_globals.get("__name__") == "gwflow.storage.owned_files"):
+            path = str(frame.f_locals["path"])
+            if event == "call":
+                self.counts[self.phase]["directory_opens"] += 1
+                self.paths[self.phase]["directory_opens:" + path] += 1
+            elif event == "return":
+                if arg is not None:
+                    self.counts[self.phase]["openat2_success"] += 1
+                    self.opened(arg, path)
+                elif frame.f_locals.get("error") in (errno.ENOSYS, errno.EPERM):
+                    self.counts[self.phase]["openat2_unavailable"] += 1
         if event == "call":
             module = frame.f_globals.get("__name__", "")
             name = frame.f_code.co_name
@@ -139,6 +154,16 @@ class Probe:
             path = os.path.join(self.fds.get(kwargs.get("dir_fd"), os.getcwd()), path)
         return os.path.normpath(path)
 
+    def opened(self, descriptor, path):
+        self.fds[descriptor] = path
+        # fdopen closes in C; remove stale descriptors before counting.
+        for fd in list(self.fds):
+            try:
+                self.originals["fstat"](fd)
+            except OSError:
+                del self.fds[fd]
+        self.peak = max(self.peak, len(self.fds))
+
     def operation(self, name):
         original = getattr(os, name)
         self.originals[name] = original
@@ -154,15 +179,14 @@ class Probe:
             self.counts[self.phase][category] += 1
             self.paths[self.phase][category + ":" + path] += 1
             result = original(*args, **kwargs)
+            if name == "stat" and not kwargs.get("follow_symlinks", True) and stat.S_ISDIR(result.st_mode):
+                self.counts[self.phase]["directory_checks"] += 1
+                if sys._getframe(1).f_code.co_qualname == "_ReadDirectories.open":
+                    self.counts[self.phase]["ancestry_stats"] += 1
+            if name == "fstat" and stat.S_ISDIR(result.st_mode):
+                self.counts[self.phase]["directory_fstats"] += 1
             if name in ("open", "dup"):
-                self.fds[result] = path
-                # fdopen closes in C; remove stale descriptors before counting.
-                for fd in list(self.fds):
-                    try:
-                        self.originals["fstat"](fd)
-                    except OSError:
-                        del self.fds[fd]
-                self.peak = max(self.peak, len(self.fds))
+                self.opened(result, path)
             elif name == "close":
                 self.fds.pop(args[0], None)
             return result
@@ -197,6 +221,17 @@ if __name__ == "__main__":
     output, *arguments = sys.argv[1:]
     if os.environ.get("GWFLOW_PROBE_MEMORY"):
         tracemalloc.start()
+    if os.environ.get("GWFLOW_PROBE_FILTER_OPENAT2"):
+        # Simulate the syscall result from a Linux filter at the libc boundary.
+        original = ctypes.CDLL(None, use_errno=True).syscall
+
+        def filtered(number, *args):
+            if number == 437:
+                ctypes.set_errno(errno.EPERM)
+                return -1
+            return original(number, *args)
+
+        setattr(ctypes.CDLL, "syscall", staticmethod(filtered))
     probe = Probe()
     try:
         with probe:
