@@ -57,7 +57,7 @@ class WaitTests(LocalBackendTestCase):
             f"extra << {command!r}\na = gwf.task"))
         self.cli('run', 'a')
         self.wait_until_running('a')
-        workflow.write_text(workflow.read_text() + "\nwith open('imports', 'a') as stream: stream.write('loaded\\n')\n")
+        loads = self.track_workflow_loads()
         with (self.work / '.gwf/gwflow-submission.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             session = TerminalSession([self.executable, 'wait', '--interval', '0.35', 'a'], cwd=self.work)
@@ -67,7 +67,7 @@ class WaitTests(LocalBackendTestCase):
         session.wait_for('1/4')
         self.assertIn('▶ running', session.text)
         # A third load proves that the second, unchanged inspection finished.
-        self.wait_for(lambda: len((self.work / 'imports').read_text().splitlines()) >= 3)
+        self.wait_for(lambda: len(loads.read_text().splitlines()) >= 3)
         (self.work / 'release-extra').touch()
         session.wait_for('2/4')
         self.assertEqual(session.text.count('1/4'), 1, session.text)
@@ -109,6 +109,11 @@ class WaitTests(LocalBackendTestCase):
 
     def wait_messages(self):
         return (self.work / 'wait.stderr').read_text()
+
+    def track_workflow_loads(self):
+        workflow = self.work / 'workflow.py'
+        workflow.write_text(workflow.read_text() + "\nwith open('imports', 'a') as stream: stream.write('loaded\\n')\n")
+        return self.work / 'imports'
 
     def gate_computation(self):
         workflow = self.work / 'workflow.py'
@@ -352,13 +357,12 @@ class WaitTests(LocalBackendTestCase):
     def test_scheduler_failure_retries_quietly_then_reports_recovery(self):
         self.gate_computation()
         self.cli('run', 'a')
-        workflow = self.work / 'workflow.py'
-        workflow.write_text(workflow.read_text() + "\nwith open('outage-imports', 'a') as stream: stream.write('loaded\\n')\n")
+        loads = self.track_workflow_loads()
         environment = self.inject(fail_status_prefix='a__compute')
         process = self.start_wait('-b', 'recovery_fixture', 'wait', '--interval', '0.1', 'a', env=environment)
         self.wait_for(lambda: 'Scheduler unavailable' in self.wait_messages() or process.poll() is not None)
         self.assertIsNone(process.poll(), self.wait_messages())
-        self.wait_for(lambda: len((self.work / 'outage-imports').read_text().splitlines()) >= 3)
+        self.wait_for(lambda: len(loads.read_text().splitlines()) >= 3)
         self.assertEqual(self.wait_messages().count('Scheduler unavailable'), 1)
         self.inject()
         self.wait_for(lambda: 'Scheduler observations recovered' in self.wait_messages())
@@ -504,14 +508,13 @@ class WaitTests(LocalBackendTestCase):
         # The first wait snapshot must observe the held computation. If it
         # still sees preparation, the next poll is a full default interval away.
         self.wait_until_running('a')
-        workflow = self.work / 'workflow.py'
-        workflow.write_text(workflow.read_text() + "\nwith open('imports', 'a') as stream: stream.write('loaded\\n')\n")
+        loads = self.track_workflow_loads()
         process = self.start_wait('wait', 'a')
         self.wait_for(lambda: 'a: running' in self.wait_messages())
         messages = self.wait_messages()
         time.sleep(0.35)
         self.assertEqual(self.wait_messages(), messages)
-        self.assertEqual((self.work / 'imports').read_text(), 'loaded\n')
+        self.assertEqual(loads.read_text(), 'loaded\n')
         with (self.work / '.gwf/gwflow-submission.lock').open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         process.send_signal(signal.SIGINT)
