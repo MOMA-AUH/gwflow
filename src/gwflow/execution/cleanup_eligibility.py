@@ -84,6 +84,7 @@ class CleanupObservation:
 
 def observe(store, attempt, backend, ctx, *, explicit=False, inventory=None):
     observation = CleanupObservation(attempt, "keep", "incomplete computation or results", explicit=explicit)
+    rechecking_deletion = inventory is None
     staging_checked = False
 
     def inspect_staging():
@@ -97,7 +98,7 @@ def observe(store, attempt, backend, ctx, *, explicit=False, inventory=None):
         store.validate_roots()
         if not explicit:
             name = attempt["task"]
-            current = inventory.current[name] if inventory is not None else store.recorded_current(name)
+            current = store.recorded_current(name) if rechecking_deletion else inventory.current[name]
             if current["attempt"] != attempt["attempt"]:
                 observation.reason = "superseded attempt; default cleanup keeps older work"
                 return observation
@@ -123,13 +124,13 @@ def observe(store, attempt, backend, ctx, *, explicit=False, inventory=None):
             if not completed:
                 observation.reason = "Completion or retained results are invalid; keep work for retry or repair"
                 return observation
-        if inventory is None and owned_files.read_json(store.owner_path) != store.owner:
+        if rechecking_deletion and owned_files.read_json(store.owner_path) != store.owner:
             raise WorkflowError("Managed ownership evidence changed during cleanup")
-        with store.records(attempt).access(verify_attempt_files=inventory is None):
+        with store.records(attempt).access(verify_attempt_files=rechecking_deletion):
             try:
                 # The scheduler can block. Before deletion verify the exact
                 # attempt again, including an explicitly selected older one.
-                if inventory is None and store.read(attempt, "attempt.json", "attempt") != attempt:
+                if rechecking_deletion and store.read(attempt, "attempt.json", "attempt") != attempt:
                     raise WorkflowError("Task attempt changed during cleanup")
                 record = store.cleanup_record(attempt)
                 observation.directories[str(store.workspace(attempt))] = store.workspace_identity(attempt)

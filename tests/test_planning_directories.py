@@ -394,6 +394,12 @@ class CleanupInventoryTests(SubmissionFixture):
                     self.assertGreaterEqual(counts["lock_opens"], attempts)
                     self.assertLessEqual(counts["lock_opens"], attempts + (8 + previous) * selected)
 
+    def change_after_intent(self, *selectors, **changes):
+        result, = self.scenario([["clean", "--delete", *selectors]], [
+            {"pass": 0, "after": "published:cleanup.json", **changes},
+        ])
+        return result
+
     def test_changed_attempt_with_same_id_after_cleanup_intent_protects_work(self):
         self.run_complete()
         attempts = self.task_attempts()
@@ -403,9 +409,7 @@ class CleanupInventoryTests(SubmissionFixture):
                 record = record_path(self.work, task, "attempt.json")
                 original = read_record(record)
                 changed = {**original, "result_dir": "replacement"}
-                refused, = self.scenario([["clean", "--delete", *selectors]], [
-                    {"pass": 0, "after": "published:cleanup.json", "write": {str(record): changed}},
-                ])
+                refused = self.change_after_intent(*selectors, write={str(record): changed})
                 write_record(record, original)
                 self.assertNotEqual(refused["exit_code"], 0, refused["output"])
                 self.assertIn("attempt changed", refused["output"])
@@ -414,9 +418,7 @@ class CleanupInventoryTests(SubmissionFixture):
     def test_removing_ownership_after_work_selection_refuses_deletion(self):
         self.run_complete("task0")
         restore_individual(self.work, "task0")
-        refused, = self.scenario([["clean", "--delete", "task0"]], [
-            {"pass": 0, "after": "published:cleanup.json", "remove": [str(self.work / ".gwf/gwflow/owner.json")]},
-        ])
+        refused = self.change_after_intent("task0", remove=[str(self.work / ".gwf/gwflow/owner.json")])
         self.assertNotEqual(refused["exit_code"], 0, refused["output"])
         self.assertIn("ownership evidence changed", refused["output"])
         self.assertTrue(list((self.work / "work/task0").iterdir()))
@@ -427,9 +429,7 @@ class CleanupInventoryTests(SubmissionFixture):
         first = json.loads(selection.read_text())
         self.run_complete("--force", "task0")
         restore_individual(self.work, "task0")
-        kept, = self.scenario([["clean", "--delete", "task0"]], [
-            {"pass": 0, "after": "published:cleanup.json", "write": {str(selection): first}},
-        ])
+        kept = self.change_after_intent("task0", write={str(selection): first})
         self.assertEqual(kept["exit_code"], 0, kept["output"])
         self.assertEqual(kept["output"].count("superseded attempt"), 2)
         self.assertEqual(len(list((self.work / "work/task0").iterdir())), 2)
