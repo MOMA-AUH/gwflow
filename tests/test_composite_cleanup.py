@@ -71,10 +71,7 @@ gwf.task(Inner("input.txt"), result_dir="Pair/Right")
                 '    task.retain("report",', '''    task.retain("first", source=inner.outputs["value"])
     task.retain("second", source=right.outputs["text"])
     task.retain("report",'''))
-        with self.workflow.open("a") as declaration:
-            declaration.write("from library import Left\n")
-            for i in range(unrelated):
-                declaration.write(f"gwf.task(Left('input.txt'), alias='Unrelated{i}')\n")
+        self.add_unrelated_tasks(unrelated)
         self.run_complete()
         previous = self.task_attempts()
         self.run_complete("--force")
@@ -484,6 +481,13 @@ gwf.task(Left(pair.outputs["report"]), alias="Outside")
         (self.work / "saved-lock").replace(self.work / ".gwf/gwflow-submission.lock")
         self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete", env=env))
 
+    def test_public_result_damage_during_final_accounting_stops_unlink(self):
+        env, _ = self.complete_slurm_pair(0)
+        receipt = self.change_during_detached_accounting(env, "printf altered >> results/Pair/Join/summary.txt")
+        self.assertIn(f"Output {self.diagnostics}: Uncertain", receipt)
+        self.assertEqual(self.summary.read_text(), "hello\nextra\naltered")
+        self.assertEqual(self.detached_diagnostics().read_text(), "12 summary\n")
+
     def test_slurm_activity_after_intent_or_detachment_protects_the_bytes(self):
         env = self.slurm_environment()
         self.cli("-b", "slurm", "run", env=env)
@@ -512,11 +516,14 @@ gwf.task(Left(pair.outputs["report"]), alias="Outside")
         self.assertNoSubmissions(self.cli("run", env=env))
         self.assertEqual(self.submissions(), jobs)
 
-    def complete_slurm_pair(self, unrelated):
+    def add_unrelated_tasks(self, unrelated):
         with self.workflow.open("a") as declaration:
             declaration.write("from library import Left\n")
             for i in range(unrelated):
                 declaration.write(f"gwf.task(Left('input.txt'), alias='Unrelated{i}')\n")
+
+    def complete_slurm_pair(self, unrelated):
+        self.add_unrelated_tasks(unrelated)
         return test_slurm_identity.complete_slurm_workflow(self)
 
     def test_internal_output_rechecks_batch_the_boundary_and_exclude_independent_tasks(self):

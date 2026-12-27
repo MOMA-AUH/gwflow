@@ -110,7 +110,7 @@ def _scheduler_jobs(store, inventory, observations, outputs, readers):
     activity = {(item.attempt["task"], item.attempt["attempt"]) for item in observations
                 if item.explicit or inventory.current[item.attempt["task"]] == item.attempt}
     boundaries = set()
-    for key, output, path in outputs:
+    for (key, path), (output, _) in outputs.items():
         owner, identifier = key
         if owner in inventory.tasks and inventory.current[owner]["attempt"] == identifier:
             boundary = _boundary(inventory.tasks, owner, output)
@@ -161,7 +161,7 @@ class OutputChecks:
             owners.add(key)
             for output, retained in attempt["structure"]["retained"].items():
                 path = store.result_dir(attempt) / retained["path"]
-                self.outputs[key, output, path] = index
+                self.outputs[key, path] = output, index
         self.readers = _readers(store, inventory.history, owners) if owners else {}
 
     @cached_property
@@ -180,26 +180,27 @@ class OutputChecks:
 
     def recheck(self, store, attempt, path, ctx):
         key = attempt["task"], attempt["attempt"]
-        output = next(name for name, retained in attempt["structure"]["retained"].items()
-                      if store.result_dir(attempt) / retained["path"] == path)
-        outputs = {(key, output, path): 0}
+        output, _ = self.outputs[key, path]
+        outputs = {(key, path): (output, 0)}
+        boundary = _boundary(self.inventory.tasks, attempt["task"], output)
         checked = CleanupObservation(attempt, "keep", "")
         jobs = _scheduler_jobs(store, self.inventory, [checked], outputs, self.readers)
         with cleanup_scheduler(ctx, jobs) as backend:
             versions = {identity: store.records(self.inventory.history[identity]).version()
-                        for identity in self._involved_attempts(key, output)}
+                        for identity in self._involved_attempts(key, output, boundary)}
             _preview_outputs(store, self.inventory, [checked], outputs, self.readers, backend, ctx)
         # A scheduler query can block while the author changes a public mapping.
         _check_declarations(ctx, store, self)
         decision = checked.outputs[0]
         if decision.action == "eligible" or decision.resume == "remove":
-            self._verify_attempts(store, versions)
+            if decision.resume == "remove":
+                store = store.checking_cleanup(attempt, str(path.relative_to(store.result_dir(attempt))))
+            self._verify_attempts(store, versions, boundary)
         return decision
 
-    def _involved_attempts(self, key, output):
+    def _involved_attempts(self, key, output, boundary):
         owner, identifier = key
         involved = self.readers[owner, identifier, output] | {key}
-        boundary = _boundary(self.inventory.tasks, owner, output)
         if boundary is not None:
             for name, task in _completion_tasks(self.inventory.tasks, [boundary]):
                 if task is not None and task.attempt is not None:
@@ -207,7 +208,7 @@ class OutputChecks:
         return involved
 
     @observation_cache.observation()
-    def _verify_attempts(self, store, versions):
+    def _verify_attempts(self, store, versions, boundary):
         # Recheck the selected graph after scheduler and declaration waits.
         # A worker publication invalidates that decision, even if the same
         # attempt remains selected. Omitted readers can have older attempts.
@@ -220,6 +221,9 @@ class OutputChecks:
             with records.access(verify_attempt_files=True):
                 if records.version() != version or store.read(attempt, "attempt.json", "attempt") != attempt:
                     raise WorkflowError(f"Task evidence changed during output cleanup: {key[0]}")
+        # Live inputs and installed files can change without any publication.
+        if not store.execution_ready(self.inventory.current[boundary]):
+            raise WorkflowError(f"Completion changed during output cleanup: {boundary}")
 
 
 def _preview_outputs(store, inventory, observations, outputs, readers, backend, ctx):
@@ -298,5 +302,5 @@ def _preview_outputs(store, inventory, observations, outputs, readers, backend, 
         status = "readers finished" if consumers else "no consumers"
         return OutputObservation(path, "eligible", f"internal to {boundary}, Completion checked, {status}")
 
-    for (key, output, path), index in outputs.items():
+    for (key, path), (output, index) in outputs.items():
         observations[index].outputs.append(decide(key, output, path))
