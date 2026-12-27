@@ -9,16 +9,17 @@ from pathlib import Path
 import platform
 
 from gwflow.attempts import store
+from gwflow.planning import selection
 from gwflow.submissions import log_lookup, observations
 from test_planning_directories import LogInventoryTests
 
 
-def measure(tasks, generations):
+def measure(tasks, retries_per_attempt):
     case = LogInventoryTests()
     case.tasks = tasks
     try:
         case.setUp()
-        for previous, retries in enumerate(generations):
+        for previous, retries in enumerate(retries_per_attempt):
             failed = []
             if retries:
                 failed = case.retry_failed_computations(retries)
@@ -67,6 +68,6 @@ if __name__ == "__main__":
         "gwf": version("gwf"),
         "gwflow": version("gwflow"),
         "sha256": {module.__name__: hashlib.sha256(Path(getfile(module)).read_bytes()).hexdigest()
-                   for module in (store, import_module("gwflow.cli.logs"), log_lookup, observations)},
+                   for module in (store, import_module("gwflow.cli.logs"), selection, log_lookup, observations)},
         "runs": [*measure(1, (0,)), *measure(16, (0, 0, 0)), *measure(16, (1,)), *measure(16, (2,))],
     }, indent=2))

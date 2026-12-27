@@ -13,7 +13,6 @@ from gwflow.cli.options import command_hints
 from gwflow.cli.workflow_loading import guarded_store, load_workflow
 from gwflow.display.activity import activity
 from gwflow.display.diagnostics import diagnostics_on_stderr, report_error
-from gwflow.planning.selection import task_selection
 from gwflow.reports.log_index import display_index
 from gwflow.submissions import observations as job_observations
 from gwflow.submissions.log_lookup import LogIndex
@@ -40,10 +39,9 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
     try:
         with guarded_store(ctx, workflow) as (store, _):
             scheduler_dir = store.recorded_scheduler_directory(default=ctx.working_dir)
-            index = LogIndex(store, workflow, scheduler_dir, history_selectors=selectors if history else None)
+            index = LogIndex(store, workflow, scheduler_dir, selectors, history=history)
             if len(selectors) != 1 or selectors[0] not in index.jobs or selectors[0] in index.tasks:
-                selected = task_selection(index.tasks, selectors)
-                index.check_ambiguous_names(selected)
+                selected = index.selected_tasks()
                 if stderr:
                     raise click.UsageError("--stderr requires one exact individual job or submission name; Task indexes show both streams.")
                 _show_tasks(ctx, workflow, index, selected, details, inspection_command)
