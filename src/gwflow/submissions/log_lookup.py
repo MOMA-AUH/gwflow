@@ -10,6 +10,7 @@ from gwf.log_storage import get_log_paths
 from gwflow.attempts import submission_records
 from gwflow.authoring.names import local_job_name, public_job_name
 from gwflow.authoring.workflow import lifecycle_jobs
+from gwflow.planning.selection import TaskMatches
 from gwflow.submissions.log_paths import submission_log_directory
 
 
@@ -27,26 +28,34 @@ class _RecordedSubmission:
 class LogIndex:
     """Resolve all log selectors against one locked view of recorded attempts."""
 
-    def __init__(self, store, workflow, scheduler_dir):
+    def __init__(self, store, workflow, scheduler_dir, selectors, *, history):
         self.store = store
         self.scheduler_dir = scheduler_dir
         self.attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
         self.tasks = set(workflow._tasks) | set(self.attempts)
+        self.matches = TaskMatches(self.tasks, selectors)
         self.declared = workflow._job_owners
         self.recorded = {}
         self.submissions = {}
-        for attempt in store.recorded_attempts():
+        # All names participate in ambiguity checks, but only requested Task
+        # histories need the full attempts and intents for job observations.
+        self.history = {}
+        for attempt in store.iter_recorded_attempts(current=self.attempts):
             owner = attempt["task"]
             for local in lifecycle_jobs(attempt["structure"]["targets"]):
                 self.recorded.setdefault(public_job_name(owner, local), set()).add(owner)
-            for intent in submission_records.recorded_intents(store, attempt):
+            intents = submission_records.recorded_intents(store, attempt)
+            if history and owner in self.matches.selected:
+                self.history.setdefault(owner, []).append((attempt, intents))
+            for intent in intents:
                 public = submission_records.intent_public_name(intent)
                 directory = submission_log_directory(intent, scheduler_dir)
                 item = _RecordedSubmission(owner, public, intent["submission"], directory)
                 self.submissions[item.name] = item
         self.jobs = self.declared.keys() | self.recorded.keys() | self.submissions.keys()
 
-    def check_ambiguous_names(self, selected):
+    def selected_tasks(self):
+        selected = self.matches.require_all()
         for name in sorted(selected & self.jobs):
             if name in self.submissions:
                 kind = f"recorded submission in Task {self.submissions[name].task!r}"
@@ -55,6 +64,7 @@ class LogIndex:
             else:
                 kind = "recorded public job in " + ", ".join(f"Task {owner!r}" for owner in sorted(self.recorded[name]))
             raise click.UsageError(f"Ambiguous log name {name!r}: both a Task and a {kind}.")
+        return selected
 
     def individual_job(self, target, stderr, inspection_command):
         if target in self.submissions:

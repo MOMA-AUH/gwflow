@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -351,6 +352,102 @@ class CommandDirectoryTests(SubmissionFixture):
 class ShallowCommandDirectoryTests(CommandDirectoryTests):
     depth = 0
     filter_error = "ENOSYS"
+
+
+class LogInventoryTests(SubmissionFixture):
+    tasks = 3
+
+    def configure_workflow(self):
+        fail = shlex.quote(str(self.work / "fail"))
+        self.write_workflow(f"if test -e {fail}; then cat {fail}; exit 8; fi; printf 'task log' && printf done > value")
+
+    def retry_failed_computations(self, retries):
+        fail = self.work / "fail"
+        failed = []
+        for retry in range(retries):
+            fail.write_text(f"failure {retry}\n")
+            options = ("--force",) if retry == 0 else ()
+            self.cli("run", *options)
+            self.settle()
+            index = self.cli("logs", "task0", "--details")
+            submission, = re.findall(r"task0__compute: failed; submission (\S+)", index)
+            failed.append(submission)
+        fail.unlink()
+        self.cli("run")
+        self.settle()
+        return failed
+
+    def measure_log(self, *args, instrument):
+        if not instrument:
+            return self.measure_command("logs", *args, instrument=False)
+        output, report = self.probe("logs", *args)
+        return output, {
+            "task_visits": test_planning_io.path_operations(report, "listdir", "/tasks") * self.tasks,
+            "history_listings": test_planning_io.path_operations(report, "listdir", "/attempts"),
+            "selection_reads": test_planning_io.path_operations(report, "read", "/current.json"),
+            "state_reads": test_planning_io.path_operations(report, "read", "/record-state.json"),
+            "lock_opens": test_planning_io.path_operations(report, "file_opens", "/records.lock"),
+        }
+
+    def assert_inventory(self, counts, *, attempts, extra_reads, extra_locks):
+        for key in ("task_visits", "history_listings", "selection_reads"):
+            self.assertEqual(counts[key], self.tasks)
+        # Inventory inspects each attempt and its archived intents. Only the
+        # selected history, current jobs or public stream need further reads.
+        for key, extra in (("state_reads", extra_reads), ("lock_opens", extra_locks)):
+            self.assertGreaterEqual(counts[key], attempts)
+            self.assertLessEqual(counts[key], 2 * attempts + extra)
+
+    def test_current_index_and_stream_enumerate_recorded_tasks_once(self):
+        self.run_complete()
+        for args in (("task0",), ("task0__compute", "--no-pager")):
+            output, counts = self.measure_log(*args, instrument=True)
+            with self.subTest(args=args, counts=counts):
+                if "--no-pager" in args:
+                    self.assertIn("task log", output)
+                else:
+                    self.assertIn("task0__compute: complete", output)
+                    self.assertNotIn("task1__", output)
+                self.assert_inventory(counts, attempts=self.tasks, extra_reads=1,
+                                      extra_locks=1 if "--no-pager" in args else 4)
+
+    def test_selected_and_full_history_enumerate_every_attempt_once(self):
+        self.run_complete()
+        self.run_complete("--force")
+        for selectors in (("task0",), ()):
+            output, counts = self.measure_log(*selectors, "--history", instrument=True)
+            selected = 1 if selectors else self.tasks
+            with self.subTest(selectors=selectors, counts=counts):
+                self.assertEqual(output.count("Historical attempt "), selected)
+                self.assertEqual(output.count("compute: complete (historical)"), selected)
+                self.assert_inventory(counts, attempts=2 * self.tasks, extra_reads=3 * selected,
+                                      extra_locks=10 * selected)
+
+    def test_retry_history_and_pinned_streams_share_one_inventory(self):
+        self.run_complete()
+        failed = self.retry_failed_computations(2)
+        for args in (("task[0]", "--history", "--details"), ("task0__compute", "--no-pager"),
+                     (failed[0], "--no-pager")):
+            output, counts = self.measure_log(*args, instrument=True)
+            with self.subTest(args=args, counts=counts):
+                if "--history" in args:
+                    self.assertIn("task0__compute: complete", output)
+                    self.assertNotIn("task1__", output)
+                    retries, previous = output.split("Historical attempt ")
+                    self.assertIn("Historical submissions in current attempt", retries)
+                    self.assertIn("task0__compute: complete (historical)", previous)
+                    for submission in failed:
+                        self.assertIn(f"task0__compute: failed (historical); submission {submission}", retries)
+                    # Each retry adds two jobs plus two success-evidence
+                    # checks for the failed computation.
+                    self.assert_inventory(counts, attempts=2 * self.tasks, extra_reads=3,
+                                          extra_locks=10 + 4 * len(failed))
+                else:
+                    pinned = args[0] == failed[0]
+                    self.assertIn("failure 0" if pinned else "task log", output)
+                    self.assertNotIn("failure 1", output)
+                    extra = 0 if pinned else 1
+                    self.assert_inventory(counts, attempts=2 * self.tasks, extra_reads=extra, extra_locks=extra)
 
 
 class CleanupInventoryTests(SubmissionFixture):

@@ -13,7 +13,6 @@ from gwflow.cli.options import command_hints
 from gwflow.cli.workflow_loading import guarded_store, load_workflow
 from gwflow.display.activity import activity
 from gwflow.display.diagnostics import diagnostics_on_stderr, report_error
-from gwflow.planning.selection import task_selection
 from gwflow.reports.log_index import display_index
 from gwflow.submissions import observations as job_observations
 from gwflow.submissions.log_lookup import LogIndex
@@ -40,13 +39,12 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
     try:
         with guarded_store(ctx, workflow) as (store, _):
             scheduler_dir = store.recorded_scheduler_directory(default=ctx.working_dir)
-            index = LogIndex(store, workflow, scheduler_dir)
+            index = LogIndex(store, workflow, scheduler_dir, selectors, history=history)
             if len(selectors) != 1 or selectors[0] not in index.jobs or selectors[0] in index.tasks:
-                selected = task_selection(index.tasks, selectors)
-                index.check_ambiguous_names(selected)
+                selected = index.selected_tasks()
                 if stderr:
                     raise click.UsageError("--stderr requires one exact individual job or submission name; Task indexes show both streams.")
-                _show_tasks(ctx, workflow, index, selected, history, details, inspection_command)
+                _show_tasks(ctx, workflow, index, selected, details, inspection_command)
                 return
             target = selectors[0]
             owner, submission = index.individual_job(target, stderr, inspection_command)
@@ -79,14 +77,12 @@ def _check_stream_options(owner, target, details, history, stderr, no_pager, ins
         raise click.UsageError("--history requires a Task index, not an individual job or submission stream.")
 
 
-def _show_tasks(ctx, workflow, index, selected, history, details, inspection_command):
-    store = index.store
+def _show_tasks(ctx, workflow, index, selected, details, inspection_command):
     attempts = index.attempts
     recorded = [name for name in sorted(selected) if name in attempts]
-    archived = [attempt for attempt in store.recorded_attempts() if attempt["task"] in selected] if history else []
-    observations, historical, unavailable = _inspect_logs(store, ctx, recorded, attempts, archived)
+    observations, historical, unavailable = _inspect_logs(ctx, index, recorded)
     for name in sorted(selected):
-        history_indexes = [(attempt, historical[attempt["attempt"]]) for attempt in archived if attempt["task"] == name]
+        history_indexes = historical.get(name, [])
         history_indexes.sort(key=lambda item: item[0]["attempt"] != attempts[name]["attempt"])
         display_index(index.submissions, name, attempts.get(name), observations.get(name, {}),
                        name in workflow._tasks, unavailable, history_indexes,
@@ -95,14 +91,19 @@ def _show_tasks(ctx, workflow, index, selected, history, details, inspection_com
         click.echo("No Tasks selected")
 
 
-def _inspect_logs(store, ctx, recorded, attempts, archived):
+def _inspect_logs(ctx, index, recorded):
     if not recorded:
         return {}, {}, None
 
     def inspect(backend):
-        current = {name: job_observations.observe(store, attempts[name], backend, ctx.backend) for name in recorded}
-        earlier = {attempt["attempt"]: job_observations.observe_submissions(store, attempt, backend, ctx.backend)
-                   for attempt in archived}
+        current = {name: job_observations.observe(index.store, index.attempts[name], backend, ctx.backend)
+                   for name in recorded}
+        earlier = {}
+        for name, history in index.history.items():
+            earlier[name] = [
+                (attempt, job_observations.observe_submissions(index.store, attempt, backend, ctx.backend, intents=intents))
+                for attempt, intents in history
+            ]
         return current, earlier
 
     try:

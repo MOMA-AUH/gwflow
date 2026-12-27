@@ -1,0 +1,759 @@
+{
+  "date": "2026-12-27",
+  "issue": "https://github.com/MOMA-AUH/gwflow/issues/640",
+  "baseline_source": "b31c84565e57d9a718553a9e2b1d94a1960a5881",
+  "candidate_source": "9afb43eb7ed155fee13368854bab18093064ca09",
+  "test_harness": "9afb43eb7ed155fee13368854bab18093064ca09",
+  "commands": [
+    "python -m pip install --quiet --no-build-isolation --no-deps . tests/fixtures/packaged_tasks/packages/summary-task tests/fixtures/packaged_tasks/packages/report-task",
+    "python -m pip check",
+    "python -m compileall -q src tests example",
+    "python tests/benchmark_log_inventory.py"
+  ],
+  "scope": [
+    "Use the candidate test harness against each source installation in a separate Linux environment. Local workers run with gwflow workers -n 2. Each Task has one computation target. A single Task runs once, then 16 Tasks run in three generations using gwflow run --force, accumulating zero, one and two previous attempts per Task.",
+    "Two more fresh 16-Task workflows fail computation once or twice before success on the same Task attempt. Each Task retries with gwflow run. The command keys give arguments to gwflow in execution order. <FIRST_FAILED_SUBMISSION> stands for the exact Submission name of the first failed computation in task0, taken from gwflow logs task0 --details.",
+    "The installed frontend probe counts all phases of each command, including job observation. Task visits count full Task directory listings times the known number of recorded Tasks. History listings count attempt directory listings. Selection and state reads count Python stream reads of current.json and record-state.json. Lock opens count attempted os.open calls for records.lock.",
+    "Seconds are three separate uninstrumented CLI times per command on the same completed workflow as the probe. Baseline and candidate ran sequentially without concurrent test suites. Durations include startup and exclude fixture setup and workflow execution. Local timings carry no threshold or live cluster performance claim."
+  ],
+  "baseline": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.2",
+    "sha256": {
+      "gwflow.attempts.store": "69e9e37e9966caf23f71a4411e0a454486d26eb591f97dc48a5588442799a6e1",
+      "gwflow.cli.logs": "5ab2c666d6ae9a3654901259f492a1868e6e4ae4ee825ede7daa0268a3894e25",
+      "gwflow.planning.selection": "bdcbe03d3d7fc7be3452c943bf88acac6194151cbcaa848b1eefe55fcb682629",
+      "gwflow.submissions.log_lookup": "e7f0a9931722895f5b9ad7fb7203666db1790b0fbb90093ed5dd84bf5d2a3695",
+      "gwflow.submissions.observations": "f99c3c0cddf6c62dd11ee5944437196a9dc794c6705894d14d59fa56a64c5a7e"
+    },
+    "runs": [
+      {
+        "tasks": 1,
+        "previous_per_task": 0,
+        "retries_per_task": 0,
+        "commands": {
+          "logs task0": {
+            "task_visits": 2,
+            "history_listings": 1,
+            "selection_reads": 2,
+            "state_reads": 5,
+            "lock_opens": 8,
+            "seconds": [
+              0.22071883300009176,
+              0.21060562499997104,
+              0.21374749999995402
+            ]
+          },
+          "logs task0 --history": {
+            "task_visits": 3,
+            "history_listings": 2,
+            "selection_reads": 3,
+            "state_reads": 8,
+            "lock_opens": 14,
+            "seconds": [
+              0.21607099999994261,
+              0.2149541669999735,
+              0.2125557919999892
+            ]
+          },
+          "logs --history": {
+            "task_visits": 3,
+            "history_listings": 2,
+            "selection_reads": 3,
+            "state_reads": 8,
+            "lock_opens": 14,
+            "seconds": [
+              0.2182866670000294,
+              0.21598937500004922,
+              0.21569183399992653
+            ]
+          },
+          "logs task0__compute --no-pager": {
+            "task_visits": 2,
+            "history_listings": 1,
+            "selection_reads": 2,
+            "state_reads": 5,
+            "lock_opens": 5,
+            "seconds": [
+              0.20878429200001847,
+              0.21223779199999626,
+              0.20946366700002272
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 0,
+        "retries_per_task": 0,
+        "commands": {
+          "logs task0": {
+            "task_visits": 32,
+            "history_listings": 16,
+            "selection_reads": 32,
+            "state_reads": 65,
+            "lock_opens": 68,
+            "seconds": [
+              0.25225320799995643,
+              0.24840916699997706,
+              0.24828850000005787
+            ]
+          },
+          "logs task0 --history": {
+            "task_visits": 48,
+            "history_listings": 32,
+            "selection_reads": 48,
+            "state_reads": 98,
+            "lock_opens": 104,
+            "seconds": [
+              0.2686290420000432,
+              0.2645375409999815,
+              0.2691839169999639
+            ]
+          },
+          "logs --history": {
+            "task_visits": 48,
+            "history_listings": 32,
+            "selection_reads": 48,
+            "state_reads": 128,
+            "lock_opens": 224,
+            "seconds": [
+              0.3191119580000077,
+              0.3155547920000572,
+              0.3140994169999658
+            ]
+          },
+          "logs task0__compute --no-pager": {
+            "task_visits": 32,
+            "history_listings": 16,
+            "selection_reads": 32,
+            "state_reads": 65,
+            "lock_opens": 65,
+            "seconds": [
+              0.24844849999999497,
+              0.2483392090000507,
+              0.24775575000001027
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 1,
+        "retries_per_task": 0,
+        "commands": {
+          "logs task0": {
+            "task_visits": 32,
+            "history_listings": 16,
+            "selection_reads": 32,
+            "state_reads": 97,
+            "lock_opens": 100,
+            "seconds": [
+              0.26895920799995565,
+              0.26720175000002655,
+              0.2668109999999615
+            ]
+          },
+          "logs task0 --history": {
+            "task_visits": 48,
+            "history_listings": 32,
+            "selection_reads": 48,
+            "state_reads": 147,
+            "lock_opens": 156,
+            "seconds": [
+              0.29555137499994544,
+              0.29754316700007166,
+              0.2901924579999786
+            ]
+          },
+          "logs --history": {
+            "task_visits": 48,
+            "history_listings": 32,
+            "selection_reads": 48,
+            "state_reads": 192,
+            "lock_opens": 336,
+            "seconds": [
+              0.37166320799997266,
+              0.36734066700000767,
+              0.3700153339999588
+            ]
+          },
+          "logs task0__compute --no-pager": {
+            "task_visits": 32,
+            "history_listings": 16,
+            "selection_reads": 32,
+            "state_reads": 97,
+            "lock_opens": 97,
+            "seconds": [
+              0.2631325419999939,
+              0.26239383299991914,
+              0.267144916999996
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 2,
+        "retries_per_task": 0,
+        "commands": {
+          "logs task0": {
+            "task_visits": 32,
+            "history_listings": 16,
+            "selection_reads": 32,
+            "state_reads": 129,
+            "lock_opens": 132,
+            "seconds": [
+              0.2998625840000386,
+              0.2816299160000426,
+              0.279477208000003
+            ]
+          },
+          "logs task0 --history": {
+            "task_visits": 48,
+            "history_listings": 32,
+            "selection_reads": 48,
+            "state_reads": 196,
+            "lock_opens": 208,
+            "seconds": [
+              0.3201392080000005,
+              0.32135504100006074,
+              0.3183553759999995
+            ]
+          },
+          "logs --history": {
+            "task_visits": 48,
+            "history_listings": 32,
+            "selection_reads": 48,
+            "state_reads": 256,
+            "lock_opens": 448,
+            "seconds": [
+              0.4238410829999566,
+              0.4146104999999807,
+              0.4196714579999252
+            ]
+          },
+          "logs task0__compute --no-pager": {
+            "task_visits": 32,
+            "history_listings": 16,
+            "selection_reads": 32,
+            "state_reads": 129,
+            "lock_opens": 129,
+            "seconds": [
+              0.28326800000002095,
+              0.2807510420000199,
+              0.27649266700007047
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 0,
+        "retries_per_task": 1,
+        "commands": {
+          "logs task0": {
+            "task_visits": 32,
+            "history_listings": 16,
+            "selection_reads": 32,
+            "state_reads": 65,
+            "lock_opens": 68,
+            "seconds": [
+              0.25149758399993516,
+              0.25281108399997265,
+              0.2538531669999884
+            ]
+          },
+          "logs task0 --history": {
+            "task_visits": 48,
+            "history_listings": 32,
+            "selection_reads": 48,
+            "state_reads": 98,
+            "lock_opens": 108,
+            "seconds": [
+              0.27190187499991225,
+              0.2745818750000808,
+              0.27437308399998983
+            ]
+          },
+          "logs --history": {
+            "task_visits": 48,
+            "history_listings": 32,
+            "selection_reads": 48,
+            "state_reads": 128,
+            "lock_opens": 288,
+            "seconds": [
+              0.3447406249999858,
+              0.34344575000000077,
+              0.34204849999991893
+            ]
+          },
+          "logs task0__compute --no-pager": {
+            "task_visits": 32,
+            "history_listings": 16,
+            "selection_reads": 32,
+            "state_reads": 65,
+            "lock_opens": 65,
+            "seconds": [
+              0.24838708300001144,
+              0.2517305829999259,
+              0.24974050100001932
+            ]
+          },
+          "logs <FIRST_FAILED_SUBMISSION> --no-pager": {
+            "task_visits": 32,
+            "history_listings": 16,
+            "selection_reads": 32,
+            "state_reads": 64,
+            "lock_opens": 64,
+            "seconds": [
+              0.25148012500005734,
+              0.24811329200008458,
+              0.2513942919999863
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 0,
+        "retries_per_task": 2,
+        "commands": {
+          "logs task0": {
+            "task_visits": 32,
+            "history_listings": 16,
+            "selection_reads": 32,
+            "state_reads": 65,
+            "lock_opens": 68,
+            "seconds": [
+              0.25916733300005035,
+              0.2597038750000138,
+              0.25564395799995054
+            ]
+          },
+          "logs task0 --history": {
+            "task_visits": 48,
+            "history_listings": 32,
+            "selection_reads": 48,
+            "state_reads": 98,
+            "lock_opens": 112,
+            "seconds": [
+              0.28509683400000085,
+              0.2800765010000532,
+              0.28025733300000866
+            ]
+          },
+          "logs --history": {
+            "task_visits": 48,
+            "history_listings": 32,
+            "selection_reads": 48,
+            "state_reads": 128,
+            "lock_opens": 352,
+            "seconds": [
+              0.3811985000000959,
+              0.3753639999999905,
+              0.3703549159999966
+            ]
+          },
+          "logs task0__compute --no-pager": {
+            "task_visits": 32,
+            "history_listings": 16,
+            "selection_reads": 32,
+            "state_reads": 65,
+            "lock_opens": 65,
+            "seconds": [
+              0.25497812599996905,
+              0.2555555829999321,
+              0.25387145900003816
+            ]
+          },
+          "logs <FIRST_FAILED_SUBMISSION> --no-pager": {
+            "task_visits": 32,
+            "history_listings": 16,
+            "selection_reads": 32,
+            "state_reads": 64,
+            "lock_opens": 64,
+            "seconds": [
+              0.25419787499993163,
+              0.2529703339999969,
+              0.25691316699999334
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "candidate": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.2",
+    "sha256": {
+      "gwflow.attempts.store": "9ae97530c6790d7d2548ca13c4c068b741b921003b06b2bdc423783a9134c28d",
+      "gwflow.cli.logs": "d8f886d005936f7f54024c2187a0fe9a2147841ea0f3492c3b39cbffce8b7b19",
+      "gwflow.planning.selection": "323984d0ea2b36f4ee714cc0b7b0cd0dc6bce5e6faa9f0ac0c6417240c49842b",
+      "gwflow.submissions.log_lookup": "45c95d1d9af4c59833d325ec055dfb04c71a10ffdb272259bbfa22a531c871d6",
+      "gwflow.submissions.observations": "9006cce056154ceb418def0e9e24b73bc3f093e29fa2ea30922a811907a3bbd9"
+    },
+    "runs": [
+      {
+        "tasks": 1,
+        "previous_per_task": 0,
+        "retries_per_task": 0,
+        "commands": {
+          "logs task0": {
+            "task_visits": 1,
+            "history_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 3,
+            "lock_opens": 6,
+            "seconds": [
+              0.21513645899995026,
+              0.21120383399988896,
+              0.2143389999999954
+            ]
+          },
+          "logs task0 --history": {
+            "task_visits": 1,
+            "history_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 4,
+            "lock_opens": 9,
+            "seconds": [
+              0.21662754199996925,
+              0.20836179200000515,
+              0.20925158300008206
+            ]
+          },
+          "logs --history": {
+            "task_visits": 1,
+            "history_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 4,
+            "lock_opens": 9,
+            "seconds": [
+              0.21531900000002224,
+              0.2131709159999673,
+              0.20958612499998708
+            ]
+          },
+          "logs task0__compute --no-pager": {
+            "task_visits": 1,
+            "history_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 3,
+            "lock_opens": 3,
+            "seconds": [
+              0.2082470000000285,
+              0.2113180830000374,
+              0.20622483299996475
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 0,
+        "retries_per_task": 0,
+        "commands": {
+          "logs task0": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 33,
+            "lock_opens": 36,
+            "seconds": [
+              0.23261908400002085,
+              0.23133037500008413,
+              0.22890083300001152
+            ]
+          },
+          "logs task0 --history": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 34,
+            "lock_opens": 39,
+            "seconds": [
+              0.23459416699995472,
+              0.2321188749999692,
+              0.23260374999995292
+            ]
+          },
+          "logs --history": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 64,
+            "lock_opens": 144,
+            "seconds": [
+              0.27396187499994085,
+              0.27377641700002187,
+              0.27852774999996655
+            ]
+          },
+          "logs task0__compute --no-pager": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 33,
+            "lock_opens": 33,
+            "seconds": [
+              0.2297296259999939,
+              0.2257040419999612,
+              0.22459749999995893
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 1,
+        "retries_per_task": 0,
+        "commands": {
+          "logs task0": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 65,
+            "lock_opens": 68,
+            "seconds": [
+              0.24776204199997665,
+              0.24831429199991817,
+              0.2483268749999752
+            ]
+          },
+          "logs task0 --history": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 67,
+            "lock_opens": 74,
+            "seconds": [
+              0.24922824999998738,
+              0.2509752500000104,
+              0.25053891699997166
+            ]
+          },
+          "logs --history": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 112,
+            "lock_opens": 224,
+            "seconds": [
+              0.3146120010000004,
+              0.3118987500000685,
+              0.31044458399992436
+            ]
+          },
+          "logs task0__compute --no-pager": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 65,
+            "lock_opens": 65,
+            "seconds": [
+              0.24248750000003838,
+              0.24962158300002102,
+              0.24590954200004944
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 2,
+        "retries_per_task": 0,
+        "commands": {
+          "logs task0": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 97,
+            "lock_opens": 100,
+            "seconds": [
+              0.2623372500000869,
+              0.26412941699993553,
+              0.26333820799993646
+            ]
+          },
+          "logs task0 --history": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 100,
+            "lock_opens": 109,
+            "seconds": [
+              0.2682402090000551,
+              0.26708629199993084,
+              0.26724337500002093
+            ]
+          },
+          "logs --history": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 160,
+            "lock_opens": 304,
+            "seconds": [
+              0.34822124999993775,
+              0.34739875000002485,
+              0.34556691700004194
+            ]
+          },
+          "logs task0__compute --no-pager": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 97,
+            "lock_opens": 97,
+            "seconds": [
+              0.2582657919999747,
+              0.25762958299992533,
+              0.26049124999997275
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 0,
+        "retries_per_task": 1,
+        "commands": {
+          "logs task0": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 33,
+            "lock_opens": 36,
+            "seconds": [
+              0.22970508299999892,
+              0.23380883300001187,
+              0.2339521250000871
+            ]
+          },
+          "logs task0 --history": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 34,
+            "lock_opens": 43,
+            "seconds": [
+              0.23402595900006418,
+              0.23568391700018765,
+              0.23167037500002152
+            ]
+          },
+          "logs --history": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 64,
+            "lock_opens": 208,
+            "seconds": [
+              0.3013996669999415,
+              0.29628312499994536,
+              0.3075582910000776
+            ]
+          },
+          "logs task0__compute --no-pager": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 33,
+            "lock_opens": 33,
+            "seconds": [
+              0.2277161250001427,
+              0.22903091699981815,
+              0.23026720799998657
+            ]
+          },
+          "logs <FIRST_FAILED_SUBMISSION> --no-pager": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 32,
+            "lock_opens": 32,
+            "seconds": [
+              0.22990837499992267,
+              0.2326850420001847,
+              0.23384216699992066
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 0,
+        "retries_per_task": 2,
+        "commands": {
+          "logs task0": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 33,
+            "lock_opens": 36,
+            "seconds": [
+              0.23425879199999144,
+              0.23447883399990133,
+              0.23396791699997266
+            ]
+          },
+          "logs task0 --history": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 34,
+            "lock_opens": 47,
+            "seconds": [
+              0.23852037500000733,
+              0.24086937500010208,
+              0.23868837499981055
+            ]
+          },
+          "logs --history": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 64,
+            "lock_opens": 272,
+            "seconds": [
+              0.31995404100007363,
+              0.3251399589998982,
+              0.323879917000113
+            ]
+          },
+          "logs task0__compute --no-pager": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 33,
+            "lock_opens": 33,
+            "seconds": [
+              0.23125800000002528,
+              0.23170275000006768,
+              0.23254845900009968
+            ]
+          },
+          "logs <FIRST_FAILED_SUBMISSION> --no-pager": {
+            "task_visits": 16,
+            "history_listings": 16,
+            "selection_reads": 16,
+            "state_reads": 32,
+            "lock_opens": 32,
+            "seconds": [
+              0.23460333299999547,
+              0.23456491700017068,
+              0.237700125000174
+            ]
+          }
+        }
+      }
+    ]
+  }
+}
