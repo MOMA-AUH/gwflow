@@ -93,8 +93,15 @@ class _Marker(NamedTuple):
     inode: int
 
     def verify(self, directory):
-        if _inspect(directory, self.name) != self:
-            raise WorkflowError(f"Attempt record access marker changed: {self.name}")
+        def check():
+            # We already know the expected inode. Check it last so that a
+            # same-owner replacement during readlink cannot authorize removal.
+            owner = os.readlink(self.name, dir_fd=directory)
+            info = _marker_stat(directory, self.name)
+            if info.st_ino != self.inode or owner != self.owner:
+                raise WorkflowError(f"Attempt record access marker changed: {self.name}")
+
+        _retry_busy("verify", self.name, check)
 
     def remove(self, directory):
         def remove_verified():

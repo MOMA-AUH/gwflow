@@ -20,11 +20,10 @@ import test_graphs
 
 class RecordContentionTests(LocalBackendTestCase):
     write_graph = test_graphs.TaskGraphTests.configure_workflow
+    inject = test_graphs.TaskGraphTests.inject
 
     def configure_workflow(self, **options):
         self.write_graph(**options)
-
-    inject = test_graphs.TaskGraphTests.inject
 
     def submit(self, jobs):
         shutil.copy(FIXTURES / "job_fault.py", self.work)
@@ -43,7 +42,7 @@ class RecordContentionTests(LocalBackendTestCase):
         self.assertCountEqual((self.work / "trace").read_text().splitlines(), ["left", "right", "join"])
         self.assertFalse(list(self.work.rglob(".record-access-*")))
 
-    def inspect(self, operation, fault, *, success=True):
+    def dry_run_with_marker_fault(self, operation, fault, *, success=True):
         original = getattr(os, operation)
         attempts = []
 
@@ -71,23 +70,26 @@ class RecordContentionTests(LocalBackendTestCase):
 
         for operation in ("stat", "readlink", "symlink"):
             with self.subTest(operation=operation):
-                _, output = self.inspect(operation, busy_once)
+                _, output = self.dry_run_with_marker_fault(operation, busy_once)
                 self.assertIn("Reuse", output)
                 self.assertFalse(list(self.work.rglob(".record-access-*")))
+
+    def replace_marker(self, name, directory):
+        owner = os.readlink(name, dir_fd=directory)
+        os.symlink(owner, "replacement", dir_fd=directory)
+        os.replace("replacement", name, src_dir_fd=directory, dst_dir_fd=directory)
 
     def test_replaced_marker_during_inspection_or_removal_is_preserved(self):
         self.run_complete()
 
         def replace(name, directory, count):
             if count == 1:
-                owner = os.readlink(name, dir_fd=directory)
-                os.symlink(owner, "replacement", dir_fd=directory)
-                os.replace("replacement", name, src_dir_fd=directory, dst_dir_fd=directory)
+                self.replace_marker(name, directory)
                 raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), name)
 
         for operation in ("readlink", "remove"):
             with self.subTest(operation=operation):
-                attempts, output = self.inspect(operation, replace, success=False)
+                attempts, output = self.dry_run_with_marker_fault(operation, replace, success=False)
                 self.assertIn("marker changed", output)
                 marker, = self.work.rglob(".record-access-*")
                 self.assertEqual(marker.name, attempts[0])
@@ -103,17 +105,21 @@ class RecordContentionTests(LocalBackendTestCase):
                 symlink("other/host/123", name, dir_fd=directory)
                 raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), name)
 
-        attempts, output = self.inspect("symlink", collision, success=False)
+        attempts, output = self.dry_run_with_marker_fault("symlink", collision, success=False)
         self.assertIn("already exists", output)
         marker, = self.work.rglob(".record-access-*")
         self.assertEqual(marker.name, attempts[0])
         self.assertEqual(os.readlink(marker), "other/host/123")
 
-    def test_malformed_peer_blocks_reuse_without_leaking_our_marker(self):
+    def create_peer(self, mode, owner):
         self.run_complete()
         state, = self.work.rglob("record-state.json")
-        peer = state.with_name(".record-access-r-" + "0" * 32)
-        peer.symlink_to("unknown")
+        peer = state.with_name(f".record-access-{mode}-" + "0" * 32)
+        peer.symlink_to(owner)
+        return peer
+
+    def test_malformed_peer_blocks_reuse_without_leaking_our_marker(self):
+        peer = self.create_peer("r", "unknown")
         output = self.cli("run", "--dry-run", success=False)
         self.assertIn("Malformed", output)
         self.assertIn(peer.name, output)
@@ -121,10 +127,7 @@ class RecordContentionTests(LocalBackendTestCase):
         self.assertEqual(os.readlink(peer), "unknown")
 
     def test_persistent_busy_and_unrelated_peer_errors_withdraw_only_our_marker(self):
-        self.run_complete()
-        state, = self.work.rglob("record-state.json")
-        peer = state.with_name(".record-access-w-" + "0" * 32)
-        peer.symlink_to("remote/boot/123")
+        peer = self.create_peer("w", "remote/boot/123")
         for code in (errno.EBUSY, errno.EIO):
             with self.subTest(code=code):
                 def fail(name, directory, count):
@@ -133,7 +136,7 @@ class RecordContentionTests(LocalBackendTestCase):
                             raise AssertionError("excessive retries")
                         raise OSError(code, os.strerror(code), name)
 
-                attempts, output = self.inspect("readlink", fail, success=False)
+                attempts, output = self.dry_run_with_marker_fault("readlink", fail, success=False)
                 self.assertIn(peer.name, output)
                 self.assertIn(os.strerror(code), output)
                 # Planning can open multiple independent reader sessions.
@@ -145,10 +148,7 @@ class RecordContentionTests(LocalBackendTestCase):
                 self.assertEqual(list(self.work.rglob(".record-access-*")), [peer])
 
     def test_elapsed_time_while_busy_never_resolves_a_remote_writer(self):
-        self.run_complete()
-        state, = self.work.rglob("record-state.json")
-        peer = state.with_name(".record-access-w-" + "0" * 32)
-        peer.symlink_to("remote/boot/123")
+        peer = self.create_peer("w", "remote/boot/123")
         clock = time.monotonic
         elapsed = 0
 
@@ -160,7 +160,7 @@ class RecordContentionTests(LocalBackendTestCase):
                     raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), name)
 
         with patch("time.monotonic", lambda: clock() + elapsed):
-            _, output = self.inspect("readlink", busy_once, success=False)
+            _, output = self.dry_run_with_marker_fault("readlink", busy_once, success=False)
         self.assertIn("still held by remote/boot/123", output)
         self.assertIn("Confirm owner inactivity", output)
         self.assertEqual(list(self.work.rglob(".record-access-*")), [peer])
@@ -172,7 +172,7 @@ class RecordContentionTests(LocalBackendTestCase):
             os.unlink(name, dir_fd=directory)
             raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), name)
 
-        attempts, output = self.inspect("remove", uncertain, success=False)
+        attempts, output = self.dry_run_with_marker_fault("remove", uncertain, success=False)
         self.assertEqual(len(attempts), len(set(attempts)))
         self.assertIn(attempts[0], output)
         self.assertIn("disappeared", output)
@@ -233,3 +233,27 @@ class RecordContentionTests(LocalBackendTestCase):
         self.assertIn("Reuse", self.cli("run", "--dry-run"))
         self.assertFalse(list(self.work.rglob(".record-access-*")))
         self.assertCountEqual((self.work / "trace").read_text().splitlines(), ["left", "right", "join"])
+
+    def test_same_owner_substitution_during_removal_retry_is_preserved(self):
+        self.run_complete()
+        target = None
+        readlink = os.readlink
+
+        def busy_once(name, directory, count):
+            nonlocal target
+            if count == 1:
+                target = name
+                raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), name)
+
+        def substitute(name, **kwargs):
+            nonlocal target
+            if name == target:
+                target = None
+                self.replace_marker(name, kwargs["dir_fd"])
+            return readlink(name, **kwargs)
+
+        with patch("os.readlink", substitute):
+            attempts, output = self.dry_run_with_marker_fault("remove", busy_once, success=False)
+        self.assertIn("marker changed", output)
+        marker, = self.work.rglob(".record-access-*")
+        self.assertEqual(marker.name, attempts[0])

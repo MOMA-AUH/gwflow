@@ -27,7 +27,7 @@ def hold(name, **kwargs):
     return remove(name, **kwargs)
 
 
-# Each reader runs on a separate node. Its local advisory locks cannot
+# Simulate each reader on a separate node. Its local advisory locks cannot
 # serialize access from either of the other processes.
 flock = fcntl.flock
 
