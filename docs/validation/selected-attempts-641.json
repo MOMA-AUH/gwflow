@@ -1,0 +1,392 @@
+{
+  "date": "2026-12-27",
+  "issue": "https://github.com/MOMA-AUH/gwflow/issues/641",
+  "baseline_source": "d21a08b3f07b503601229ef11291911e63ee8054",
+  "candidate_source": "d8aba0ad29f3f9110e17cbad06b920ea5189ad7e",
+  "test_harness": "d8aba0ad29f3f9110e17cbad06b920ea5189ad7e",
+  "commands": [
+    "python -m pip install --quiet --no-build-isolation --no-deps . tests/fixtures/packaged_tasks/packages/summary-task tests/fixtures/packaged_tasks/packages/report-task",
+    "python -m pip check",
+    "python -m compileall -q src tests example",
+    "python tests/benchmark_selected_attempts.py"
+  ],
+  "scope": [
+    "Run the candidate test harness against each source installation in a separate disposable Linux environment. Each workflow has one, four or 16 independent Tasks with one computation target each. Local workers run with gwflow workers -n 2. Only task0 is selected.",
+    "After gwflow run completes, invoke gwflow cancel task0 --dry-run and gwflow recover task0 (completed). For gwflow -b recovery_fixture cancel task0 a controlled backend reports three running jobs and records and accepts their cancellation requests.",
+    "For gwflow recover task0 (unresolved), the fixture rejects the completion job during gwflow -b recovery_fixture run task0 --force. Preparation and computation finish before recovery resolves one Submission. Each invocation gets its own fresh unresolved Submission. Parentheses distinguish workloads and are omitted from the command.",
+    "The installed frontend probe counts operations across all phases of each command. Task name listings count listdir on the recorded Tasks directory. Selection reads count Python stream reads of current.json. All attempt file reads count stream reads below attempt directories, including record-state.json (state reads), individual attempt.json files and other individual records. Lock opens count attempted os.open calls for records.lock.",
+    "Each command runs three more times without instrumentation. Seconds include startup and exclude fixture setup and workflow execution. The two installations ran sequentially without concurrent test suites. Local timings carry no threshold or live cluster performance claim."
+  ],
+  "baseline": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.2",
+    "sha256": {
+      "gwflow.attempts.store": "9ae97530c6790d7d2548ca13c4c068b741b921003b06b2bdc423783a9134c28d",
+      "gwflow.planning.selection": "323984d0ea2b36f4ee714cc0b7b0cd0dc6bce5e6faa9f0ac0c6417240c49842b",
+      "gwflow.cli.cancel": "04f96f20f0c29978095c4e44538793dcd5be0028459b0685d82333c84dddabb8",
+      "gwflow.cli.recover": "26079f981b14459d22626bd072105545a8ff85aff3a10ddd9449ca0cbb9ad1a7"
+    },
+    "runs": [
+      {
+        "tasks": 1,
+        "commands": {
+          "cancel task0 --dry-run": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 2,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 2,
+            "lock_opens": 9,
+            "seconds": [
+              0.20992595899997468,
+              0.2132397080000601,
+              0.20950025100000857
+            ]
+          },
+          "recover task0 (completed)": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 6,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 6,
+            "lock_opens": 9,
+            "seconds": [
+              0.2129214580000962,
+              0.21477441599995473,
+              0.21405529200001183
+            ]
+          },
+          "-b recovery_fixture cancel task0": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 2,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 2,
+            "lock_opens": 9,
+            "seconds": [
+              0.2183482500000764,
+              0.21412083300003815,
+              0.2179382499999747
+            ]
+          },
+          "recover task0 (unresolved)": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 7,
+            "individual_attempt_reads": 1,
+            "all_attempt_file_reads": 24,
+            "lock_opens": 11,
+            "seconds": [
+              0.23084691700000803,
+              0.21761108300006526,
+              0.21302287499997874
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 4,
+        "commands": {
+          "cancel task0 --dry-run": {
+            "task_name_listings": 1,
+            "selection_reads": 4,
+            "state_reads": 5,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 5,
+            "lock_opens": 12,
+            "seconds": [
+              0.21485020800002985,
+              0.21180729200000314,
+              0.21492479200003345
+            ]
+          },
+          "recover task0 (completed)": {
+            "task_name_listings": 1,
+            "selection_reads": 4,
+            "state_reads": 9,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 9,
+            "lock_opens": 12,
+            "seconds": [
+              0.21535499999993135,
+              0.2126704999999447,
+              0.21318941699996685
+            ]
+          },
+          "-b recovery_fixture cancel task0": {
+            "task_name_listings": 1,
+            "selection_reads": 4,
+            "state_reads": 5,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 5,
+            "lock_opens": 12,
+            "seconds": [
+              0.22087645900001007,
+              0.22045470900002329,
+              0.218613041000026
+            ]
+          },
+          "recover task0 (unresolved)": {
+            "task_name_listings": 1,
+            "selection_reads": 4,
+            "state_reads": 10,
+            "individual_attempt_reads": 1,
+            "all_attempt_file_reads": 27,
+            "lock_opens": 14,
+            "seconds": [
+              0.21890462599992588,
+              0.21619958400003725,
+              0.22103450000008706
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "commands": {
+          "cancel task0 --dry-run": {
+            "task_name_listings": 1,
+            "selection_reads": 16,
+            "state_reads": 17,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 17,
+            "lock_opens": 24,
+            "seconds": [
+              0.22378108399993835,
+              0.22246833399992738,
+              0.22049120799999855
+            ]
+          },
+          "recover task0 (completed)": {
+            "task_name_listings": 1,
+            "selection_reads": 16,
+            "state_reads": 21,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 21,
+            "lock_opens": 24,
+            "seconds": [
+              0.22545687499996347,
+              0.2232219590000568,
+              0.2252752499999815
+            ]
+          },
+          "-b recovery_fixture cancel task0": {
+            "task_name_listings": 1,
+            "selection_reads": 16,
+            "state_reads": 17,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 17,
+            "lock_opens": 24,
+            "seconds": [
+              0.22774374999994507,
+              0.22899291599992466,
+              0.22582691700006308
+            ]
+          },
+          "recover task0 (unresolved)": {
+            "task_name_listings": 1,
+            "selection_reads": 16,
+            "state_reads": 22,
+            "individual_attempt_reads": 1,
+            "all_attempt_file_reads": 39,
+            "lock_opens": 26,
+            "seconds": [
+              0.23871699999995144,
+              0.22977275100004135,
+              0.22629366699993625
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "candidate": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.2",
+    "sha256": {
+      "gwflow.attempts.store": "4b53b2ca15520d0b2de9fbb2c00d670fa33cfb674b320b28529c8b4661effc3f",
+      "gwflow.planning.selection": "323984d0ea2b36f4ee714cc0b7b0cd0dc6bce5e6faa9f0ac0c6417240c49842b",
+      "gwflow.cli.cancel": "7eb7080d8b7e388e3b6639f29468a6beea5e93c9cab9fe17719da3daa5275fff",
+      "gwflow.cli.recover": "1d04c6e4aff081f83f3231195476912334a66409661bce469958dccfa03537cc"
+    },
+    "runs": [
+      {
+        "tasks": 1,
+        "commands": {
+          "cancel task0 --dry-run": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 2,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 2,
+            "lock_opens": 9,
+            "seconds": [
+              0.2137962089999519,
+              0.21411704199999804,
+              0.214263791999997
+            ]
+          },
+          "recover task0 (completed)": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 6,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 6,
+            "lock_opens": 9,
+            "seconds": [
+              0.20994508400008272,
+              0.22849391700003707,
+              0.21570637599995734
+            ]
+          },
+          "-b recovery_fixture cancel task0": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 2,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 2,
+            "lock_opens": 9,
+            "seconds": [
+              0.21738249999998516,
+              0.21452120899994043,
+              0.21441620899997815
+            ]
+          },
+          "recover task0 (unresolved)": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 7,
+            "individual_attempt_reads": 1,
+            "all_attempt_file_reads": 24,
+            "lock_opens": 11,
+            "seconds": [
+              0.2208328750000419,
+              0.21488554100005786,
+              0.22025520900001538
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 4,
+        "commands": {
+          "cancel task0 --dry-run": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 2,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 2,
+            "lock_opens": 9,
+            "seconds": [
+              0.2128765840000142,
+              0.21567849999996724,
+              0.2100557920000483
+            ]
+          },
+          "recover task0 (completed)": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 6,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 6,
+            "lock_opens": 9,
+            "seconds": [
+              0.20920154200007346,
+              0.21009104200004458,
+              0.20962120800004413
+            ]
+          },
+          "-b recovery_fixture cancel task0": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 2,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 2,
+            "lock_opens": 9,
+            "seconds": [
+              0.2211701669999684,
+              0.21646545800001604,
+              0.21865937500001564
+            ]
+          },
+          "recover task0 (unresolved)": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 7,
+            "individual_attempt_reads": 1,
+            "all_attempt_file_reads": 24,
+            "lock_opens": 11,
+            "seconds": [
+              0.2186130420000154,
+              0.21530854099989938,
+              0.21856766600001265
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "commands": {
+          "cancel task0 --dry-run": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 2,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 2,
+            "lock_opens": 9,
+            "seconds": [
+              0.2119959160000917,
+              0.21279087499999605,
+              0.23879566699997667
+            ]
+          },
+          "recover task0 (completed)": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 6,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 6,
+            "lock_opens": 9,
+            "seconds": [
+              0.21294383299994024,
+              0.21424929199997678,
+              0.21414887499997803
+            ]
+          },
+          "-b recovery_fixture cancel task0": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 2,
+            "individual_attempt_reads": 0,
+            "all_attempt_file_reads": 2,
+            "lock_opens": 9,
+            "seconds": [
+              0.21831087500004287,
+              0.21631975000002512,
+              0.2189008750000312
+            ]
+          },
+          "recover task0 (unresolved)": {
+            "task_name_listings": 1,
+            "selection_reads": 1,
+            "state_reads": 7,
+            "individual_attempt_reads": 1,
+            "all_attempt_file_reads": 24,
+            "lock_opens": 11,
+            "seconds": [
+              0.2204664999999295,
+              0.22403445899999497,
+              0.21572729199999685
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

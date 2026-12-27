@@ -441,8 +441,14 @@ class Store:
         return recorded_names
 
     def recorded_tasks(self, *, names=None):
-        return [self.recorded_current(name) for name in self.recorded_task_names()
-                if (names is None or name in names) and not self.unselected_initialization(name)]
+        recorded = (name for name in self.recorded_task_names() if names is None or name in names)
+        return [attempt for _, attempt in self.iter_current_attempts(recorded)]
+
+    def iter_current_attempts(self, recorded_names):
+        """Yield name and attempt for recorded Task directories, skipping abandoned plans."""
+        for name in recorded_names:
+            if not self.unselected_initialization(name):
+                yield name, self.recorded_current(name)
 
     def recorded_attempts(self, *, names=None, current=None):
         return list(self.iter_recorded_attempts(names=names, current=current))

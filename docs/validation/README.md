@@ -471,6 +471,19 @@ against each installed version. The probe counts frontend record reads,
 directory listings and record lock opens. Each command also runs three
 times without instrumentation.
 
+The [Cancellation and recovery measurements](selected-attempts-641.json)
+select `task0` among one, four or 16 independent Tasks. With filtering,
+each command listed Task names once and read one selection. With 16 Tasks,
+record lock opens fell from 24 to nine for `cancel task0 --dry-run`,
+three controlled Cancellation requests and `recover task0` on completed
+work. Resolving one Submission took 11 lock opens, down from 26. Its median
+time fell from 0.230 to 0.220 seconds. Three of the four single-Task
+medians increased. Required checks can still read bound producers when
+a consumer lacks a preparation outcome. Run
+`python tests/benchmark_selected_attempts.py` from the same test checkout
+against each installed version for operation counts and three separate
+uninstrumented timings per command.
+
 ## Historical evidence index
 
 The [installed compatibility guide](compatibility/README.md) describes how

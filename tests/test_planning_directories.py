@@ -5,12 +5,14 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import time
 from unittest.mock import patch
 
 from record_fixtures import read_record, record_path, restore_individual, write_record
-from support import TASK_FACTORY, LocalBackendTestCase
+from support import FIXTURES, TASK_FACTORY, LocalBackendTestCase
+import test_managed_recovery
 import test_planning_io
 import test_transfer
 
@@ -352,6 +354,86 @@ class CommandDirectoryTests(SubmissionFixture):
 class ShallowCommandDirectoryTests(CommandDirectoryTests):
     depth = 0
     filter_error = "ENOSYS"
+
+
+class SelectedAttemptTests(SubmissionFixture):
+    tasks = 3
+    inject = test_managed_recovery.ManagedCoordinationTests.inject
+
+    def configure_workflow(self):
+        self.write_workflow("printf done > value")
+
+    def cancellation_environment(self):
+        return self.inject(running_prefix="task0", record_cancellations=True, accept_cancel_only=True)
+
+    def assert_only_task0_read(self, report):
+        self.assertEqual(test_planning_io.path_operations(report, "read", "/current.json"), 1)
+        for phase in report["paths"].values():
+            for path in phase:
+                if path.startswith(("read:", "file_opens:")) and "/tasks/" in path:
+                    self.assertIn("/tasks/task0/", path)
+
+    def test_cancellation_reads_only_matching_tasks_before_sending_requests(self):
+        self.run_complete()
+        expected = re.findall(r"; submission (\S+)", self.cli("logs", "task0", "--details"))
+        self.assertEqual(len(expected), 3)
+        with patch.dict(os.environ, self.cancellation_environment()):
+            output, report = self.probe("-b", "recovery_fixture", "cancel", "task[0]", "task0")
+        self.assertIn("3 cancellation requests accepted", output)
+        requests = self.work / "cancellation-requests.jsonl"
+        self.assertCountEqual([json.loads(line) for line in requests.read_text().splitlines()], expected)
+        self.assert_only_task0_read(report)
+
+    def interrupt_completion(self):
+        output = self.cli("-b", "recovery_fixture", "run", "task0", "--force", success=False,
+                          env=self.inject(reject_prefix="task0__gwflow_complete"))
+        self.assertIn("injected submission failure", output)
+        self.settle()
+
+    def test_recovery_reads_only_the_requested_task_to_resolve_its_completion(self):
+        self.run_complete()
+        self.interrupt_completion()
+        output, report = self.probe("recover", "task0")
+        self.assertIn("Resolved 1 submission.", output)
+        self.assertIn("Resolved submission task0__gwflow_complete__", output)
+        self.assertIn("No unresolved submissions", self.cli("recover", "task0"))
+        self.assert_only_task0_read(report)
+
+    def test_abandoned_initialization_is_not_a_recorded_task(self):
+        self.run_complete("task0")
+        result = subprocess.run([sys.executable, str(FIXTURES / "frontend_fault.py"), str(self.work),
+                                 "before_selection", "task1", "run", "task1"],
+                                cwd=self.work, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 90, result.stdout + result.stderr)
+        self.assertIn("No admitted work", self.cli("cancel", "task1"))
+        self.assertIn("no recorded attempt", self.cli("recover", "task1"))
+
+        (self.work / "workflow.py").write_text("from gwflow import Workflow\ngwf = Workflow()\n")
+        output = self.cli("-b", "recovery_fixture", "cancel", "task*", "task1",
+                          env=self.cancellation_environment(), success=False)
+        self.assertIn("Unmatched Task selectors: 'task1'", output)
+        self.assertFalse((self.work / "cancellation-requests.jsonl").exists())
+        self.assertIn("Unknown Task 'task1'", self.cli("recover", "task1", success=False))
+        for args in (("cancel", "task0", "--dry-run"), ("recover", "task0")):
+            with self.subTest(args=args):
+                output, report = self.probe(*args)
+                self.assertIn("Task task0", output)
+                self.assert_only_task0_read(report)
+
+    def test_malformed_attempt_blocks_both_commands_only_when_selected(self):
+        self.run_complete()
+        write_record(record_path(self.work, "task1", "attempt.json"), {})
+        env = self.cancellation_environment()
+        requests = self.work / "cancellation-requests.jsonl"
+        for args in (("-b", "recovery_fixture", "cancel", "task[01]"), ("recover", "task1")):
+            output = self.cli(*args, env=env, success=False)
+            self.assertIn("Malformed selected attempt for Task 'task1'", output)
+            self.assertNotIn("Resolved submission", output)
+            self.assertFalse(requests.exists())
+
+        self.assertIn("No unresolved submissions", self.cli("recover", "task0"))
+        output = self.cli("-b", "recovery_fixture", "cancel", "task0", env=env)
+        self.assertIn("3 cancellation requests accepted", output)
 
 
 class LogInventoryTests(SubmissionFixture):
