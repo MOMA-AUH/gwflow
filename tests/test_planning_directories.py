@@ -134,6 +134,21 @@ class SubmissionFixture(LocalBackendTestCase):
     probe = test_planning_io.PlanningObservationTests.probe
     depth = 0
     tasks = 1
+    openat2_platform = (sys.platform == "linux" and sys.maxsize >= 2**32
+                        and os.uname().machine in ("aarch64", "x86_64"))
+
+    def measure_command(self, *command, instrument):
+        if not instrument:
+            start = time.perf_counter()
+            output = self.cli_result(*command).stdout
+            return output, {"seconds": time.perf_counter() - start}
+        output, report = self.probe(*command)
+        counts = {key: sum(phase.get(key, 0) for phase in report["counts"].values())
+                  for key in ("directory_opens", "directory_checks", "directory_fstats",
+                              "ancestry_stats", "openat2_success", "openat2_unavailable")}
+        counts["peak_descriptors"] = report["peak_opened_descriptors"]
+        counts["path_depth"] = report["path_depth"]
+        return output, counts
 
     def make_workdir(self):
         path = super().make_workdir().joinpath(*(["d"] * self.depth))
@@ -141,7 +156,9 @@ class SubmissionFixture(LocalBackendTestCase):
         return path
 
     def configure_workflow(self):
-        command = f"test -e {shlex.quote(str(self.work / 'retry'))} && printf done > value"
+        self.write_workflow(f"test -e {shlex.quote(str(self.work / 'retry'))} && printf done > value")
+
+    def write_workflow(self, command):
         (self.work / "workflow.py").write_text(
             TASK_FACTORY + "from gwflow import Workflow\ngwf = Workflow()\n"
             "task = empty_task(inputs=[])\n"
@@ -152,21 +169,18 @@ class SubmissionFixture(LocalBackendTestCase):
             "    gwf.task(task, alias=f'task{index}')\n"
         )
 
+    def assert_reusable_results(self):
+        for index in range(self.tasks):
+            self.assertEqual((self.work / f"results/task{index}/value").read_text(), "done")
+        reuse = self.cli("run")
+        self.assertNoSubmissions(reuse)
+        self.assertEqual(reuse.count("Reuse"), self.tasks)
+
 
 class SubmissionDirectoryTests(SubmissionFixture):
     def measure(self, *, instrument):
         def submit(jobs):
-            if instrument:
-                output, report = self.probe("run", "--details")
-                counts = {key: sum(phase.get(key, 0) for phase in report["counts"].values())
-                          for key in ("directory_opens", "directory_checks", "directory_fstats",
-                                      "ancestry_stats", "openat2_success", "openat2_unavailable")}
-                counts["peak_descriptors"] = report["peak_opened_descriptors"]
-                counts["path_depth"] = report["path_depth"]
-            else:
-                start = time.perf_counter()
-                output = self.cli("run", "--details")
-                counts = {"seconds": time.perf_counter() - start}
+            output, counts = self.measure_command("run", "--details", instrument=instrument)
             self.assertIn(f"Submitted {jobs * self.tasks} jobs across {self.tasks} Task", output)
             self.settle()
             return counts
@@ -177,11 +191,7 @@ class SubmissionDirectoryTests(SubmissionFixture):
         (self.work / "retry").touch()
         retry = submit(2)
         self.assertEqual(self.task_attempts(), attempts)
-        reuse = self.cli("run")
-        self.assertNoSubmissions(reuse)
-        self.assertEqual(reuse.count("Reuse"), self.tasks)
-        for index in range(self.tasks):
-            self.assertEqual((self.work / f"results/task{index}/value").read_text(), "done")
+        self.assert_reusable_results()
         return {"fresh": fresh, "retry": retry}
 
     def test_submission_traversal_is_bounded(self):
@@ -193,8 +203,7 @@ class SubmissionDirectoryTests(SubmissionFixture):
                 # Bootstrap and creation still walk components. Retry also
                 # inspects every prior job during ordinary planning.
                 depth = max(0, counts["path_depth"] - 2)
-                if (counts["openat2_unavailable"] or sys.platform != "linux" or sys.maxsize < 2**32
-                        or os.uname().machine not in ("aarch64", "x86_64")):
+                if counts["openat2_unavailable"] or not self.openat2_platform:
                     opens = (2100 + 300 * depth) * self.tasks
                 else:
                     self.assertGreater(counts["openat2_success"], 0)
@@ -276,3 +285,112 @@ class SubmissionDirectoryFaultTests(SubmissionFixture):
 
     def test_failed_publication_closes_directories(self):
         self.refuse(error=True)
+
+
+class CommandDirectoryTests(SubmissionFixture):
+    tasks = 2
+    depth = 20
+    filter_error = "EPERM"
+
+    def configure_workflow(self):
+        self.write_workflow("printf 'task log' && printf done > value")
+
+    def measure(self, *, instrument):
+        measurements = {}
+
+        def observe(*command):
+            output, counts = self.measure_command(*command, instrument=instrument)
+            measurements[" ".join(command)] = counts
+            return output
+
+        self.run_complete()
+        selected = observe("clean", "task0")
+        self.assertIn("Cleanup preview — 1 eligible", selected)
+        self.assertNotIn("Task task1", selected)
+        preview = observe("clean")
+        self.assertIn(f"Cleanup preview — {self.tasks} eligible", preview)
+        history = observe("logs", "task0", "--history")
+        self.assertIn("task0__compute", history)
+        self.assertNotIn("task1__", history)
+        stream = observe("logs", "task0__compute", "--no-pager")
+        self.assertIn("task log", stream)
+        receipt = observe("clean", "task0", "--delete")
+        self.assertIn("Cleanup outcomes — 1 removed", receipt)
+        self.assertNotIn("Task task1", receipt)
+        self.assertFalse(list((self.work / "work/task0").iterdir()))
+        self.assertTrue(list((self.work / "work/task1").iterdir()))
+        self.assertEqual(self.cli_result("logs", "task0__compute", "--no-pager").stdout, stream)
+        self.assert_reusable_results()
+        return measurements
+
+    def test_cleanup_and_log_directory_opens(self):
+        for command, counts in self.measure(instrument=True).items():
+            with self.subTest(command=command):
+                self.assertGreater(counts["peak_descriptors"], 0)
+                self.assertLessEqual(counts["peak_descriptors"], 67)
+                if self.openat2_platform and not counts["openat2_unavailable"]:
+                    self.assertGreater(counts["openat2_success"], 0)
+                    # Initial store validation still walks components. Deletion
+                    # also revalidates ownership and publishes cleanup progress.
+                    depth = max(0, counts["path_depth"] - 2)
+                    limit = 500 + 12 * depth if "--delete" in command else 180 + 8 * depth
+                    self.assertLessEqual(counts["directory_opens"], limit)
+
+    def test_component_walk_for_cleanup_and_logs(self):
+        with patch.dict(os.environ, GWFLOW_PROBE_FILTER_OPENAT2=self.filter_error):
+            for command, counts in self.measure(instrument=True).items():
+                with self.subTest(command=command, error=self.filter_error):
+                    self.assertEqual(counts["openat2_success"], 0)
+                    if self.openat2_platform:
+                        self.assertGreater(counts["openat2_unavailable"], 0)
+                    self.assertLessEqual(counts["peak_descriptors"], 67)
+
+
+class ShallowCommandDirectoryTests(CommandDirectoryTests):
+    depth = 0
+    filter_error = "ENOSYS"
+
+
+class CommandDirectoryFaultTests(SubmissionFixture):
+    scenario = test_planning_io.PlanningObservationTests.scenario
+
+    def setUp(self):
+        super().setUp()
+        (self.work / "retry").touch()
+        self.run_complete()
+
+    def test_replacing_the_guard_parent_during_cleanup_publication_preserves_work(self):
+        result, = self.scenario(
+            [["clean", "task0", "--delete"]],
+            [{"pass": 0, "after": "published:record-state.json",
+              "replace_parent": [str(self.work / ".gwf")], "restore": ["gwflow"]}],
+        )
+        self.assertNotEqual(result["exit_code"], 0, result)
+        self.assertIn("Managed directory changed", result["output"])
+        self.assertEqual(result["directories_before"], result["directories_after"])
+        self.assertTrue(list((self.work / "work/task0").iterdir()))
+        self.assertEqual((self.work / "results/task0/value").read_text(), "done")
+
+    def test_symlink_to_displaced_records_blocks_logs_and_cleanup(self):
+        owners = self.work / ".gwf/gwflow/owners"
+        saved = self.work / "saved"
+        results = self.scenario(
+            [["logs", "task0", "--history"], ["clean", "task0", "--delete"]],
+            [{"pass": 0, "after": str(owners.parent / "owner.json"),
+              "rename": {str(owners): str(saved)}, "symlink": {str(owners): str(saved)}}],
+        )
+        for result in results:
+            self.assertNotEqual(result["exit_code"], 0, result)
+            self.assertIn("symlink", result["output"])
+            self.assertEqual(result["directories_before"], result["directories_after"])
+        self.assertTrue(list((self.work / "work/task0").iterdir()))
+        self.assertFalse(list(saved.rglob(".record-access-*")))
+
+    def test_missing_results_root_keeps_workspace_and_logs_available(self):
+        results = self.work / "results"
+        results.rename(self.work / "offline")
+        receipt = self.cli("clean", "task0", "--delete")
+        self.assertIn("keep work for retry or repair", receipt)
+        self.assertFalse(results.exists())
+        self.assertTrue(list((self.work / "work/task0").iterdir()))
+        self.assertIn("task0__compute", self.cli("logs", "task0", "--history"))

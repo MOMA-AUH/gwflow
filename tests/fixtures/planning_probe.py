@@ -221,13 +221,13 @@ if __name__ == "__main__":
     output, *arguments = sys.argv[1:]
     if os.environ.get("GWFLOW_PROBE_MEMORY"):
         tracemalloc.start()
-    if os.environ.get("GWFLOW_PROBE_FILTER_OPENAT2"):
-        # Simulate the syscall result from a Linux filter at the libc boundary.
+    if failure := os.environ.get("GWFLOW_PROBE_FILTER_OPENAT2"):
+        # Simulate an older kernel or a syscall filter at the libc boundary.
         original = ctypes.CDLL(None, use_errno=True).syscall
 
         def filtered(number, *args):
             if number == 437:
-                ctypes.set_errno(errno.EPERM)
+                ctypes.set_errno(errno.ENOSYS if failure == "ENOSYS" else errno.EPERM)
                 return -1
             return original(number, *args)
 
