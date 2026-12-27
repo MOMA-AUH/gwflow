@@ -169,6 +169,13 @@ class SubmissionFixture(LocalBackendTestCase):
             "    gwf.task(task, alias=f'task{index}')\n"
         )
 
+    def assert_reusable_results(self):
+        for index in range(self.tasks):
+            self.assertEqual((self.work / f"results/task{index}/value").read_text(), "done")
+        reuse = self.cli("run")
+        self.assertNoSubmissions(reuse)
+        self.assertEqual(reuse.count("Reuse"), self.tasks)
+
 
 class SubmissionDirectoryTests(SubmissionFixture):
     def measure(self, *, instrument):
@@ -184,11 +191,7 @@ class SubmissionDirectoryTests(SubmissionFixture):
         (self.work / "retry").touch()
         retry = submit(2)
         self.assertEqual(self.task_attempts(), attempts)
-        reuse = self.cli("run")
-        self.assertNoSubmissions(reuse)
-        self.assertEqual(reuse.count("Reuse"), self.tasks)
-        for index in range(self.tasks):
-            self.assertEqual((self.work / f"results/task{index}/value").read_text(), "done")
+        self.assert_reusable_results()
         return {"fresh": fresh, "retry": retry}
 
     def test_submission_traversal_is_bounded(self):
@@ -317,11 +320,7 @@ class CommandDirectoryTests(SubmissionFixture):
         self.assertFalse(list((self.work / "work/task0").iterdir()))
         self.assertTrue(list((self.work / "work/task1").iterdir()))
         self.assertEqual(self.cli_result("logs", "task0__compute", "--no-pager").stdout, stream)
-        for index in range(self.tasks):
-            self.assertEqual((self.work / f"results/task{index}/value").read_text(), "done")
-        reuse = self.cli("run")
-        self.assertNoSubmissions(reuse)
-        self.assertEqual(reuse.count("Reuse"), self.tasks)
+        self.assert_reusable_results()
         return measurements
 
     def test_cleanup_and_log_directory_opens(self):
