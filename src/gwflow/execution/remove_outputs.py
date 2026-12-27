@@ -8,7 +8,6 @@ from gwf.exceptions import WorkflowError
 
 from gwflow.attempts import output_cleanup
 from gwflow.attempts.validation import definition_fingerprint
-from gwflow.backends.factory import create_backend
 from gwflow.execution import output_eligibility
 from gwflow.execution.cleanup_eligibility import CleanupInventory, CleanupObservation
 from gwflow.storage import owned_files
@@ -155,8 +154,7 @@ def remove(store, workflow, attempt, output, ctx):
         # bindings and admitting schedulers without the preview's caches.
         inventory = CleanupInventory.for_workflow(workflow, store)
         checked = CleanupObservation(attempt, "keep", "")
-        with create_backend(ctx.backend, ctx.working_dir, ctx.config) as backend:
-            output_eligibility.preview(store, inventory, [checked], backend, ctx)
+        output_eligibility.preview(store, inventory, [checked], ctx, target=path)
         # A scheduler query can block while the author changes a public mapping.
         _check_declarations(ctx, workflow, store, inventory)
         cleanup.verify()

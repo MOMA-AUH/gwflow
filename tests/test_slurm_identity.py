@@ -9,18 +9,80 @@ import shutil
 import subprocess
 import sys
 from typing import NamedTuple
+from uuid import uuid4
 
 from gwf.backends.local import Client, get_socket_path
 
+from record_fixtures import read_record, record_path, write_record
 from support import FIXTURES, LocalBackendTestCase
 import test_graphs
 import test_inspection
+import test_planning_directories
+import test_slurm_admission
 
 
 class CleanupFiles(NamedTuple):
     workspace: Path
     source: Path
     result: Path
+
+
+def complete_slurm_workflow(case):
+    env = case.slurm_environment()
+    case.cli("-b", "slurm", "run", env=env)
+    case.finish()
+    return env, list(map(json.loads, (case.work / "slurm-submitted.jsonl").read_text().splitlines()))
+
+
+def recorded_cleanup(case, env, *args, backend="slurm"):
+    log = case.work / "slurm-queries.jsonl"
+    log.write_text("")
+    output = case.cli("-b", backend, "clean", *args, env={**env, "GWFLOW_TEST_RECORD_SLURM_QUERIES": "1"})
+    queries = list(map(json.loads, log.read_text().splitlines()))
+    batches = [test_slurm_admission.accounting_ids(q) for q in queries if q["command"] == "sacct"]
+    return output, [q["command"] for q in queries], batches
+
+
+class SlurmCleanupTests(test_planning_directories.SubmissionFixture):
+    slurm_environment = test_graphs.TaskGraphTests.slurm_environment
+    complete_workflow = complete_slurm_workflow
+    tasks = 4
+
+    def configure_workflow(self):
+        self.write_workflow("printf done > value")
+
+    def test_selected_preview_batches_only_selected_jobs(self):
+        env, jobs = self.complete_workflow()
+        selected = sorted(job["id"] for job in jobs if job["name"].startswith("task0__"))
+        self.assertEqual(len(selected), 3)
+        for backend in ("slurm", "local"):
+            with self.subTest(backend=backend):
+                output, calls, batches = recorded_cleanup(self, env, "task0", backend=backend)
+                self.assertIn("1 eligible", output)
+                self.assertEqual(calls, ["squeue", "sacct"])
+                self.assertEqual(batches, [selected])
+
+    def test_full_preview_batches_all_selected_jobs_even_without_tracking(self):
+        env, jobs = self.complete_workflow()
+        expected = sorted(job["id"] for job in jobs)
+        (self.work / ".gwf/slurm-backend-tracked.json").unlink()
+        for backend in ("slurm", "local"):
+            with self.subTest(backend=backend):
+                output, calls, batches = recorded_cleanup(self, env, backend=backend)
+                self.assertIn("4 eligible", output)
+                self.assertEqual(calls, ["squeue", "sacct"])
+                self.assertEqual(batches, [expected])
+
+    def test_work_deletion_refreshes_only_the_attempt_being_removed(self):
+        env, jobs = self.complete_workflow()
+        output, calls, batches = recorded_cleanup(self, env, "--delete")
+        self.assertIn("4 removed", output)
+        # Preview, then each attempt before intent, workspace and staging.
+        self.assertEqual(calls, ["squeue", "sacct"] * 13)
+        self.assertEqual(batches[0], sorted(job["id"] for job in jobs))
+        expected = [sorted(job["id"] for job in jobs if job["name"].startswith(f"task{i}__"))
+                    for i in range(self.tasks)]
+        self.assertCountEqual(batches[1:], expected * 3)
 
 
 class SlurmIdentityTests(LocalBackendTestCase):
@@ -475,11 +537,24 @@ class SlurmIdentityTests(LocalBackendTestCase):
         selection = ("clean", "--attempt", workspace.name)
         tracking = self.work / ".gwf/slurm-backend-tracked.json"
         tracked = json.loads(tracking.read_text())
+        # A long retry archive, with IDs available through tracking alone.
+        # Unrelated tracking entries would never exercise the second batch.
+        selected = record_path(self.work, "sample", "submissions/*/gwflow_prepare-intent.json")
+        intent = read_record(selected)
+        archive = selected.parents[2] / "admissions"
+        outcome = read_record(archive / intent["admission"] / "outcome.json")
+        earlier = []
+        for _ in range(1024):
+            token = uuid4().hex
+            name = intent["job"] + "__" + token
+            earlier.append(name)
+            for filename, record in (("intent", intent), ("outcome", outcome)):
+                write_record(archive / token / f"{filename}.json", {**record, "admission": token, "submission": name})
+
         def partial_outages():
-            # Place the unrelated failure before and after the batch containing
-            # the Task's five-digit IDs in the scheduler's sorted request.
-            for first_id, unavailable in ((100000000, 100000000), (20000, 21024)):
-                expired = {f"unrelated-{job_id}": str(job_id) for job_id in range(first_id, first_id + 1025)}
+            # Place the outage before and after the Task's five-digit IDs.
+            for first_id, unavailable in ((100000000, 100000000), (20000, 21023)):
+                expired = {name: str(first_id + i) for i, name in enumerate(earlier)}
                 tracking.write_text(json.dumps({**tracked, **expired}))
                 yield {**env, "GWFLOW_TEST_SACCT_ERROR_JOB": str(unavailable)}
 
@@ -487,7 +562,11 @@ class SlurmIdentityTests(LocalBackendTestCase):
         for outage in partial_outages():
             for backend in ("slurm", "local"):
                 with self.subTest(backend=backend, unavailable=outage["GWFLOW_TEST_SACCT_ERROR_JOB"], state="terminal"):
-                    self.assertIn("1 eligible", self.cli("-b", backend, *selection, env=outage))
+                    report, calls, batches = recorded_cleanup(self, outage, *selection[1:], backend=backend)
+                    self.assertIn("1 eligible", report)
+                    self.assertEqual(calls, ["squeue", "sacct", "sacct"])
+                    self.assertEqual(list(map(len, batches)), [1024, len(tracked)])
+                    self.assertNotEqual(failed["id"] in batches[0], outage["GWFLOW_TEST_SACCT_ERROR_JOB"] in batches[0])
 
         history = self.work / "slurm-observations.json"
         history.write_text(json.dumps({"sacct": {failed["id"]: {"missing": True}}}))

@@ -7,12 +7,12 @@ from pathlib import Path
 from gwf.backends.exceptions import BackendError
 from gwf.exceptions import WorkflowError
 
-from gwflow.backends.factory import create_backend
 from gwflow.planning.execution_scope import validated_declarations
 from gwflow.planning.plan import TaskObservation
 from gwflow.planning.selection import task_selection
 from gwflow.storage import owned_files
 from gwflow.submissions import activity_checks
+from gwflow.submissions.observations import CleanupJobs, cleanup_scheduler
 
 
 @dataclass
@@ -103,7 +103,7 @@ def observe(store, attempt, backend, ctx, *, explicit=False, inventory=None):
                 observation.reason = "superseded attempt; default cleanup keeps older work"
                 return observation
         connection = (nullcontext(backend) if backend is not None
-                      else create_backend(ctx.backend, ctx.working_dir, ctx.config))
+                      else cleanup_scheduler(ctx, [CleanupJobs(attempt, include_history=True)]))
         with connection as scheduler:
             jobs = activity_checks.activity(store, attempt, scheduler, ctx)
         uncertain = [job.submission for job in jobs if job.state == "uncertain"]

@@ -433,6 +433,19 @@ against each installed version from the same test checkout. The counts
 include eligibility checks. Separate uninstrumented timings on the shared
 host varied in both directions.
 
+The [Slurm cleanup measurements](cleanup-slurm-638.json) record each
+`sacct --jobs` argument. With four independent Tasks, `clean task0` requested
+three IDs instead of 12. Full preview still requested 12 in one batch.
+Full deletion requested 48 IDs instead of 156 across the same 13 live queue
+and accounting checks. With three unrelated Tasks, deleting one Internal
+Retained output and its owner's work requested 48 IDs instead of 132.
+A repeat preview queried just the owner's three jobs. Run
+`python tests/benchmark_cleanup_slurm.py` from the same test checkout
+against each installed version. Controlled Slurm commands run jobs on local
+workers. Three separate uninstrumented timings per case included command
+startup on a shared host. Median deletion times increased in these runs.
+The measurements establish a reduction in requested IDs.
+
 ## Historical evidence index
 
 The [installed compatibility guide](compatibility/README.md) describes how

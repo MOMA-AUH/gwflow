@@ -1,0 +1,380 @@
+{
+  "date": "2026-12-27",
+  "issue": "https://github.com/MOMA-AUH/gwflow/issues/638",
+  "baseline_source": "d025a3f2485ede36a6310420ce66b8e575f7ef26",
+  "candidate_source": "620152d2a7f605e31c4d7568cca4c1b8782a4785",
+  "commands": [
+    "python -m pip install --quiet --no-build-isolation --no-deps . tests/fixtures/packaged_tasks/packages/summary-task tests/fixtures/packaged_tasks/packages/report-task",
+    "python -m pip check",
+    "python -m compileall -q src tests example",
+    "python tests/benchmark_cleanup_slurm.py"
+  ],
+  "scope": [
+    "Run the candidate test harness against each source installation in a separate Linux environment. The controlled Slurm commands run jobs on local workers started with gwflow workers -n 2. Each measured command follows gwflow -b slurm run and confirmed job termination. The command keys give arguments to gwflow -b slurm.",
+    "One independent Task with three jobs or four such Tasks completed before selected preview, full preview and full work deletion, in that order. A separate five-Task Pair with 13 jobs and zero or three unrelated Tasks with three jobs each completed before cleaning Pair/Join. This removes one Internal Retained output and the owner's disposable work. A final preview revisits the confirmed removal.",
+    "Counts cover all frontend calls during each command. Each jobs_arguments entry is the comma-separated --jobs value of one sacct call, in order. The requested_ids total counts every occurrence, including repeated IDs across distinct checks. A full workflow preview is part of full deletion. Each work recheck protects the attempt before intent and each pending directory. File removal rechecks the installation after intent and again after detachment.",
+    "Seconds are three separate uninstrumented command times per case with fresh workflows. The baseline, candidate and other tests ran concurrently on a shared host. Durations include the controlled commands and exclude workflow setup and execution. There is no timing threshold. These runs do not measure live cluster performance."
+  ],
+  "baseline": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.2",
+    "sha256": {
+      "gwflow.cli.clean": "71d5df98571e0b0783818b2fdac6559648f8f819b3c49871491284931407bb83",
+      "gwflow.execution.cleanup_eligibility": "6b8ee470babd1dd4b67ecf9705c0ea2b7366b50f04ae28914d7809017766ec13",
+      "gwflow.execution.output_eligibility": "5912aef0e83b21407e370040efaebf2fe17744a782cb5ea352b8838b1f4b6ae3",
+      "gwflow.execution.remove_outputs": "812d136506ea29db396af55a3627a2c43cd4c58f4939e411e120ef835f5cc247",
+      "gwflow.submissions.observations": "07789056452780e6eed361cc2a4d066bbfd30c08c89d8498bb3d8824c8ab1573"
+    },
+    "runs": [
+      {
+        "unrelated_tasks": 0,
+        "commands": {
+          "clean task0": {
+            "squeue": 1,
+            "sacct": 1,
+            "requested_ids": 3,
+            "jobs_arguments": [
+              "10001,10002,10003"
+            ],
+            "seconds": [
+              0.5682517919999555,
+              0.582086792000041,
+              0.5156088340000906
+            ]
+          },
+          "clean": {
+            "squeue": 1,
+            "sacct": 1,
+            "requested_ids": 3,
+            "jobs_arguments": [
+              "10001,10002,10003"
+            ],
+            "seconds": [
+              0.5590337090000048,
+              0.5641445829999157,
+              0.5603905000000395
+            ]
+          },
+          "clean --delete": {
+            "squeue": 4,
+            "sacct": 4,
+            "requested_ids": 12,
+            "jobs_arguments": [
+              "10001,10002,10003",
+              "10001,10002,10003",
+              "10001,10002,10003",
+              "10001,10002,10003"
+            ],
+            "seconds": [
+              1.5505269170000702,
+              1.5320517920000611,
+              1.7026505009999937
+            ]
+          },
+          "clean Pair/Join --delete": {
+            "squeue": 6,
+            "sacct": 6,
+            "requested_ids": 78,
+            "jobs_arguments": [
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013"
+            ],
+            "seconds": [
+              3.6501861269999836,
+              3.032193293000091,
+              3.2514799179999727
+            ]
+          },
+          "clean Pair/Join": {
+            "squeue": 1,
+            "sacct": 1,
+            "requested_ids": 13,
+            "jobs_arguments": [
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013"
+            ],
+            "seconds": [
+              0.5397413330000518,
+              0.5735132080000085,
+              0.5590422919999583
+            ]
+          }
+        }
+      },
+      {
+        "unrelated_tasks": 3,
+        "commands": {
+          "clean task0": {
+            "squeue": 1,
+            "sacct": 1,
+            "requested_ids": 12,
+            "jobs_arguments": [
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012"
+            ],
+            "seconds": [
+              0.7466096660000403,
+              0.700327500999947,
+              0.6863839169999437
+            ]
+          },
+          "clean": {
+            "squeue": 1,
+            "sacct": 1,
+            "requested_ids": 12,
+            "jobs_arguments": [
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012"
+            ],
+            "seconds": [
+              0.7094819169999482,
+              0.6890841670000327,
+              0.7259009590000005
+            ]
+          },
+          "clean --delete": {
+            "squeue": 13,
+            "sacct": 13,
+            "requested_ids": 156,
+            "jobs_arguments": [
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012"
+            ],
+            "seconds": [
+              4.701465794000001,
+              5.04037621000009,
+              5.252859084999955
+            ]
+          },
+          "clean Pair/Join --delete": {
+            "squeue": 6,
+            "sacct": 6,
+            "requested_ids": 132,
+            "jobs_arguments": [
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013,10014,10015,10016,10017,10018,10019,10020,10021,10022",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013,10014,10015,10016,10017,10018,10019,10020,10021,10022",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013,10014,10015,10016,10017,10018,10019,10020,10021,10022",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013,10014,10015,10016,10017,10018,10019,10020,10021,10022",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013,10014,10015,10016,10017,10018,10019,10020,10021,10022",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013,10014,10015,10016,10017,10018,10019,10020,10021,10022"
+            ],
+            "seconds": [
+              3.357422376000045,
+              3.2609061259998953,
+              3.1980025020000085
+            ]
+          },
+          "clean Pair/Join": {
+            "squeue": 1,
+            "sacct": 1,
+            "requested_ids": 22,
+            "jobs_arguments": [
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013,10014,10015,10016,10017,10018,10019,10020,10021,10022"
+            ],
+            "seconds": [
+              0.7421874169999683,
+              0.7271477919999825,
+              0.5834039169999414
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "candidate": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.2",
+    "sha256": {
+      "gwflow.cli.clean": "4bc362c249ded0444706deed2a8e3877cbacc6f5a5bb9dd411b2b655fb464e93",
+      "gwflow.execution.cleanup_eligibility": "5d9c24850092cbb4eb386d78896442b43e3c25b4a1957e8335cdda273048a06a",
+      "gwflow.execution.output_eligibility": "a76b7c267e22ca6637fa237b0d3db2627525c704f54682bde3225c997a33237e",
+      "gwflow.execution.remove_outputs": "a8c077b7b9dbb764b6e3ca2c49f9661416a23cd5dbe3966c5d7b85bdff7ee54d",
+      "gwflow.submissions.observations": "f99c3c0cddf6c62dd11ee5944437196a9dc794c6705894d14d59fa56a64c5a7e"
+    },
+    "runs": [
+      {
+        "unrelated_tasks": 0,
+        "commands": {
+          "clean task0": {
+            "squeue": 1,
+            "sacct": 1,
+            "requested_ids": 3,
+            "jobs_arguments": [
+              "10001,10002,10003"
+            ],
+            "seconds": [
+              0.5456292090000261,
+              0.5381911670000363,
+              0.6486802090000765
+            ]
+          },
+          "clean": {
+            "squeue": 1,
+            "sacct": 1,
+            "requested_ids": 3,
+            "jobs_arguments": [
+              "10001,10002,10003"
+            ],
+            "seconds": [
+              0.5776382920000742,
+              0.585721751000051,
+              0.5831871249999949
+            ]
+          },
+          "clean --delete": {
+            "squeue": 4,
+            "sacct": 4,
+            "requested_ids": 12,
+            "jobs_arguments": [
+              "10001,10002,10003",
+              "10001,10002,10003",
+              "10001,10002,10003",
+              "10001,10002,10003"
+            ],
+            "seconds": [
+              1.6103829590000487,
+              1.6202892090000205,
+              1.782299916999932
+            ]
+          },
+          "clean Pair/Join --delete": {
+            "squeue": 6,
+            "sacct": 6,
+            "requested_ids": 48,
+            "jobs_arguments": [
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013",
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012,10013",
+              "10009,10010,10011",
+              "10009,10010,10011",
+              "10009,10010,10011"
+            ],
+            "seconds": [
+              3.181757751999953,
+              3.446093542999961,
+              3.6064855429999625
+            ]
+          },
+          "clean Pair/Join": {
+            "squeue": 1,
+            "sacct": 1,
+            "requested_ids": 3,
+            "jobs_arguments": [
+              "10009,10010,10011"
+            ],
+            "seconds": [
+              0.7127750000000788,
+              0.8876308339999923,
+              0.8379937079999991
+            ]
+          }
+        }
+      },
+      {
+        "unrelated_tasks": 3,
+        "commands": {
+          "clean task0": {
+            "squeue": 1,
+            "sacct": 1,
+            "requested_ids": 3,
+            "jobs_arguments": [
+              "10001,10002,10003"
+            ],
+            "seconds": [
+              0.5860372079999934,
+              0.6298935000000938,
+              0.6502151670000558
+            ]
+          },
+          "clean": {
+            "squeue": 1,
+            "sacct": 1,
+            "requested_ids": 12,
+            "jobs_arguments": [
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012"
+            ],
+            "seconds": [
+              0.5903184169999349,
+              0.599243376000004,
+              0.6642343749999782
+            ]
+          },
+          "clean --delete": {
+            "squeue": 13,
+            "sacct": 13,
+            "requested_ids": 48,
+            "jobs_arguments": [
+              "10001,10002,10003,10004,10005,10006,10007,10008,10009,10010,10011,10012",
+              "10001,10002,10003",
+              "10001,10002,10003",
+              "10001,10002,10003",
+              "10004,10005,10006",
+              "10004,10005,10006",
+              "10004,10005,10006",
+              "10007,10008,10009",
+              "10007,10008,10009",
+              "10007,10008,10009",
+              "10010,10011,10012",
+              "10010,10011,10012",
+              "10010,10011,10012"
+            ],
+            "seconds": [
+              5.251989001999959,
+              4.925926876999938,
+              5.407181293000008
+            ]
+          },
+          "clean Pair/Join --delete": {
+            "squeue": 6,
+            "sacct": 6,
+            "requested_ids": 48,
+            "jobs_arguments": [
+              "10001,10002,10003,10004,10005,10006,10016,10017,10018,10019,10020,10021,10022",
+              "10001,10002,10003,10004,10005,10006,10016,10017,10018,10019,10020,10021,10022",
+              "10001,10002,10003,10004,10005,10006,10016,10017,10018,10019,10020,10021,10022",
+              "10018,10019,10020",
+              "10018,10019,10020",
+              "10018,10019,10020"
+            ],
+            "seconds": [
+              3.6919794180000736,
+              3.7617345010000918,
+              2.987613916999976
+            ]
+          },
+          "clean Pair/Join": {
+            "squeue": 1,
+            "sacct": 1,
+            "requested_ids": 3,
+            "jobs_arguments": [
+              "10018,10019,10020"
+            ],
+            "seconds": [
+              0.804155000000037,
+              0.8030556669999669,
+              0.5388005840000005
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

@@ -4,11 +4,9 @@ import click
 from gwf.core import pass_context
 from gwf.exceptions import WorkflowError
 
-from gwflow.backends.factory import create_backend
 from gwflow.cli.workflow_loading import guarded_store, load_workflow
 from gwflow.display.activity import activity
 from gwflow.execution import cleanup_eligibility, output_eligibility, remove_outputs, work_cleanup
-from gwflow.inspection import observation_cache
 from gwflow.reports.operation_receipts import OperationReceipts
 
 
@@ -36,13 +34,8 @@ def clean_work(ctx, selectors, delete, attempt_ids, plain):
                                                    explicit=bool(attempt_ids)) for attempt in selected]
         interrupted = False
         try:
-            with (activity("Waiting for scheduler..."), observation_cache.planning_pass(),
-                  create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend):
-                for index, attempt in enumerate(selected):
-                    observations[index] = cleanup_eligibility.observe(
-                        store, attempt, backend, ctx, explicit=bool(attempt_ids), inventory=inventory)
-                if not attempt_ids:
-                    output_eligibility.preview(store, inventory, observations, backend, ctx)
+            with activity("Waiting for scheduler..."):
+                output_eligibility.preview(store, inventory, observations, ctx)
             if delete and any(item.action == "blocked" for item in observations):
                 raise WorkflowError("Cleanup refused for ownership or activity")
             if delete and any(output.action == "uncertain" and not output.resume
