@@ -19,24 +19,28 @@ class WaitReport:
     def __init__(self):
         self.console = Console(file=sys.stderr, no_color=bool(os.getenv('NO_COLOR')),
                                markup=False, highlight=False)
-        self.decorated = supports_decoration(sys.stderr)
-        self.tasks = []
+        self.rows = []
         self.previous = {}
         self.scheduler_errors = []
         self.phase = 'Inspecting workflow...'
+        self.display = (Live(self, console=self.console, auto_refresh=False,
+                             redirect_stdout=False, redirect_stderr=False)
+                        if supports_decoration(sys.stderr) else None)
 
     def live(self):
-        return (Live(get_renderable=self.render, console=self.console, refresh_per_second=4,
-                     redirect_stdout=False, redirect_stderr=False)
-                if self.decorated else nullcontext())
+        return self.display or nullcontext()
 
-    def render(self):
+    def show(self, phase, rows):
+        if self.display and (phase, rows) != (self.phase, self.rows):
+            self.phase, self.rows = phase, rows
+            self.display.refresh()
+
+    def __rich__(self):
         table = Table.grid(padding=(0, 2))
-        for task in self.tasks:
-            icon, style = STATE_STYLES[task['state']]
-            table.add_row(Text(task['name']), Text(f"{icon} {task['state']}", style=style),
-                          progress_display(task['completed'], task['total'], width=10),
-                          Text('' if task['routine'] else task['detail']))
+        for name, state, completed, total, detail in self.rows:
+            icon, style = STATE_STYLES[state]
+            table.add_row(Text(name), Text(f"{icon} {state}", style=style),
+                          progress_display(completed, total, width=10), Text(detail))
         return Group(Text(self.phase, style='dim'), table)
 
     def scheduler_status(self, errors):
@@ -49,20 +53,28 @@ class WaitReport:
         self.scheduler_errors = errors
 
     def update(self, tasks):
-        self.tasks = tasks
-        complete = sum(task['complete'] for task in tasks)
-        self.phase = f"Waiting · {complete}/{len(tasks)} Tasks complete"
+        if self.display:
+            complete = sum(task['complete'] for task in tasks)
+            rows = [(task['name'], task['state'], task['completed'], task['total'],
+                     '' if task['routine'] else task['detail']) for task in tasks]
+            self.show(f"Waiting · {complete}/{len(tasks)} Tasks complete", rows)
         for task in tasks:
             # Routine scheduler churn belongs in the live progress, not the log.
             detail = '' if task['routine'] else task['reason']
             message = f"{task['name']}: {task['state']}" + (f"; {detail}" if detail else '')
             if self.previous.get(task['name']) != message:
-                if not self.decorated or not task['routine']:
+                if not self.display or not task['routine']:
                     self.message(message)
                 self.previous[task['name']] = message
 
+    def finish(self):
+        # Rich paints the final phase when the live context closes.
+        self.phase = 'All awaited Task attempts are complete.'
+        if not self.display:
+            self.message(self.phase)
+
     def message(self, message, *, nl=True):
-        if self.decorated:
+        if self.display:
             self.console.print(Text(message.rstrip('\n')), end='\n' if nl or message.endswith('\n') else '')
         else:
             click.echo(message, err=True, nl=nl)

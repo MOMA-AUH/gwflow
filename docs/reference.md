@@ -1311,7 +1311,9 @@ lock waits, scheduler queries, other inspection work, and pauses. Scheduler fail
 and unknown job outcomes do not reset the limit. Pauses stop when the remaining
 time expires. The timeout must be a finite number greater than zero.
 
-In a terminal, waiting updates a compact table with Task states and job progress.
+In a terminal, waiting shows the initial inspection phase, then a compact table
+with Task states and job progress. The display stays still between inspections
+and updates when the phase, state, progress counts or visible details change.
 Redirected output reports state changes and a final result. Routine inspection
 phases and internal submission names stay hidden. Failures, required actions,
 scheduler problems, and recovery retain their explanations.
