@@ -51,8 +51,7 @@ def measure(tasks):
                                                      "All 3 jobs confirmed inactive"),
             "recover task0 (completed)": measure_command(case, ("recover", "task0"), "No unresolved submissions"),
         }
-        env = case.inject(running_prefix="task0", record_cancellations=True, accept_cancel_only=True)
-        with patch.dict(os.environ, env):
+        with patch.dict(os.environ, case.cancellation_environment()):
             commands["-b recovery_fixture cancel task0"] = measure_command(
                 case, ("-b", "recovery_fixture", "cancel", "task0"), "3 cancellation requests accepted")
         # Give each invocation its own unresolved Submission, outside the timed interval.

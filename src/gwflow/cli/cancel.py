@@ -78,8 +78,7 @@ def cancel(ctx, selectors, dry_run, details, plain):
             # An abandoned initialization alone cannot satisfy a selector.
             # Filter recorded names first, then validate against actual Tasks.
             recorded = TaskMatches(store.recorded_task_names(), selectors).selected
-            attempts = {name: store.recorded_current(name) for name in sorted(recorded)
-                        if not store.unselected_initialization(name)}
+            attempts = dict(store.iter_current_attempts(sorted(recorded)))
             selected = task_selection(workflow._tasks.keys() | attempts.keys(), selectors)
             connection = (create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config)
                           if attempts else nullcontext())

@@ -363,6 +363,9 @@ class SelectedAttemptTests(SubmissionFixture):
     def configure_workflow(self):
         self.write_workflow("printf done > value")
 
+    def cancellation_environment(self):
+        return self.inject(running_prefix="task0", record_cancellations=True, accept_cancel_only=True)
+
     def assert_only_task0_read(self, report):
         self.assertEqual(test_planning_io.path_operations(report, "read", "/current.json"), 1)
         for phase in report["paths"].values():
@@ -374,8 +377,7 @@ class SelectedAttemptTests(SubmissionFixture):
         self.run_complete()
         expected = re.findall(r"; submission (\S+)", self.cli("logs", "task0", "--details"))
         self.assertEqual(len(expected), 3)
-        env = self.inject(running_prefix="task0", record_cancellations=True, accept_cancel_only=True)
-        with patch.dict(os.environ, env):
+        with patch.dict(os.environ, self.cancellation_environment()):
             output, report = self.probe("-b", "recovery_fixture", "cancel", "task[0]", "task0")
         self.assertIn("3 cancellation requests accepted", output)
         requests = self.work / "cancellation-requests.jsonl"
@@ -407,8 +409,8 @@ class SelectedAttemptTests(SubmissionFixture):
         self.assertIn("no recorded attempt", self.cli("recover", "task1"))
 
         (self.work / "workflow.py").write_text("from gwflow import Workflow\ngwf = Workflow()\n")
-        env = self.inject(running_prefix="task0", record_cancellations=True, accept_cancel_only=True)
-        output = self.cli("-b", "recovery_fixture", "cancel", "task*", "task1", env=env, success=False)
+        output = self.cli("-b", "recovery_fixture", "cancel", "task*", "task1",
+                          env=self.cancellation_environment(), success=False)
         self.assertIn("Unmatched Task selectors: 'task1'", output)
         self.assertFalse((self.work / "cancellation-requests.jsonl").exists())
         self.assertIn("Unknown Task 'task1'", self.cli("recover", "task1", success=False))
@@ -421,7 +423,7 @@ class SelectedAttemptTests(SubmissionFixture):
     def test_malformed_attempt_blocks_both_commands_only_when_selected(self):
         self.run_complete()
         write_record(record_path(self.work, "task1", "attempt.json"), {})
-        env = self.inject(running_prefix="task0", record_cancellations=True, accept_cancel_only=True)
+        env = self.cancellation_environment()
         requests = self.work / "cancellation-requests.jsonl"
         for args in (("-b", "recovery_fixture", "cancel", "task[01]"), ("recover", "task1")):
             output = self.cli(*args, env=env, success=False)
