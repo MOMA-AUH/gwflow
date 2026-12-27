@@ -403,6 +403,16 @@ against an installed version for operation counts, descriptor peaks and separate
 uninstrumented command times with local workers. The tests also exercise
 the component walk used when the kernel or a syscall filter denies `openat2`.
 
+The [cleanup and log measurements](command-directories-635.json) cover 16
+completed Tasks with local workers. With 20 extra path components, frontend
+directory opens fell from 3,243 to 602 for a selected cleanup preview, from
+6,882 to 986 for deletion and from 6,695 to 970 for a Task history index.
+The comparison also covers a full preview and an individual stream. These
+reductions require Linux `openat2`. The component walk can take more opens.
+Run `python tests/benchmark_command_directories.py` against each installed
+version from the same test checkout for counts and separate uninstrumented
+times. The shared-host timings varied in both directions.
+
 ## Historical evidence index
 
 The [installed compatibility guide](compatibility/README.md) describes how
