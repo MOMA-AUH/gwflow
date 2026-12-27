@@ -129,11 +129,12 @@ class Store:
 
     def validate_roots(self, *, required=()):
         for key, path in self.locations.items():
-            if owned_files.exists(path):
+            try:
                 with owned_files.directory(path):
                     pass
-            elif key in required:
-                raise WorkflowError(f"Missing managed {key} root; restore storage access and rerun gwflow run")
+            except FileNotFoundError:
+                if key in required:
+                    raise WorkflowError(f"Missing managed {key} root; restore storage access and rerun gwflow run")
 
     def require_submission_storage(self, attempt, *, needs_workspace):
         self.validate_roots(required=("work", "results", "staging") if needs_workspace else ("results", "staging"))
@@ -898,11 +899,14 @@ class Store:
             output_cleanup.check_replacement(self, attempt)
             owned_files.remove_directory(destination, record["result_identity"])
         owned_files.mkdir(self.workspace(attempt))
-        for local in ordered_targets(attempt["structure"]):
-            self.write_execution(attempt, local, attempt["commands"][local], tracking=attempt["command_tracking"])
-        self.publish(attempt, "compaction.json", "compaction", operation=attempt["operation"])
-        self.publish(attempt, "ready.json", "ready", workspace=str(self.workspace(attempt)),
-                     workspace_identity=owned_files.identity(self.workspace(attempt)))
+        # These initial records belong to one unready attempt. Keep the
+        # directory and lock through the last publication of readiness.
+        with self.records(attempt).access(write=True):
+            for local in ordered_targets(attempt["structure"]):
+                self.write_execution(attempt, local, attempt["commands"][local], tracking=attempt["command_tracking"])
+            self.publish(attempt, "compaction.json", "compaction", operation=attempt["operation"])
+            self.publish(attempt, "ready.json", "ready", workspace=str(self.workspace(attempt)),
+                         workspace_identity=owned_files.identity(self.workspace(attempt)))
         return attempt
 
     def select_fresh_attempt(self, observation, result_dir, *, tracking, managed_tmpdir, producers):

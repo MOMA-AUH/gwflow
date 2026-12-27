@@ -42,6 +42,10 @@ def fault(frame, event, arg):
             boundary = os.readlink(f"/proc/self/fd/{frame.f_locals['fp'].fileno()}")
         except (OSError, ValueError, AttributeError):
             return
+    apply_actions(boundary, frame)
+
+
+def apply_actions(boundary, frame=None):
     for action in list(actions):
         if action["pass"] != invocation or action["after"] != boundary:
             continue
@@ -71,12 +75,35 @@ def fault(frame, event, arg):
                 destination.unlink()
         for source, destination in action.get("rename", {}).items():
             Path(source).rename(destination)
+        for parent in action.get("replace_parent", []):
+            path = Path(parent)
+            saved = path.with_name("displaced")
+            path.rename(saved)
+            path.mkdir()
+            for child in saved.iterdir():
+                if "restore" not in action or child.name in action["restore"]:
+                    child.rename(path / child.name)
         for path, target in action.get("symlink", {}).items():
             Path(path).symlink_to(target)
         if action.get("interrupt"):
             raise KeyboardInterrupt
         if action.get("error"):
             raise RuntimeError("Injected observation failure")
+
+
+original_replace = os.replace
+
+
+def replace(source, destination, **kwargs):
+    original_replace(source, destination, **kwargs)
+    apply_actions("published:" + str(destination))
+    if destination == "record-state.json" and "dst_dir_fd" in kwargs:
+        root = Path(os.readlink(f"/proc/self/fd/{kwargs['dst_dir_fd']}"))
+        if (root / "ready.json").is_file():
+            apply_actions("published:ready:record-state.json")
+
+
+os.replace = replace
 
 
 def directory_descriptors():
