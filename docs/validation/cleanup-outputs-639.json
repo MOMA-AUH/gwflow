@@ -1,0 +1,256 @@
+{
+  "date": "2026-12-27",
+  "issue": "https://github.com/MOMA-AUH/gwflow/issues/639",
+  "baseline_source": "bcaacaffb46a014ce32f6a818004b6d30dd8a210",
+  "candidate_source": "c9661d7e2a795614b65d3b7c11c5ff4b899fb651",
+  "test_harness": "991811631e03ab3f5885f48519d8d4edad6c6ec2",
+  "commands": [
+    "python -m pip install --quiet --no-build-isolation --no-deps . tests/fixtures/packaged_tasks/packages/summary-task tests/fixtures/packaged_tasks/packages/report-task",
+    "python -m pip check",
+    "python -m compileall -q src tests example",
+    "python tests/benchmark_cleanup_outputs.py"
+  ],
+  "scope": [
+    "Run the same test checkout against each source installation in a separate Linux environment. Local workers run with gwflow workers -n 2. Each fresh workflow completes gwflow run and gwflow run --force, leaving one previous attempt per Task.",
+    "The measured command is gwflow clean Pair --delete. The five-Task Pair has five eligible workspaces. Exposing two more public aliases changes the internal file count from three to one. Zero or five independent Tasks are declared and completed outside the selected Pair.",
+    "The installed frontend and each clean-snapshot declaration interpreter run the same filesystem probe. The supervisor only launches and reaps the declaration process and is excluded. Counts sum across processes of each kind. Task visits count the entries returned by complete Task directory listings. Each such listing sees all five or ten recorded Tasks. History listings count attempt directory enumerations.",
+    "Selection reads count streams read from current.json and state reads count streams read from record-state.json. Previous state reads are the subset for superseded attempts. Counts include ownership, activity, cleanup and Completion checks. Each internal file has fresh declaration checks after intent and after detachment.",
+    "Seconds are three separate uninstrumented command times per case with fresh workflows. The baseline and candidate ran separately without concurrent test suites on the same host. Durations include startup and declaration subprocesses and exclude fixture setup and workflow execution. There is no timing threshold or production filesystem performance claim."
+  ],
+  "baseline": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.2",
+    "sha256": {
+      "gwflow.cli.clean": "4bc362c249ded0444706deed2a8e3877cbacc6f5a5bb9dd411b2b655fb464e93",
+      "gwflow.cli.workflow_loading": "300da9923272188f3c6183ad746b19d1c294b8ceba898e04b45d96f685a3f9af",
+      "gwflow.storage.submission_lock": "8ab8051e6dcfdf9e0f26b7e89b4d26b730dd11f982b47a409aa1684f81f5521c",
+      "gwflow.execution.cleanup_eligibility": "5d9c24850092cbb4eb386d78896442b43e3c25b4a1957e8335cdda273048a06a",
+      "gwflow.execution.output_eligibility": "a76b7c267e22ca6637fa237b0d3db2627525c704f54682bde3225c997a33237e",
+      "gwflow.execution.remove_outputs": "a8c077b7b9dbb764b6e3ca2c49f9661416a23cd5dbe3966c5d7b85bdff7ee54d",
+      "gwflow.cleanup_snapshot": "20b3572fc20caf429e58dc334fda9c222e412f7efc3744e4dbd89358fa06410c"
+    },
+    "runs": [
+      {
+        "unrelated_tasks": 0,
+        "internal_files": 1,
+        "frontend": {
+          "processes": 1,
+          "task_visits": 15,
+          "history_listings": 15,
+          "selection_reads": 62,
+          "state_reads": 196,
+          "previous_state_reads": 20
+        },
+        "declarations": {
+          "processes": 2,
+          "task_visits": 10,
+          "history_listings": 0,
+          "selection_reads": 10,
+          "state_reads": 10,
+          "previous_state_reads": 0
+        },
+        "seconds": [
+          1.1237830009999925,
+          1.166309917000035,
+          1.1311544999999796
+        ]
+      },
+      {
+        "unrelated_tasks": 0,
+        "internal_files": 3,
+        "frontend": {
+          "processes": 1,
+          "task_visits": 35,
+          "history_listings": 35,
+          "selection_reads": 104,
+          "state_reads": 284,
+          "previous_state_reads": 40
+        },
+        "declarations": {
+          "processes": 6,
+          "task_visits": 30,
+          "history_listings": 0,
+          "selection_reads": 30,
+          "state_reads": 30,
+          "previous_state_reads": 0
+        },
+        "seconds": [
+          2.4704937509999354,
+          2.523257500999989,
+          2.523989793000055
+        ]
+      },
+      {
+        "unrelated_tasks": 5,
+        "internal_files": 1,
+        "frontend": {
+          "processes": 1,
+          "task_visits": 30,
+          "history_listings": 30,
+          "selection_reads": 77,
+          "state_reads": 226,
+          "previous_state_reads": 35
+        },
+        "declarations": {
+          "processes": 2,
+          "task_visits": 20,
+          "history_listings": 0,
+          "selection_reads": 20,
+          "state_reads": 20,
+          "previous_state_reads": 0
+        },
+        "seconds": [
+          1.134785125999997,
+          1.150041041999998,
+          1.1476957499999116
+        ]
+      },
+      {
+        "unrelated_tasks": 5,
+        "internal_files": 3,
+        "frontend": {
+          "processes": 1,
+          "task_visits": 70,
+          "history_listings": 70,
+          "selection_reads": 139,
+          "state_reads": 354,
+          "previous_state_reads": 75
+        },
+        "declarations": {
+          "processes": 6,
+          "task_visits": 60,
+          "history_listings": 0,
+          "selection_reads": 60,
+          "state_reads": 60,
+          "previous_state_reads": 0
+        },
+        "seconds": [
+          2.587933835000058,
+          2.631088750999993,
+          2.5710681670000213
+        ]
+      }
+    ]
+  },
+  "candidate": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.2",
+    "sha256": {
+      "gwflow.cli.clean": "7b9662de1491e73b72f456296a297c6790a3b78ef4a1984e3d9844a233b85b8f",
+      "gwflow.cli.workflow_loading": "bd5f31e6e61460fcc57c0f982b9229c7e66de2fef8694367ccbc0915e27292e6",
+      "gwflow.storage.submission_lock": "f32065bbfabadda848747792bbb4cd5dcf3b46a597ac30e183a3c6cb2638feae",
+      "gwflow.execution.cleanup_eligibility": "5d9c24850092cbb4eb386d78896442b43e3c25b4a1957e8335cdda273048a06a",
+      "gwflow.execution.output_eligibility": "5a4d5d2c4c7e3e10d382bd18daff2137f913b55b82fd8c9e1c6a0f1c4d8d408c",
+      "gwflow.execution.remove_outputs": "5e20b36229b3dde36e09bf5d3df5d14e500e8b2f451f4217846e782b2b426943",
+      "gwflow.cleanup_snapshot": "e66bb9eb7adbf8168079009867435e566ae7ba8a008561a4686df02109b6d1e1"
+    },
+    "runs": [
+      {
+        "unrelated_tasks": 0,
+        "internal_files": 1,
+        "frontend": {
+          "processes": 1,
+          "task_visits": 5,
+          "history_listings": 5,
+          "selection_reads": 62,
+          "state_reads": 185,
+          "previous_state_reads": 10
+        },
+        "declarations": {
+          "processes": 2,
+          "task_visits": 0,
+          "history_listings": 0,
+          "selection_reads": 0,
+          "state_reads": 0,
+          "previous_state_reads": 0
+        },
+        "seconds": [
+          1.1434800839999752,
+          1.1757898760001808,
+          1.207373041999972
+        ]
+      },
+      {
+        "unrelated_tasks": 0,
+        "internal_files": 3,
+        "frontend": {
+          "processes": 1,
+          "task_visits": 5,
+          "history_listings": 5,
+          "selection_reads": 104,
+          "state_reads": 259,
+          "previous_state_reads": 10
+        },
+        "declarations": {
+          "processes": 6,
+          "task_visits": 0,
+          "history_listings": 0,
+          "selection_reads": 0,
+          "state_reads": 0,
+          "previous_state_reads": 0
+        },
+        "seconds": [
+          2.6472088759999224,
+          2.6291269179998835,
+          2.670498084999963
+        ]
+      },
+      {
+        "unrelated_tasks": 5,
+        "internal_files": 1,
+        "frontend": {
+          "processes": 1,
+          "task_visits": 10,
+          "history_listings": 10,
+          "selection_reads": 67,
+          "state_reads": 195,
+          "previous_state_reads": 15
+        },
+        "declarations": {
+          "processes": 2,
+          "task_visits": 0,
+          "history_listings": 0,
+          "selection_reads": 0,
+          "state_reads": 0,
+          "previous_state_reads": 0
+        },
+        "seconds": [
+          1.2223812089998773,
+          1.1613977919998888,
+          1.1760958760000904
+        ]
+      },
+      {
+        "unrelated_tasks": 5,
+        "internal_files": 3,
+        "frontend": {
+          "processes": 1,
+          "task_visits": 10,
+          "history_listings": 10,
+          "selection_reads": 109,
+          "state_reads": 269,
+          "previous_state_reads": 15
+        },
+        "declarations": {
+          "processes": 6,
+          "task_visits": 0,
+          "history_listings": 0,
+          "selection_reads": 0,
+          "state_reads": 0,
+          "previous_state_reads": 0
+        },
+        "seconds": [
+          2.6768275009999343,
+          2.658210792999853,
+          2.625061376999838
+        ]
+      }
+    ]
+  }
+}
