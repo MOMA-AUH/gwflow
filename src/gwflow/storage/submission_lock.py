@@ -5,6 +5,8 @@ import os
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+from gwf.exceptions import WorkflowError
+
 from gwflow.display.activity import activity
 
 
@@ -15,11 +17,14 @@ def submission_guard(scheduler_dir, working_dir, *, waiting_message="Waiting for
     directories = {(Path(path) / ".gwf").resolve() for path in (scheduler_dir, working_dir)}
     with ExitStack() as resources:
         files = {}
+        identities = {}
         for directory in directories:
             directory.mkdir(parents=True, exist_ok=True)
-            lock = resources.enter_context((directory / "gwflow-submission.lock").open("a"))
+            path = directory / "gwflow-submission.lock"
+            lock = resources.enter_context(path.open("a"))
             info = os.fstat(lock.fileno())
             files[info.st_dev, info.st_ino] = lock
+            identities[path] = directory.stat(), info
         for identity in sorted(files):
             lock = files[identity]
             try:
@@ -31,5 +36,18 @@ def submission_guard(scheduler_dir, working_dir, *, waiting_message="Waiting for
                     with activity(waiting_message):
                         fcntl.flock(lock, fcntl.LOCK_EX)
             resources.callback(fcntl.flock, lock, fcntl.LOCK_UN)
+
+        def verify():
+            """A guarded inventory depends on every frontend still seeing these locks."""
+            for path, (parent, held) in identities.items():
+                try:
+                    current = path.stat(follow_symlinks=False)
+                    if (os.path.samestat(parent, path.parent.stat(follow_symlinks=False))
+                            and os.path.samestat(held, current) and held.st_ctime_ns == current.st_ctime_ns):
+                        continue
+                except OSError as error:
+                    raise WorkflowError(f"Cannot verify submission guard: {path}") from error
+                raise WorkflowError(f"Submission guard changed: {path}")
+
         # Hold through gwf's context-exit writes of backend tracking and hashes.
-        yield
+        yield verify

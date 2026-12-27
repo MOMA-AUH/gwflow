@@ -475,6 +475,15 @@ gwf.task(Left(pair.outputs["report"]), alias="Outside")
         write_record(completion, original)
         self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete", env=env))
 
+    def test_replaced_submission_lock_during_final_accounting_stops_unlink(self):
+        env, _ = self.complete_slurm_pair(0)
+        receipt = self.change_during_detached_accounting(
+            env, "mv .gwf/gwflow-submission.lock saved-lock && touch .gwf/gwflow-submission.lock")
+        self.assertIn(f"Output {self.diagnostics}: Uncertain", receipt)
+        self.assertEqual(self.detached_diagnostics().read_text(), "12 summary\n")
+        (self.work / "saved-lock").replace(self.work / ".gwf/gwflow-submission.lock")
+        self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete", env=env))
+
     def test_slurm_activity_after_intent_or_detachment_protects_the_bytes(self):
         env = self.slurm_environment()
         self.cli("-b", "slurm", "run", env=env)

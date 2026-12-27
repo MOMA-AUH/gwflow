@@ -8,8 +8,9 @@ from pathlib import Path
 import platform
 
 from gwflow import cleanup_snapshot
-from gwflow.cli import clean
+from gwflow.cli import clean, workflow_loading
 from gwflow.execution import cleanup_eligibility, output_eligibility, remove_outputs
+from gwflow.storage import submission_lock
 from test_composite_cleanup import CompositeCleanupTests
 
 
@@ -37,6 +38,7 @@ if __name__ == "__main__":
         "gwf": version("gwf"),
         "gwflow": version("gwflow"),
         "sha256": {module.__name__: hashlib.sha256(Path(getfile(module)).read_bytes()).hexdigest()
-                   for module in (clean, cleanup_eligibility, output_eligibility, remove_outputs, cleanup_snapshot)},
+                   for module in (clean, workflow_loading, submission_lock, cleanup_eligibility,
+                                  output_eligibility, remove_outputs, cleanup_snapshot)},
         "runs": [run(unrelated, files) for unrelated in (0, 5) for files in (1, 3)],
     }, indent=2))

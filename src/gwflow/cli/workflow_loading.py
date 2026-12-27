@@ -18,10 +18,10 @@ from gwflow.storage.submission_lock import submission_guard
 @contextmanager
 def guarded_store(ctx, workflow):
     """Scope managed traversal to the guard protecting the selected store."""
-    with submission_guard(ctx.working_dir, workflow.working_dir):
+    with submission_guard(ctx.working_dir, workflow.working_dir) as verify_guard:
         store = Store.for_workflow(workflow)
         with submission_directories(store.locations["book"]):
-            yield store
+            yield store, verify_guard
 
 
 @contextmanager

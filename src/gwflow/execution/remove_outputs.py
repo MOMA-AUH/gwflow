@@ -114,8 +114,9 @@ def _finish(parent, path, entry, remove_file, cleanup):
             _remove_empty_directory(parent, staged.parent, target)
 
 
-def remove(store, checks, attempt, output, ctx):
+def remove(store, checks, attempt, output, ctx, verify_guard):
     output.action, output.reason = "uncertain", "removal interrupted, repeat --delete after checking the error"
+    verify_guard()
     path = output.path
     relative = str(path.relative_to(store.result_dir(attempt)))
     records = store.records(attempt)
@@ -130,6 +131,7 @@ def remove(store, checks, attempt, output, ctx):
     def recheck():
         decision = checks.recheck(store, attempt, path, ctx)
         cleanup.verify()
+        verify_guard()
         return decision
 
     cleanup.publish()

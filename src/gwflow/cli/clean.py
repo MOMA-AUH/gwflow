@@ -27,7 +27,7 @@ def clean_work(ctx, selectors, delete, attempt_ids, plain):
     if selectors and attempt_ids:
         raise WorkflowError("Cannot combine Task selectors and --attempt")
     workflow = load_workflow(ctx)
-    with guarded_store(ctx, workflow) as store:
+    with guarded_store(ctx, workflow) as (store, verify_guard):
         inventory = cleanup_eligibility.CleanupInventory.for_workflow(workflow, store)
         selected_names, selected = inventory.select(selectors, attempt_ids)
         observations = [cleanup_eligibility.CleanupObservation(attempt, "unassessed", "inspection did not complete",
@@ -47,7 +47,7 @@ def clean_work(ctx, selectors, delete, attempt_ids, plain):
                     for item in observations:
                         for output in item.outputs:
                             if output.action == "eligible" or output.resume:
-                                remove_outputs.remove(store, checks, item.attempt, output, ctx)
+                                remove_outputs.remove(store, checks, item.attempt, output, ctx, verify_guard)
                     for item in observations:
                         if item.action == "eligible":
                             work_cleanup.remove(store, item, ctx)
