@@ -13,7 +13,7 @@ import subprocess
 
 from record_fixtures import restore_individual
 from support import FIXTURES, LocalBackendTestCase
-from terminal_session import rendered_lines
+from terminal_session import TerminalSession, rendered_lines
 import test_fresh
 import test_managed_recovery
 
@@ -46,6 +46,37 @@ class WaitTests(LocalBackendTestCase):
         self.assertIn('3/3', display)
         self.assertNotIn('checked completion and retained metadata match', display)
         self.assertNotIn('Preparing Task inspection', display)
+
+    def test_terminal_wait_redraws_only_when_phase_or_task_progress_changes(self):
+        self.gate_computation()
+        workflow = self.work / 'workflow.py'
+        gate = shlex.quote(str(self.work / 'release-extra'))
+        command = f'while test ! -e {gate}; do sleep 0.05; done; touch extra.txt'
+        workflow.write_text(workflow.read_text().replace(
+            'a = gwf.task', "extra = task.target('extra', inputs=[], outputs=['extra.txt'])\n"
+            f"extra << {command!r}\na = gwf.task"))
+        self.cli('run', 'a')
+        self.wait_until_running('a')
+        workflow.write_text(workflow.read_text() + "\nwith open('imports', 'a') as stream: stream.write('loaded\\n')\n")
+        with (self.work / '.gwf/gwflow-submission.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            session = TerminalSession([self.executable, 'wait', '--interval', '0.35', 'a'], cwd=self.work)
+            self.addCleanup(session.close)
+            session.wait_for('Waiting for frontend')
+            self.assertIn('Inspecting workflow...', session.text)
+        session.wait_for('1/4')
+        self.assertIn('▶ running', session.text)
+        # A third load proves that the second, unchanged inspection finished.
+        self.wait_for(lambda: len((self.work / 'imports').read_text().splitlines()) >= 3)
+        (self.work / 'release-extra').touch()
+        session.wait_for('2/4')
+        self.assertEqual(session.text.count('1/4'), 1, session.text)
+        (self.work / 'release').touch()
+        self.assertEqual(session.finish(timeout=20), 0, session.text)
+        display = rendered_lines(session.output.decode())
+        self.assertIn('All awaited Task attempts are complete.', display)
+        self.assertIn('✓ reusable', display)
+        self.assertIn('4/4', display)
 
     def test_terminal_wait_keeps_workflow_and_selection_in_blocked_preview(self):
         self.run_complete('a')

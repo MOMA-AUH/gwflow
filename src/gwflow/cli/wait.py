@@ -63,8 +63,8 @@ def _inspect(report, options, selectors, awaited, deadline):
     phase = inspection.result.with_suffix('.phase')
     try:
         while not inspection.completed():
-            if phase.exists() and not report.tasks:
-                report.phase = phase.read_text()
+            if awaited is None and phase.exists():
+                report.show(phase.read_text(), [])
             _pause(deadline, 0.025)
         _pause(deadline, 0)
         snapshot, failure, output = inspection.outcome()
@@ -105,9 +105,7 @@ def _poll(report, options, selectors, verbosity, deadline, interval):
         _pause(deadline, 0)
         outcome = wait_outcome(snapshot)
         if outcome == 'complete':
-            report.phase = 'All awaited Task attempts are complete.'
-            if not report.decorated:
-                report.message(report.phase)
+            report.finish()
             return
         if outcome == 'action_required':
             report.message('Waiting cannot complete; another command is required. Submitted jobs may still be queued or running.')
