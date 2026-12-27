@@ -8,11 +8,11 @@ from gwf.exceptions import WorkflowError
 
 from gwflow.attempts import output_cleanup
 from gwflow.authoring.dependency_graph import is_composite
-from gwflow.execution.cleanup_eligibility import OutputObservation
+from gwflow.execution.cleanup_eligibility import OutputObservation, observe
 from gwflow.planning.next_action import definition_change
 from gwflow.storage import owned_files
 from gwflow.submissions import activity_checks
-from gwflow.submissions.observations import observe_for_plan
+from gwflow.submissions.observations import cleanup_scheduler, observe_for_plan
 
 
 def _boundary(tasks, owner, output):
@@ -68,12 +68,55 @@ def _readers(store, history, owners):
     return readers
 
 
-def preview(store, inventory, observations, backend, ctx):
-    owners = {(item.attempt["task"], item.attempt["attempt"]): item for item in observations
-              if "/" in item.attempt["task"] and not is_composite(item.attempt["structure"])}
-    if not owners:
-        return
-    readers = _readers(store, inventory.history, set(owners))
+def _scheduler_attempts(inventory, observations, outputs, readers):
+    """Include activity for selected work and readers, and current producer Completion."""
+    activity = {(item.attempt["task"], item.attempt["attempt"]) for item in observations
+                if item.explicit or inventory.current[item.attempt["task"]] == item.attempt}
+    remaining = []
+    for key, output, _ in outputs:
+        owner, identifier = key
+        if owner in inventory.tasks and inventory.current[owner]["attempt"] == identifier:
+            boundary = _boundary(inventory.tasks, owner, output)
+            if boundary is not None:
+                remaining.append(boundary)
+                activity.update(readers[owner, identifier, output])
+    for key in activity:
+        yield inventory.history[key], True
+    checked = set()
+    while remaining:
+        name = remaining.pop()
+        if name in checked or name not in inventory.current:
+            continue
+        checked.add(name)
+        attempt = inventory.current[name]
+        if (name, attempt["attempt"]) not in activity:
+            yield attempt, False
+        remaining.extend(attempt["producers"])
+
+
+def preview(store, inventory, observations, ctx, *, target=None):
+    """Inspect selected work and its outputs together, or recheck one installation."""
+    owners = {(item.attempt["task"], item.attempt["attempt"]): index for index, item in enumerate(observations)
+              if not item.explicit and "/" in item.attempt["task"] and not is_composite(item.attempt["structure"])}
+    outputs = {}
+    for key, index in owners.items():
+        attempt = observations[index].attempt
+        for output, retained in attempt["structure"]["retained"].items():
+            path = store.result_dir(attempt) / retained["path"]
+            if target is None or path == target:
+                outputs[key, output, path] = index
+    readers = _readers(store, inventory.history, set(owners)) if owners else {}
+    attempts = _scheduler_attempts(inventory, observations, outputs, readers)
+    with cleanup_scheduler(ctx, attempts) as backend:
+        if target is None:
+            for index, item in enumerate(observations):
+                observations[index] = observe(store, item.attempt, backend, ctx,
+                                              explicit=item.explicit, inventory=inventory)
+        if outputs:
+            _preview_outputs(store, inventory, observations, outputs, readers, backend, ctx)
+
+
+def _preview_outputs(store, inventory, observations, outputs, readers, backend, ctx):
 
     @cache
     def installation(key):
@@ -154,7 +197,5 @@ def preview(store, inventory, observations, backend, ctx):
         status = "readers finished" if consumers else "no consumers"
         return OutputObservation(path, "eligible", f"internal to {boundary}, Completion checked, {status}")
 
-    for key, item in owners.items():
-        for output, retained in item.attempt["structure"]["retained"].items():
-            path = store.result_dir(item.attempt) / retained["path"]
-            item.outputs.append(decide(key, output, path))
+    for (key, output, path), index in outputs.items():
+        observations[index].outputs.append(decide(key, output, path))

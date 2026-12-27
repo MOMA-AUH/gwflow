@@ -118,6 +118,13 @@ elif command in ("squeue", "sacct"):
     delayed_snapshot = work / f"slurm-observations-after-second-{command}.json"
     if delayed_snapshot.exists():
         delayed_snapshot.replace(next_snapshot)
+    if os.environ.get("GWFLOW_TEST_RECORD_SLURM_QUERIES"):
+        @atexit.register
+        def record_query():
+            query = {"command": command, "args": sys.argv[1:], "submitted": len(submissions),
+                     "seconds": time.perf_counter() - started}
+            with (work / "slurm-queries.jsonl").open("a") as stream:
+                stream.write(json.dumps(query) + "\n")
     selected = mapping
     if command == "sacct" and "--jobs" in sys.argv:
         requested = sys.argv[sys.argv.index("--jobs") + 1].split(",")
@@ -128,13 +135,6 @@ elif command in ("squeue", "sacct"):
                 selected[job_id] = execution_id
         if os.environ.get("GWFLOW_TEST_SACCT_ERROR_JOB") in requested:
             raise SystemExit("Controlled scheduler accounting batch failure")
-    if os.environ.get("GWFLOW_TEST_RECORD_SLURM_QUERIES"):
-        @atexit.register
-        def record_query():
-            query = {"command": command, "args": sys.argv[1:], "submitted": len(submissions),
-                     "seconds": time.perf_counter() - started}
-            with (work / "slurm-queries.jsonl").open("a") as stream:
-                stream.write(json.dumps(query) + "\n")
     if (work / "slurm-query-error").exists() or (work / f"{command}-error").exists():
         raise SystemExit("Controlled scheduler query failure")
     if not (work / "forgotten-slurm-history").exists():

@@ -369,6 +369,28 @@ for key in ("A", "B"):
         self.assertNoSubmissions(self.cli("run", env=env))
         self.assertEqual(self.submissions(), jobs)
 
+    def complete_slurm_pair(self, unrelated):
+        with self.workflow.open("a") as declaration:
+            declaration.write("from library import Left\n")
+            for i in range(unrelated):
+                declaration.write(f"gwf.task(Left('input.txt'), alias='Unrelated{i}')\n")
+        self.environment = self.slurm_environment()
+        self.cli("-b", "slurm", "run", env=self.environment)
+        self.finish()
+        return self.submissions()
+
+    def test_internal_output_rechecks_batch_the_boundary_and_exclude_independent_tasks(self):
+        jobs = self.complete_slurm_pair(1)
+        boundary = sorted(job["id"] for job in jobs if not job["name"].startswith("Unrelated"))
+        owner = sorted(job["id"] for job in jobs if "Join__" in job["name"])
+        self.assertEqual((len(boundary), len(owner)), (13, 3))
+        receipt, calls, batches = test_slurm_identity.recorded_cleanup(
+            self, self.environment, "Pair/Join", "--delete", backend="local")
+        self.assertIn(f"Output {self.diagnostics}: Removed", receipt)
+        # Preview, output intent, detachment, then the three work checks.
+        self.assertEqual(calls, ["squeue", "sacct"] * 6)
+        self.assertEqual(batches, [boundary] * 3 + [owner] * 3)
+
     def test_only_left_is_cleaned_after_both_readers_settle_even_with_a_late_job(self):
         source = self.library.read_text().split("    inner = task.task(")[0]
         self.library.write_text(source + f'''
@@ -913,6 +935,7 @@ gwf.task(Left(pair.outputs["report"]), alias="Outside")
                                                                'source=inner.outputs["value"]'))
         self.assertIn("Submitted 2 jobs", self.cli("run", "Pair", env=env))
         self.settle()
+        (self.work / ".gwf/slurm-backend-tracked.json").unlink()
         before = self.snapshot()
         overrides = self.work / "slurm-observations.json"
         for scenario, diagnostic in (
@@ -932,7 +955,15 @@ gwf.task(Left(pair.outputs["report"]), alias="Outside")
         inactive = self.cli("clean", "Pair/Join", env=env)
         self.assertIn(f"Output {self.summary}: Eligible — internal to Pair", inactive)
         overrides.write_text(json.dumps({"squeue": {previous["id"]: {"state": "PENDING"}}}))
-        deleted = self.cli("clean", "Pair/Join", "--delete", env=env)
+        deleted, calls, batches = test_slurm_identity.recorded_cleanup(
+            self, env, "Pair/Join", "--delete", backend="local")
+        self.assertEqual(calls, ["squeue", "sacct"] * 6)
+        self.assertIn(previous["id"], batches[0])
+        self.assertIn(current["id"], batches[0])
+        # Only diagnostics is detached. Its rechecks exclude the summary's reader.
+        outside = {job["id"] for job in self.submissions() if job["name"].startswith("Outside__")}
+        for batch in batches[1:]:
+            self.assertTrue(outside.isdisjoint(batch))
         self.assertIn(f"Output {self.summary}: Kept — active reader Outside", deleted)
         self.assertIn(f"Output {self.diagnostics}: Removed", deleted)
         self.assertFalse(self.diagnostics.exists())

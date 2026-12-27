@@ -44,6 +44,18 @@ from gwflow.inspection import observation_cache
 from gwflow.inspection.errors import InspectionBlocker
 
 _wait_scheduler_errors = ContextVar("gwflow_wait_scheduler_errors", default=None)
+_cleanup_attempts: ContextVar[tuple[tuple[dict, bool], ...] | None] = ContextVar("gwflow_cleanup_attempts", default=None)
+
+
+@contextmanager
+def cleanup_scheduler(ctx, attempts):
+    """Keep live activity and accounting within one cleanup decision."""
+    token = _cleanup_attempts.set(tuple(attempts))
+    try:
+        with observation_cache.planning_pass(), create_backend(ctx.backend, ctx.working_dir, ctx.config) as backend:
+            yield backend
+    finally:
+        _cleanup_attempts.reset(token)
 
 
 @contextmanager
@@ -273,11 +285,7 @@ def refresh_slurm_observations(store, attempt, observations, ctx, *, historical=
     return slurm.ops, slurm.ops.query_error
 
 
-def prepare_slurm_observations(store, attempt, intents, backend):
-    """Batch saved acknowledgements even when upstream tracking was lost."""
-    if not isinstance(getattr(backend, "ops", None), ManagedSlurmOps):
-        return
-    job_ids = []
+def _slurm_ids(store, attempt, intents, *, tracking=None):
     for intent in intents:
         if intent is None or intent["backend"] != {"name": "slurm"}:
             continue
@@ -286,9 +294,35 @@ def prepare_slurm_observations(store, attempt, intents, backend):
         except (WorkflowError, OSError):
             # The individual observation retains its own unreadable-record error.
             continue
-        if ack is not None:
-            job_ids.append(ack.get("job_id"))
-    backend.ops.prepare_observations(job_ids)
+        job_id = ack.get("job_id") if ack else None
+        if job_id is None and tracking is not None:
+            job_id = tracking.get_tracked_id(Target(intent["submission"], [], [], {}))
+        yield job_id
+
+
+def prepare_slurm_observations(store, attempt, intents, backend):
+    """Batch saved acknowledgements even when upstream tracking was lost."""
+    ops = getattr(backend, "ops", None)
+    if not isinstance(ops, ManagedSlurmOps):
+        return
+    attempts = _cleanup_attempts.get()
+    if attempts is not None and ops.queue is None and ops.query_error is None:
+        # Defer this until we encounter the admitting scheduler. Local-only
+        # cleanup needs neither Slurm access nor another pass over records.
+        ops.tracked_ids.clear()
+        job_ids = []
+        for selected, history in attempts:
+            try:
+                with store.records(selected).access():
+                    recorded = (recorded_intents(store, selected) if history else
+                                (read_intent(store, selected, job) for job in lifecycle_jobs(selected["executions"])))
+                    job_ids.extend(_slurm_ids(store, selected, recorded, tracking=backend))
+            except (WorkflowError, OSError):
+                # This is only prefetch. The attempt's own inspection rechecks
+                # the records and reports any missing or malformed evidence.
+                continue
+        ops.prepare_observations(job_ids, allow_missing_accounting=True)
+    ops.prepare_observations(_slurm_ids(store, attempt, intents))
 
 
 def _local_active_submissions(working_dir):
