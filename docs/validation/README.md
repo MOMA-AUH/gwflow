@@ -413,6 +413,15 @@ Run `python tests/benchmark_command_directories.py` against each installed
 version from the same test checkout for counts and separate uninstrumented
 times. The shared-host timings varied in both directions.
 
+The [cleanup ownership measurements](cleanup-ownership-636.json) count
+record lock opens and access marker creations. With 16 completed Tasks,
+each count fell from 240 to 192 for a full preview and from 104 to 94 for
+deleting one Task's work. For a single Task with three transfer operations
+after two Repairs, the counts fell from 17 to 14 for preview and from 97
+to 83 for deletion. Run `python tests/benchmark_cleanup_ownership.py`
+against each installed version from the same test checkout. Each case
+includes three separate uninstrumented timings on fresh workflows.
+
 ## Historical evidence index
 
 The [installed compatibility guide](compatibility/README.md) describes how

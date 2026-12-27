@@ -77,6 +77,15 @@ class CleanupObservation:
 
 def observe(store, attempt, backend, ctx, *, explicit=False):
     observation = CleanupObservation(attempt, "keep", "incomplete computation or results", explicit=explicit)
+    staging_checked = False
+
+    def inspect_staging():
+        try:
+            observation.directories.update(store.staging_directories(attempt))
+        except (WorkflowError, OSError) as error:
+            observation.paths_error = str(error)
+            return error
+
     try:
         store.validate_roots()
         if not explicit and store.recorded_current(attempt["task"])["attempt"] != attempt["attempt"]:
@@ -104,11 +113,16 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
             if not completed:
                 observation.reason = "Completion or retained results are invalid; keep work for retry or repair"
                 return observation
-        record = store.cleanup_record(attempt)
-        workspace = store.workspace(attempt)
-        identity = store.workspace_identity(attempt)
-        observation.directories[str(workspace)] = identity
-        observation.directories.update(store.staging_directories(attempt))
+        with store.records(attempt).access():
+            try:
+                record = store.cleanup_record(attempt)
+                observation.directories[str(store.workspace(attempt))] = store.workspace_identity(attempt)
+            finally:
+                # Even a refusal reports staging paths from this observation.
+                staging_checked = True
+                staging_error = inspect_staging()
+        if staging_error is not None:
+            raise staging_error
         for path, identity in observation.directories.items():
             if owned_files.exists(path) and not owned_files.same_directory(owned_files.identity(path), identity):
                 raise WorkflowError(f"Disposable directory ownership changed: {path}")
@@ -127,9 +141,6 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
     except (WorkflowError, BackendError, OSError) as error:
         observation.action, observation.reason = "blocked", str(error)
     finally:
-        if observation.action in ("keep", "blocked"):
-            try:
-                observation.directories.update(store.staging_directories(attempt))
-            except (WorkflowError, OSError) as error:
-                observation.paths_error = str(error)
+        if not staging_checked:
+            inspect_staging()
     return observation
