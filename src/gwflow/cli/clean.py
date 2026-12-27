@@ -39,7 +39,8 @@ def clean_work(ctx, selectors, delete, attempt_ids, plain):
             with (activity("Waiting for scheduler..."), observation_cache.planning_pass(),
                   create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config) as backend):
                 for index, attempt in enumerate(selected):
-                    observations[index] = cleanup_eligibility.observe(store, attempt, backend, ctx, explicit=bool(attempt_ids))
+                    observations[index] = cleanup_eligibility.observe(
+                        store, attempt, backend, ctx, explicit=bool(attempt_ids), inventory=inventory)
                 if not attempt_ids:
                     output_eligibility.preview(store, inventory, observations, backend, ctx)
             if delete and any(item.action == "blocked" for item in observations):

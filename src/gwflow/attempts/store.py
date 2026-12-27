@@ -428,7 +428,7 @@ class Store:
             raise WorkflowError("Missing or malformed input preparation baseline")
         return record
 
-    def recorded_tasks(self, *, names=None):
+    def recorded_task_names(self):
         if self.owner is None:
             return []
         root = self.root / "owners" / self.owner["owner"] / "tasks"
@@ -438,16 +438,28 @@ class Store:
             recorded_names = sorted(map(task_from_directory, os.listdir(directory)))
         if any(not valid_task_name(name) for name in recorded_names):
             raise WorkflowError("Malformed recorded Task name")
-        return [self.recorded_current(name) for name in recorded_names
+        return recorded_names
+
+    def recorded_tasks(self, *, names=None):
+        return [self.recorded_current(name) for name in self.recorded_task_names()
                 if (names is None or name in names) and not self.unselected_initialization(name)]
 
-    def recorded_attempts(self, *, names=None):
+    def recorded_attempts(self, *, names=None, current=None):
+        """Enumerate history, reusing current attempts supplied by this inspection."""
         result = []
-        for current in self.recorded_tasks(names=names):
-            for attempt_id in attempt_records.attempt_ids(self._task_dir(current["task"])):
+        recorded = current if current is not None else (a["task"] for a in self.recorded_tasks(names=names))
+        for name in recorded:
+            identifiers = attempt_records.attempt_ids(self._task_dir(name))
+            selected = current[name] if current is not None else None
+            if selected is not None and selected["attempt"] not in identifiers:
+                raise WorkflowError(f"Missing selected attempt in recorded history for Task {name!r}")
+            for attempt_id in identifiers:
                 if not valid_identifier(attempt_id):
                     raise WorkflowError("Malformed recorded Task attempt")
-                attempt = self.read({"task": current["task"], "attempt": attempt_id}, "attempt.json", "attempt")
+                if selected is not None and attempt_id == selected["attempt"]:
+                    result.append(selected)
+                    continue
+                attempt = self.read({"task": name, "attempt": attempt_id}, "attempt.json", "attempt")
                 if attempt is None or not valid_attempt(attempt):
                     raise WorkflowError("Missing or malformed recorded Task attempt")
                 result.append(attempt)

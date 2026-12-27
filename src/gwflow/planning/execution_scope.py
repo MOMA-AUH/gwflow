@@ -83,7 +83,7 @@ def _validate_log_filenames(working_dir, workflow, scope):
                                     f"(filesystem limit {limit} bytes). Use a shorter " + " or ".join(names) + ".")
 
 
-def validated_declarations(workflow, store):
+def validated_declarations(workflow, store, *, attempts=None):
     if workflow.targets.keys() != workflow._job_owners.keys():
         raise WorkflowError("Every computation target in gwflow.Workflow must belong to a registered Task")
     declared = workflow_declarations(workflow, store)
@@ -96,7 +96,7 @@ def validated_declarations(workflow, store):
                  for alias in external_files.external_paths(structure)}
         for path in sorted(paths):
             external_files.validate_location(path, Path(os.path.realpath(path)), store.locations)
-        store.validate_result_ownership(workflow._result_dirs)
+        store.validate_result_ownership(workflow._result_dirs, attempts=attempts)
     return declared, order
 
 

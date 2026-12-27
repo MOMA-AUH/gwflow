@@ -15,6 +15,12 @@ from support import TASK_FACTORY, FIXTURES, LocalBackendTestCase
 import test_fresh
 
 
+def path_operations(report, operation, suffix):
+    """Count matching filesystem operations across all installed CLI phases."""
+    return sum(n for phase in report["paths"].values() for path, n in phase.items()
+               if path.startswith(operation + ":") and path.endswith(suffix))
+
+
 class PlanningObservationTests(LocalBackendTestCase):
     configure_workflow = test_fresh.FreshAttemptTests.configure_workflow
 

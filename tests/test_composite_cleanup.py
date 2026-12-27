@@ -15,11 +15,13 @@ from gwflow.storage import owned_files
 import test_cleanup
 import test_exposed_outputs
 import test_managed_recovery
+import test_planning_io
 import test_slurm_identity
 from support import FIXTURES, LocalBackendTestCase
 
 
 class CompositeCleanupTests(LocalBackendTestCase):
+    probe = test_planning_io.PlanningObservationTests.probe
     snapshot = test_cleanup.CompletedWorkCleanupTests.snapshot
     slurm_environment = test_managed_recovery.ManagedCoordinationTests.slurm_environment
     submissions = test_slurm_identity.SlurmIdentityTests.submissions
@@ -42,6 +44,25 @@ gwf.task(Pair("input.txt"))
         self.right = self.results / "Right/value.txt"
         self.summary = self.results / "Join/summary.txt"
         self.diagnostics = self.results / "Join/diagnostics.txt"
+
+    def test_explicit_cleanup_checks_composite_ownership_from_one_inventory(self):
+        self.run_complete()
+        attempts = self.task_attempts()
+        selection = ("clean", "--attempt", attempts["Pair/Right"])
+        preview, report = self.probe(*selection)
+        self.assertIn("1 eligible", preview)
+        self.assertNotIn("Output ", preview)
+        self.assertEqual(test_planning_io.path_operations(report, "read", "/current.json"), len(attempts))
+
+        self.workflow.write_text("""
+from gwflow import Workflow
+from library import Inner
+gwf = Workflow()
+gwf.task(Inner("input.txt"), result_dir="Pair/Right")
+""")
+        before = self.snapshot()
+        self.assertIn("ownership conflict", self.cli(*selection, "--delete", success=False))
+        self.assertEqual(self.snapshot(), before)
 
     def test_pair_preview_identifies_each_owned_file_without_changing_work_or_results(self):
         self.run_complete()
@@ -858,6 +879,9 @@ for key in ("A", "B"):
         self.cli("run", "Pair")
         self.settle()
         self.cli("wait", "Pair", "--timeout", "10")
+        preview, report = self.probe("clean", "Pair/Inner")
+        self.assertIn(f"Output {self.left}: Kept — unfinished reader Pair/Sibling", preview)
+        self.assertEqual(test_planning_io.path_operations(report, "read", "/Pair+Sibling/current.json"), 1)
         receipt = self.cli("clean", "Pair/Inner", "--delete")
         self.assertIn(f"Output {self.left}: Kept — unfinished reader Pair/Sibling", receipt)
         self.assertEqual(self.left.read_text(), "hello\n")
