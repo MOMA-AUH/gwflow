@@ -161,6 +161,18 @@ if options.get("gate_before_compaction"):
 
     Store.compact = gated_compact
 
+if mode := options.get("busy_remove"):
+    original_remove = os.remove
+
+    def busy_remove(name, **kwargs):
+        trace = work / f"busy-{mode}"
+        if str(name).startswith(f".record-access-{mode}-") and (options.get("persistent") or not trace.exists()):
+            trace.touch()
+            raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), name)
+        return original_remove(name, **kwargs)
+
+    os.remove = busy_remove
+
 if options.get("gate_before_preparation"):
     gate("preparation")
 if "execution_path" in options:

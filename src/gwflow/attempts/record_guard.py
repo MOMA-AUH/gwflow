@@ -6,6 +6,7 @@ each other, both withdraw and retry with jitter. A fresh name on every
 try makes concurrent cleanup of a dead participant safe for successors.
 """
 
+import errno
 import os
 import random
 import re
@@ -22,6 +23,7 @@ from gwf.exceptions import WorkflowError
 _PREFIX = ".record-access-"
 _MARKER = re.compile(r"\.record-access-[rw]-[0-9a-f]{32}")
 _SUBMISSION = re.compile(r"[a-zA-Z_][a-zA-Z0-9._]*__[0-9a-f]{32}__[0-9a-f]{32}")
+_OWNER = re.compile(r"[^/]+/[^/]+/[1-9][0-9]{0,8}" + rf"(?:/[1-9][0-9]*/{_SUBMISSION.pattern})?")
 _WAIT = 60
 
 
@@ -43,9 +45,7 @@ def _owner():
 
 
 def _inactive(owner, *, check_scheduler):
-    host, boot, pid, *slurm = owner.split("/")
-    if not host or not boot or not re.fullmatch(r"[1-9][0-9]{0,8}", pid) or len(slurm) not in (0, 2):
-        raise WorkflowError("Malformed attempt record access owner")
+    _, boot, pid, *slurm = owner.split("/")
     if boot == _boot():
         try:
             os.kill(int(pid), 0)
@@ -59,8 +59,6 @@ def _inactive(owner, *, check_scheduler):
         from gwflow.backends.slurm_observations import SlurmIdentityUnresolved
 
         job, submission = slurm
-        if not _SUBMISSION.fullmatch(submission):
-            return False
         try:
             status = ManagedSlurmOps(os.getcwd()).observe_submission(job, submission=submission)
         except (BackendError, SlurmIdentityUnresolved, OSError):
@@ -73,6 +71,22 @@ def reserved(name):
     return name.startswith(_PREFIX)
 
 
+def _retry_busy(operation, name, attempt):
+    # Retry only the individual marker operation, never the record session.
+    delays = iter((0.002, 0.004, 0.008, 0.016, 0.032))
+    while True:
+        try:
+            return attempt()
+        except OSError as error:
+            if error.errno != errno.EBUSY:
+                raise
+            delay = next(delays, None)
+            if delay is None:
+                raise WorkflowError(f"Cannot {operation} attempt record access marker {name}: {error}. "
+                                    "Retry after contention clears.") from error
+            time.sleep(delay)
+
+
 class _Marker(NamedTuple):
     name: str
     owner: str
@@ -80,15 +94,36 @@ class _Marker(NamedTuple):
 
     def verify(self, directory):
         if _inspect(directory, self.name) != self:
-            raise WorkflowError("Attempt record access marker changed")
+            raise WorkflowError(f"Attempt record access marker changed: {self.name}")
 
     def remove(self, directory):
-        self.verify(directory)
-        os.remove(self.name, dir_fd=directory)
+        def remove_verified():
+            self.verify(directory)
+            os.remove(self.name, dir_fd=directory)
+
+        _retry_busy("remove", self.name, remove_verified)
 
 
 def _inspect(directory, name):
     """Never follow a marker. Refuse unrelated entries in the reserved namespace."""
+    inode = None
+
+    def inspect():
+        nonlocal inode
+        info = _marker_stat(directory, name)
+        # Keep the first observation if reading the symlink target was busy.
+        if inode is not None and inode != info.st_ino:
+            raise WorkflowError(f"Attempt record access marker changed: {name}")
+        inode = info.st_ino
+        owner = os.readlink(name, dir_fd=directory)
+        if not _OWNER.fullmatch(owner):
+            raise WorkflowError(f"Malformed attempt record access owner: {name}")
+        return _Marker(name, owner, inode)
+
+    return _retry_busy("inspect", name, inspect)
+
+
+def _marker_stat(directory, name):
     info = os.stat(name, dir_fd=directory, follow_symlinks=False)
     # A concurrent unlink can finish after lookup but before stat reads
     # the link count. The announcing process will never reuse this name.
@@ -97,7 +132,7 @@ def _inspect(directory, name):
     if (not _MARKER.fullmatch(name) or not stat.S_ISLNK(info.st_mode)
             or info.st_uid != os.getuid() or info.st_nlink != 1):
         raise WorkflowError(f"Unsafe attempt record access marker: {name}")
-    return _Marker(name, os.readlink(name, dir_fd=directory), info.st_ino)
+    return info
 
 
 def transient(directory, name):
@@ -137,17 +172,27 @@ def guard(directory, root, *, write):
         name = _PREFIX + ("w-" if write else "r-") + uuid4().hex
         # A symlink publishes the entire owner atomically. Its target is
         # diagnostic data, never resolved as a path.
-        os.symlink(owner, name, dir_fd=directory)
+        # Repeat exclusive creation at the same name. An ambiguous success
+        # must fail closed on EEXIST, even if the target matches this process.
+        try:
+            _retry_busy("create", name, lambda: os.symlink(owner, name, dir_fd=directory))
+        except FileExistsError as error:
+            raise WorkflowError(f"Attempt record access marker already exists: {root / name}. "
+                                "Confirm owner inactivity before recovery.") from error
         marker = _inspect(directory, name)
         if marker.owner != owner:
-            raise WorkflowError("Attempt record access marker changed")
+            raise WorkflowError(f"Attempt record access marker changed: {root / name}")
         try:
             peer = _conflict(directory, name, write)
             if peer is None:
                 yield marker
                 return
         finally:
-            marker.remove(directory)
+            try:
+                marker.remove(directory)
+            except FileNotFoundError as error:
+                raise WorkflowError(f"Attempt record access marker disappeared: {root / name}. "
+                                    "Check for concurrent changes before retrying.") from error
 
         # Withdraw before waiting or checking a remote job. Time alone
         # cannot establish inactivity, even for an apparently stuck writer.

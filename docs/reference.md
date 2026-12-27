@@ -2377,6 +2377,17 @@ Readers can share access. A writer needs exclusive access for the entire
 record update, compaction or restoration. Conflicting participants withdraw
 and retry. The marker is removed before computation or a scheduler wait.
 
+If a marker operation reports “device or resource busy” (`EBUSY`), gwflow
+allows up to five retries with delays of 2, 4, 8, 16 and 32 milliseconds.
+Creation repeats exclusively at the same name. An existing entry leaves
+ownership uncertain and stops access. Inspection checks the symlink without
+following it and preserves the first observed inode across retries. Each
+removal attempt verifies the marker's identity and owner again. A missing
+marker during the holder's own withdrawal is an error. These retries never
+repeat computation or a record update. If contention persists, retry the
+workflow after it clears. A marker left behind follows the same recovery
+rules as an interrupted session.
+
 The marker carries no Task evidence. In individual storage, the writer
 advances the revision before publishing a record. An interruption can
 leave an unused revision. In compacted storage, one atomic replacement

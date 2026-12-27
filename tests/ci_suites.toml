@@ -88,6 +88,7 @@ storage = [
     "test_managed_recovery",
     "test_record_compaction",
     "test_record_compaction_integration",
+    "test_record_contention",
     "test_record_restoration",
     "test_recovery",
     "test_repair",
