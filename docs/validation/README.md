@@ -396,7 +396,7 @@ commands and a local worker.
 The [submission directory measurements](submission-directories-624.json)
 compare fresh submissions and retries of one or four Tasks at two path
 depths. With four Tasks and 20 extra path components, frontend directory
-opens fell from 29,255 to 2,557 on the fresh run and from 15,120 to 1,808 on
+opens fell from 29,255 to 2,601 on the fresh run and from 15,120 to 1,792 on
 retry. The counts include direct Linux `openat2` calls, each of which still
 resolves a path in the kernel. Run `python tests/benchmark_submission_directories.py`
 against an installed version for operation counts, descriptor peaks and separate
