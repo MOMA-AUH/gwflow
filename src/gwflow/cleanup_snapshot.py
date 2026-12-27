@@ -20,7 +20,9 @@ def capture(ctx, destination):
     # declarations here, without acquiring images, locks for submission or jobs.
     workflow = load_workflow(ctx, cache_parent=destination.parent)
     store = Store.for_workflow(workflow)
-    declared, _ = validated_declarations(workflow, store)
+    # The guarded frontend already checked recorded ownership. It requires
+    # these fresh destinations to match that validated set exactly.
+    declared, _ = validated_declarations(workflow, store, attempts=())
     destination.write_text(json.dumps({
         "owner": store.owner,
         "destinations": workflow._result_dirs,

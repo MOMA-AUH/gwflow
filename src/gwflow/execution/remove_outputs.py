@@ -7,29 +7,7 @@ from uuid import uuid4
 from gwf.exceptions import WorkflowError
 
 from gwflow.attempts import output_cleanup
-from gwflow.attempts.validation import definition_fingerprint
-from gwflow.execution import output_eligibility
-from gwflow.execution.cleanup_eligibility import CleanupInventory, CleanupObservation
 from gwflow.storage import owned_files
-from gwflow.supervision.inspection_client import InspectionProcess
-
-
-def _check_declarations(ctx, workflow, store, inventory):
-    """Mappings may depend on imported modules or external configuration."""
-    inspection = InspectionProcess((ctx.inspection_options(), ()), module="gwflow.cleanup_snapshot",
-                                   command="clean-snapshot")
-    try:
-        inspection.process.wait()
-        snapshot, failure, _ = inspection.outcome()
-        if failure:
-            raise WorkflowError(f"Cannot recheck cleanup declarations: {failure}")
-        definitions = {name: definition_fingerprint(task.structure, task.commands, True)
-                       for name, task in inventory.tasks.items()}
-        if (snapshot["owner"] != store.owner or snapshot["destinations"] != workflow._result_dirs
-                or snapshot["definitions"] != definitions):
-            raise WorkflowError("Workflow declarations changed during cleanup, repeat the preview")
-    finally:
-        inspection.close()
 
 
 def _check_parent(parent, path, expected):
@@ -136,8 +114,9 @@ def _finish(parent, path, entry, remove_file, cleanup):
             _remove_empty_directory(parent, staged.parent, target)
 
 
-def remove(store, workflow, attempt, output, ctx):
+def remove(store, checks, attempt, output, ctx, verify_guard):
     output.action, output.reason = "uncertain", "removal interrupted, repeat --delete after checking the error"
+    verify_guard()
     path = output.path
     relative = str(path.relative_to(store.result_dir(attempt)))
     records = store.records(attempt)
@@ -150,15 +129,10 @@ def remove(store, workflow, attempt, output, ctx):
                                                 "token": uuid4().hex})
 
     def recheck():
-        # Either publication may have blocked. Re-read the selected installation,
-        # bindings and admitting schedulers without the preview's caches.
-        inventory = CleanupInventory.for_workflow(workflow, store)
-        checked = CleanupObservation(attempt, "keep", "")
-        output_eligibility.preview(store, inventory, [checked], ctx, target=path)
-        # A scheduler query can block while the author changes a public mapping.
-        _check_declarations(ctx, workflow, store, inventory)
+        decision = checks.recheck(store, attempt, path, ctx)
         cleanup.verify()
-        return next(item for item in checked.outputs if item.path == path)
+        verify_guard()
+        return decision
 
     cleanup.publish()
     decision = recheck()

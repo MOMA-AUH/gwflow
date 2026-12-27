@@ -446,6 +446,19 @@ workers. Three separate uninstrumented timings per case included command
 startup on a shared host. Median deletion times increased in these runs.
 The measurements establish a reduction in requested IDs.
 
+The [Internal Retained output measurements](cleanup-outputs-639.json)
+vary eligible files and unrelated Tasks independently. Each Task has
+one superseded attempt. With five unrelated Tasks, deleting three files
+and five workspaces in Pair reduced frontend inventory visits from 70
+to 10 and superseded attempt state reads from 75 to 15. All six fresh
+declaration processes still ran. Their combined Task selection reads
+fell from 60 to zero. The frontend checks each file's current Completion,
+installation and reader evidence after intent and again after detachment.
+Run `python tests/benchmark_cleanup_outputs.py` from the same test checkout
+against each installed version. All four median command times increased
+across three separate uninstrumented runs per case. The three-file case
+with five unrelated Tasks took 2.658 seconds, up from 2.588 seconds.
+
 ## Historical evidence index
 
 The [installed compatibility guide](compatibility/README.md) describes how

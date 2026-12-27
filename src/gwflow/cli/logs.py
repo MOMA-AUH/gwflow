@@ -38,7 +38,7 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
     with diagnostics_on_stderr() if no_pager else nullcontext():
         workflow = load_workflow(ctx)
     try:
-        with guarded_store(ctx, workflow) as store:
+        with guarded_store(ctx, workflow) as (store, _):
             scheduler_dir = store.recorded_scheduler_directory(default=ctx.working_dir)
             index = LogIndex(store, workflow, scheduler_dir)
             if len(selectors) != 1 or selectors[0] not in index.jobs or selectors[0] in index.tasks:
