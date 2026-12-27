@@ -1,0 +1,144 @@
+{
+  "date": "2026-12-27",
+  "issue": "https://github.com/MOMA-AUH/gwflow/issues/636",
+  "baseline_source": "c084315f2261c15c8bacdd344d27ac7dce442bbe",
+  "candidate_source": "b27e196ac9d0b4069b3bbec42f6e6f92924252d7",
+  "commands": [
+    "python -m pip install --quiet --no-build-isolation --no-deps . tests/fixtures/packaged_tasks/packages/summary-task tests/fixtures/packaged_tasks/packages/report-task",
+    "python -m pip check",
+    "python -m compileall -q src tests example",
+    "python tests/benchmark_cleanup_ownership.py"
+  ],
+  "scope": [
+    "Run the candidate harness against each source installation in a separate Linux environment. Local workers completed 16 independent Tasks with one computation target each in the first workflow. In the second, a single Task completed once and underwent two Repairs on the same Task attempt after loss of its Retained output. This produced three transfer operations.",
+    "Each command key gives the arguments to gwflow in execution order. Each workflow used a full cleanup preview followed by deletion of task0. The benchmark checked every removal receipt, public result and Reuse without resubmission. Setup, worker activity and subsequent verification were outside the measurements.",
+    "Counts cover all frontend phases of the installed command. Lock opens count attempted os.open calls for records.lock. Access marker creations count attempted os.symlink calls for .record-access- names. The compacted cases ran without injected faults. Individual record tests separately inspect which files share each marker.",
+    "Seconds are three uninstrumented command times on separate fresh workflows per case on the same shared host with other tests running. The tests impose no timing thresholds. These local measurements do not measure live cluster or shared filesystem performance."
+  ],
+  "baseline": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.2",
+    "sha256": {
+      "gwflow.attempts.records": "92dbf3a47e7c561df973d18a11851650e11855a6f06dd2c8795d28a591869f04",
+      "gwflow.attempts.store": "2dc680edc24de04ae20ae566eacc18ceaaaf8413b32a3c644c9857274ddb5f54",
+      "gwflow.execution.cleanup_eligibility": "00084fd0df6f78653429cb9767900a289b081a560ff42be514d8c7b1a8f25d88",
+      "gwflow.execution.work_cleanup": "df067d897f0a9d5ee6d13fcad0d41a9744214b644428e14caf6c958f5e0b91f5"
+    },
+    "runs": [
+      {
+        "tasks": 16,
+        "task0_transfers": 1,
+        "commands": {
+          "clean": {
+            "lock_opens": 240,
+            "marker_creations": 240,
+            "seconds": [
+              0.3299733759999981,
+              0.34163579199997685,
+              0.33676350000001776
+            ]
+          },
+          "clean task0 --delete": {
+            "lock_opens": 104,
+            "marker_creations": 104,
+            "seconds": [
+              0.2883547090000036,
+              0.29862825099996826,
+              0.30496691600001213
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 1,
+        "task0_transfers": 3,
+        "commands": {
+          "clean": {
+            "lock_opens": 17,
+            "marker_creations": 17,
+            "seconds": [
+              0.23230462500004023,
+              0.2538240000000087,
+              0.2369310839999912
+            ]
+          },
+          "clean task0 --delete": {
+            "lock_opens": 97,
+            "marker_creations": 97,
+            "seconds": [
+              0.2955949999999916,
+              0.38223791699999765,
+              0.31362658399996235
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "candidate": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.2",
+    "sha256": {
+      "gwflow.attempts.records": "92dbf3a47e7c561df973d18a11851650e11855a6f06dd2c8795d28a591869f04",
+      "gwflow.attempts.store": "2dc680edc24de04ae20ae566eacc18ceaaaf8413b32a3c644c9857274ddb5f54",
+      "gwflow.execution.cleanup_eligibility": "d79279a33d509592cc0edccc6efd07cb87fdb1ce7a03b6e60500a9f2e67b7bcd",
+      "gwflow.execution.work_cleanup": "df067d897f0a9d5ee6d13fcad0d41a9744214b644428e14caf6c958f5e0b91f5"
+    },
+    "runs": [
+      {
+        "tasks": 16,
+        "task0_transfers": 1,
+        "commands": {
+          "clean": {
+            "lock_opens": 192,
+            "marker_creations": 192,
+            "seconds": [
+              0.324923124999998,
+              0.3288852499999848,
+              0.32034137499999815
+            ]
+          },
+          "clean task0 --delete": {
+            "lock_opens": 94,
+            "marker_creations": 94,
+            "seconds": [
+              0.28606337499996926,
+              0.36498608300001933,
+              0.2957327500000133
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 1,
+        "task0_transfers": 3,
+        "commands": {
+          "clean": {
+            "lock_opens": 14,
+            "marker_creations": 14,
+            "seconds": [
+              0.23189066599996977,
+              0.23360420799997428,
+              0.2389272089999963
+            ]
+          },
+          "clean task0 --delete": {
+            "lock_opens": 83,
+            "marker_creations": 83,
+            "seconds": [
+              0.288575083000012,
+              0.289385832999983,
+              0.34558095800002775
+            ]
+          }
+        }
+      }
+    ]
+  }
+}
