@@ -459,6 +459,18 @@ against each installed version. All four median command times increased
 across three separate uninstrumented runs per case. The three-file case
 with five unrelated Tasks took 2.658 seconds, up from 2.588 seconds.
 
+The [log inventory measurements](log-inventory-640.json) cover one and 16
+completed Tasks, up to two previous attempts and up to two retries per Task.
+With 16 Tasks and one attempt each, `logs task0` and an individual stream
+visited 16 Tasks each, down from 32. Record lock opens fell from 68 to 36
+for the index and from 65 to 33 for the stream. For `logs task0 --history`,
+visits fell from 48 to 16 and lock opens from 104 to 39.
+Its median elapsed time fell from 0.269 to 0.233 seconds on this host.
+Run `python tests/benchmark_log_inventory.py` from the same test checkout
+against each installed version. The probe counts frontend record reads,
+directory listings and record lock opens. Each command also runs three
+times without instrumentation.
+
 ## Historical evidence index
 
 The [installed compatibility guide](compatibility/README.md) describes how
