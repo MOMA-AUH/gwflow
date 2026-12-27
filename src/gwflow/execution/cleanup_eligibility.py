@@ -20,17 +20,24 @@ class CleanupInventory:
     """Keep the full recorded history available when inspecting a selected subtree."""
 
     tasks: dict[str, TaskObservation]
+    current: dict[str, dict]
     history: dict[tuple[str, str], dict]
 
     @classmethod
     def for_workflow(cls, workflow, store):
-        declared, _ = validated_declarations(workflow, store)
-        tasks = {}
-        for name, (structure, commands) in declared.items():
-            attempt = store.current(name, workflow._result_dirs.get(name))
-            tasks[name] = TaskObservation(name, "recorded", "", structure, commands, attempt)
-        history = {(a["task"], a["attempt"]): a for a in store.recorded_attempts()}
-        return cls(tasks, history)
+        current = {}
+        for name in sorted(set(store.recorded_task_names()) | workflow._tasks.keys()):
+            if name in workflow._tasks:
+                attempt = store.current(name, workflow._result_dirs.get(name))
+                if attempt is not None:
+                    current[name] = attempt
+            elif not store.unselected_initialization(name):
+                current[name] = store.recorded_current(name)
+        declared, _ = validated_declarations(workflow, store, attempts=current.values())
+        tasks = {name: TaskObservation(name, "recorded", "", structure, commands, current.get(name))
+                 for name, (structure, commands) in declared.items()}
+        history = {(a["task"], a["attempt"]): a for a in store.recorded_attempts(current=current)}
+        return cls(tasks, current, history)
 
     def select(self, selectors, attempt_ids):
         if attempt_ids:
@@ -75,7 +82,7 @@ class CleanupObservation:
         return self.action
 
 
-def observe(store, attempt, backend, ctx, *, explicit=False):
+def observe(store, attempt, backend, ctx, *, explicit=False, inventory=None):
     observation = CleanupObservation(attempt, "keep", "incomplete computation or results", explicit=explicit)
     staging_checked = False
 
@@ -88,9 +95,12 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
 
     try:
         store.validate_roots()
-        if not explicit and store.recorded_current(attempt["task"])["attempt"] != attempt["attempt"]:
-            observation.reason = "superseded attempt; default cleanup keeps older work"
-            return observation
+        if not explicit:
+            name = attempt["task"]
+            current = inventory.current[name] if inventory is not None else store.recorded_current(name)
+            if current["attempt"] != attempt["attempt"]:
+                observation.reason = "superseded attempt; default cleanup keeps older work"
+                return observation
         connection = (nullcontext(backend) if backend is not None
                       else create_backend(ctx.backend, ctx.working_dir, ctx.config))
         with connection as scheduler:
@@ -113,8 +123,14 @@ def observe(store, attempt, backend, ctx, *, explicit=False):
             if not completed:
                 observation.reason = "Completion or retained results are invalid; keep work for retry or repair"
                 return observation
-        with store.records(attempt).access():
+        if inventory is None and owned_files.read_json(store.owner_path) != store.owner:
+            raise WorkflowError("Managed ownership evidence changed during cleanup")
+        with store.records(attempt).access(verify_attempt_files=inventory is None):
             try:
+                # The scheduler can block. Before deletion verify the exact
+                # attempt again, including an explicitly selected older one.
+                if inventory is None and store.read(attempt, "attempt.json", "attempt") != attempt:
+                    raise WorkflowError("Task attempt changed during cleanup")
                 record = store.cleanup_record(attempt)
                 observation.directories[str(store.workspace(attempt))] = store.workspace_identity(attempt)
             finally:

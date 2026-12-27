@@ -87,7 +87,7 @@ def preview(store, inventory, observations, backend, ctx):
             # An omitted reader can still be retried. A superseded attempt
             # cannot, but its earlier submissions still require inactivity.
             finished = True
-            if role == "reader" and store.recorded_current(key[0]) == attempt:
+            if role == "reader" and inventory.current[key[0]] == attempt:
                 current = observe_for_plan(store, attempt, backend, ctx, for_submission=True)
                 finished = current["gwflow_complete"].state == "complete" and store.compaction_succeeded(attempt)
             jobs = activity_checks.activity(store, attempt, backend, ctx)

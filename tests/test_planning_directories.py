@@ -1,5 +1,6 @@
 """Scoped managed reads through installed CLI and real filesystem faults."""
 
+import json
 import os
 import shlex
 import shutil
@@ -352,6 +353,88 @@ class ShallowCommandDirectoryTests(CommandDirectoryTests):
     filter_error = "ENOSYS"
 
 
+class CleanupInventoryTests(SubmissionFixture):
+    tasks = 3
+    scenario = test_planning_io.PlanningObservationTests.scenario
+
+    def configure_workflow(self):
+        self.write_workflow("printf done > value")
+
+    def measure(self, *, previous, instrument):
+        measurements = {}
+        for selectors in (("task0",), ()):
+            command = ("clean", *selectors)
+            if instrument:
+                output, report = self.probe(*command)
+                counts = {
+                    "selection_reads": test_planning_io.path_operations(report, "read", "/current.json"),
+                    "state_reads": test_planning_io.path_operations(report, "read", "/record-state.json"),
+                    "lock_opens": test_planning_io.path_operations(report, "file_opens", "/records.lock"),
+                }
+            else:
+                output, counts = self.measure_command(*command, instrument=False)
+            selected = 1 if selectors else self.tasks
+            self.assertIn(f"Cleanup preview — {selected} eligible", output)
+            self.assertEqual(output.count("superseded attempt"), previous * selected)
+            measurements[" ".join(command)] = counts
+        return measurements
+
+    def test_preview_reads_each_selection_once_including_previous_attempts(self):
+        for previous in (0, 1):
+            self.run_complete("--force")
+            for command, counts in self.measure(previous=previous, instrument=True).items():
+                with self.subTest(command=command, previous=previous, counts=counts):
+                    selected = 1 if command == "clean task0" else self.tasks
+                    # Inventory opens each attempt once. Then current work
+                    # gets full eligibility checks and older work lists staging.
+                    attempts = self.tasks * (1 + previous)
+                    self.assertEqual(counts["selection_reads"], self.tasks)
+                    self.assertGreaterEqual(counts["state_reads"], attempts)
+                    self.assertLessEqual(counts["state_reads"], attempts + (1 + previous) * selected)
+                    self.assertGreaterEqual(counts["lock_opens"], attempts)
+                    self.assertLessEqual(counts["lock_opens"], attempts + (8 + previous) * selected)
+
+    def test_changed_attempt_with_same_id_after_cleanup_intent_protects_work(self):
+        self.run_complete()
+        attempts = self.task_attempts()
+        for task, selectors in (("task0", ["task0"]), ("task1", ["--attempt", attempts["task1"]])):
+            with self.subTest(task=task):
+                restore_individual(self.work, task)
+                record = record_path(self.work, task, "attempt.json")
+                original = read_record(record)
+                changed = {**original, "result_dir": "replacement"}
+                refused, = self.scenario([["clean", "--delete", *selectors]], [
+                    {"pass": 0, "after": "published:cleanup.json", "write": {str(record): changed}},
+                ])
+                write_record(record, original)
+                self.assertNotEqual(refused["exit_code"], 0, refused["output"])
+                self.assertIn("attempt changed", refused["output"])
+                self.assertTrue((self.work / "work" / task / attempts[task]).exists())
+
+    def test_removing_ownership_after_work_selection_refuses_deletion(self):
+        self.run_complete("task0")
+        restore_individual(self.work, "task0")
+        refused, = self.scenario([["clean", "--delete", "task0"]], [
+            {"pass": 0, "after": "published:cleanup.json", "remove": [str(self.work / ".gwf/gwflow/owner.json")]},
+        ])
+        self.assertNotEqual(refused["exit_code"], 0, refused["output"])
+        self.assertIn("ownership evidence changed", refused["output"])
+        self.assertTrue(list((self.work / "work/task0").iterdir()))
+
+    def test_selection_replaced_after_intent_keeps_both_attempts(self):
+        self.run_complete("task0")
+        selection = next(self.work.glob(".gwf/gwflow/owners/*/tasks/task0/current.json"))
+        first = json.loads(selection.read_text())
+        self.run_complete("--force", "task0")
+        restore_individual(self.work, "task0")
+        kept, = self.scenario([["clean", "--delete", "task0"]], [
+            {"pass": 0, "after": "published:cleanup.json", "write": {str(selection): first}},
+        ])
+        self.assertEqual(kept["exit_code"], 0, kept["output"])
+        self.assertEqual(kept["output"].count("superseded attempt"), 2)
+        self.assertEqual(len(list((self.work / "work/task0").iterdir())), 2)
+
+
 class CleanupOwnershipTests(SubmissionFixture):
     scenario = test_planning_io.PlanningObservationTests.scenario
 
@@ -374,8 +457,7 @@ class CleanupOwnershipTests(SubmissionFixture):
             output, report = self.probe("clean", *args)
             paths = [item for phase in report["paths"].values() for item in phase.items()]
             return output, {
-                "lock_opens": sum(n for path, n in paths
-                                  if path.startswith("file_opens:") and path.endswith("/records.lock")),
+                "lock_opens": test_planning_io.path_operations(report, "file_opens", "/records.lock"),
                 "marker_creations": sum(n for path, n in paths
                                         if path.startswith("symlink:") and "/.record-access-" in path),
             }
