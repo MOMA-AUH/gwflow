@@ -1,0 +1,240 @@
+{
+  "date": "2026-12-27",
+  "issue": "https://github.com/MOMA-AUH/gwflow/issues/624",
+  "baseline_source": "4173e4af1f1fa848ab7b32bf91cc50c2164a2995",
+  "candidate_source": "50935df994c50087f40d8dbb3a472489ce366adb",
+  "commands": [
+    "python -m pip install --quiet --no-build-isolation --no-deps . tests/fixtures/packaged_tasks/packages/summary-task tests/fixtures/packaged_tasks/packages/report-task",
+    "python -m pip check",
+    "python -m compileall -q src tests example",
+    "python tests/benchmark_submission_directories.py",
+    "gwflow run --details"
+  ],
+  "scope": [
+    "The candidate harness ran against both installations in separate offline Linux containers. Each workflow had one or four independent Tasks at zero or twenty extra path components under a temporary directory. Fresh submission sent three jobs per Task to local workers. A controlled computation failure allowed retry to submit computation and Completion on the original attempt. Both versions verified the Retained output and a subsequent run with Reuse and zero submissions.",
+    "Counts cover the entire submission frontend, including planning. They exclude workers, the subsequent wait, inspection of attempt IDs and the run checking Reuse. Directory opens include attempted Python os.open calls with O_DIRECTORY and direct openat2 calls. The success and unavailable counts are subsets of the latter. Directory checks count successful no-follow os.stat calls returning directories. Ancestry stats are the subset checking cached directory components. Directory fstats separately count application descriptor observations, including fresh root identities. Peak descriptors count handles observed through os.open, openat2 and os.dup.",
+    "One openat2 call still resolves the path in the kernel. These measurements do not count kernel path components, filesystem requests or BeeGFS traffic. Timings are one separate uninstrumented command per case with concurrent workers on a shared host. They establish no latency threshold or live-cluster speedup."
+  ],
+  "baseline": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.1",
+    "sha256": {
+      "gwflow.attempts.records": "bab5ba169fdf505d2dd4cb859dca1fbeb2a1e6bee8ce2675b4d592a2691315d1",
+      "gwflow.attempts.store": "d684780a1775239d8fc6758057ad82c63a633ce5c9daee788627c6b105dad4b8",
+      "gwflow.execution.dispatch": "c2d13ad9378ac907195ee5101b0078affed9fb34fea849a3f7637df72e41f34f",
+      "gwflow.storage.owned_files": "2ea816e3fe88d34bfcb49ea67a7f9658c8e1224ef0784da0f04d3c441134e9c8"
+    },
+    "runs": [
+      {
+        "tasks": 1,
+        "extra_depth": 0,
+        "fresh": {
+          "directory_opens": 1844,
+          "directory_checks": 277,
+          "directory_fstats": 202,
+          "ancestry_stats": 126,
+          "openat2_success": 0,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 14,
+          "seconds": 0.25675558399996135
+        },
+        "retry": {
+          "directory_opens": 1058,
+          "directory_checks": 1586,
+          "directory_fstats": 432,
+          "ancestry_stats": 1210,
+          "openat2_success": 0,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 25,
+          "seconds": 0.2810777089999874
+        }
+      },
+      {
+        "tasks": 1,
+        "extra_depth": 20,
+        "fresh": {
+          "directory_opens": 7904,
+          "directory_checks": 617,
+          "directory_fstats": 302,
+          "ancestry_stats": 466,
+          "openat2_success": 0,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 34,
+          "seconds": 0.26555612499998915
+        },
+        "retry": {
+          "directory_opens": 3978,
+          "directory_checks": 3966,
+          "directory_fstats": 532,
+          "ancestry_stats": 3590,
+          "openat2_success": 0,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 45,
+          "seconds": 0.24643400000002202
+        }
+      },
+      {
+        "tasks": 4,
+        "extra_depth": 0,
+        "fresh": {
+          "directory_opens": 6935,
+          "directory_checks": 1042,
+          "directory_fstats": 787,
+          "ancestry_stats": 468,
+          "openat2_success": 0,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 14,
+          "seconds": 0.4035718339999903
+        },
+        "retry": {
+          "directory_opens": 4100,
+          "directory_checks": 7190,
+          "directory_fstats": 1809,
+          "ancestry_stats": 5707,
+          "openat2_success": 0,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 37,
+          "seconds": 0.3896810840000171
+        }
+      },
+      {
+        "tasks": 4,
+        "extra_depth": 20,
+        "fresh": {
+          "directory_opens": 29255,
+          "directory_checks": 2222,
+          "directory_fstats": 1127,
+          "ancestry_stats": 1648,
+          "openat2_success": 0,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 34,
+          "seconds": 0.45005620800009183
+        },
+        "retry": {
+          "directory_opens": 15120,
+          "directory_checks": 18210,
+          "directory_fstats": 2149,
+          "ancestry_stats": 16727,
+          "openat2_success": 0,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 57,
+          "seconds": 0.43491241700007777
+        }
+      }
+    ]
+  },
+  "candidate": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.1",
+    "sha256": {
+      "gwflow.attempts.records": "fd12c82276ba132963cb179489361a7ac38d29d2b175f06c17e12ed4d39ab312",
+      "gwflow.attempts.store": "c4d506f278b65fe35697a0db8111a088a8ce3a7f2f07e5baa02ac339b7aa9a7b",
+      "gwflow.execution.dispatch": "3acaca7007d8e49b09b5481c904b748af723acb07198189cd69018d11a5866cd",
+      "gwflow.storage.owned_files": "a94b30ccc392b9e0a6d46454f1882e5bb917318f98bc0c359151d4c4e7f408b5"
+    },
+    "runs": [
+      {
+        "tasks": 1,
+        "extra_depth": 0,
+        "fresh": {
+          "directory_opens": 491,
+          "directory_checks": 168,
+          "directory_fstats": 293,
+          "ancestry_stats": 110,
+          "openat2_success": 190,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 14,
+          "seconds": 0.25811687500004155
+        },
+        "retry": {
+          "directory_opens": 403,
+          "directory_checks": 867,
+          "directory_fstats": 527,
+          "ancestry_stats": 539,
+          "openat2_success": 125,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 25,
+          "seconds": 0.24269079200007582
+        }
+      },
+      {
+        "tasks": 1,
+        "extra_depth": 20,
+        "fresh": {
+          "directory_opens": 1111,
+          "directory_checks": 228,
+          "directory_fstats": 333,
+          "ancestry_stats": 170,
+          "openat2_success": 190,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 27,
+          "seconds": 0.26347079100003157
+        },
+        "retry": {
+          "directory_opens": 563,
+          "directory_checks": 1567,
+          "directory_fstats": 567,
+          "ancestry_stats": 1239,
+          "openat2_success": 125,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 45,
+          "seconds": 0.24583879200008596
+        }
+      },
+      {
+        "tasks": 4,
+        "extra_depth": 0,
+        "fresh": {
+          "directory_opens": 1577,
+          "directory_checks": 657,
+          "directory_fstats": 1148,
+          "ancestry_stats": 440,
+          "openat2_success": 745,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 14,
+          "seconds": 0.4084784159999799
+        },
+        "retry": {
+          "directory_opens": 1588,
+          "directory_checks": 3744,
+          "directory_fstats": 2291,
+          "ancestry_stats": 2441,
+          "openat2_success": 560,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 37,
+          "seconds": 0.3840725420000126
+        }
+      },
+      {
+        "tasks": 4,
+        "extra_depth": 20,
+        "fresh": {
+          "directory_opens": 2557,
+          "directory_checks": 897,
+          "directory_fstats": 1248,
+          "ancestry_stats": 680,
+          "openat2_success": 745,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 29,
+          "seconds": 0.42137254099998245
+        },
+        "retry": {
+          "directory_opens": 1808,
+          "directory_checks": 6364,
+          "directory_fstats": 2391,
+          "ancestry_stats": 5061,
+          "openat2_success": 560,
+          "openat2_unavailable": 0,
+          "peak_descriptors": 57,
+          "seconds": 0.40640187500002867
+        }
+      }
+    ]
+  }
+}
