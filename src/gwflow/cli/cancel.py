@@ -16,7 +16,7 @@ from gwflow.cli.workflow_loading import load_workflow
 from gwflow.display.activity import activity
 from gwflow.display.diagnostics import report_error
 from gwflow.inspection import observation_cache
-from gwflow.planning.selection import task_selection
+from gwflow.planning.selection import TaskMatches, task_selection
 from gwflow.reports.operation_receipts import OperationReceipts
 from gwflow.storage.submission_lock import submission_guard
 from gwflow.submissions import cancellation
@@ -75,10 +75,14 @@ def cancel(ctx, selectors, dry_run, details, plain):
     try:
         with submission_guard(ctx.working_dir, workflow.working_dir):
             store = Store.for_workflow(workflow)
-            attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
-            selected = task_selection(set(workflow._tasks) | set(attempts), selectors)
+            # An abandoned initialization alone cannot satisfy a selector.
+            # Filter recorded names first, then validate against actual Tasks.
+            recorded = TaskMatches(store.recorded_task_names(), selectors).selected
+            attempts = {name: store.recorded_current(name) for name in sorted(recorded)
+                        if not store.unselected_initialization(name)}
+            selected = task_selection(workflow._tasks.keys() | attempts.keys(), selectors)
             connection = (create_backend(ctx.backend, working_dir=ctx.working_dir, config=ctx.config)
-                          if selected & attempts.keys() else nullcontext())
+                          if attempts else nullcontext())
             outcomes_by_task: dict[str, list[CancellationOutcome]] = {}
             totals = {}
             interrupted = False

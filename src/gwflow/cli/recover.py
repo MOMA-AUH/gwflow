@@ -34,12 +34,12 @@ def recover(ctx, task):
     workflow = load_workflow(ctx)
     with submission_guard(ctx.working_dir, workflow.working_dir):
         store = Store.for_workflow(workflow)
-        attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
-        if task not in set(workflow._tasks) | set(attempts):
-            raise WorkflowError(f"Unknown Task {task!r}; recover requires one exact Task name")
-        attempt = attempts.get(task)
-        report = OperationReceipts(store, hints=command_hints())
+        selected = store.recorded_tasks(names={task})
         declared = task in workflow._tasks
+        if not selected and not declared:
+            raise WorkflowError(f"Unknown Task {task!r}; recover requires one exact Task name")
+        attempt = selected[0] if selected else None
+        report = OperationReceipts(store, hints=command_hints())
         if attempt is None:
             report.recovery(task, attempt, [], declared=declared)
             return
