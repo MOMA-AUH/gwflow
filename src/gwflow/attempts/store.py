@@ -445,8 +445,10 @@ class Store:
                 if (names is None or name in names) and not self.unselected_initialization(name)]
 
     def recorded_attempts(self, *, names=None, current=None):
+        return list(self.iter_recorded_attempts(names=names, current=current))
+
+    def iter_recorded_attempts(self, *, names=None, current=None):
         """Enumerate history, reusing current attempts supplied by this inspection."""
-        result = []
         recorded = current if current is not None else (a["task"] for a in self.recorded_tasks(names=names))
         for name in recorded:
             identifiers = attempt_records.attempt_ids(self._task_dir(name))
@@ -457,13 +459,12 @@ class Store:
                 if not valid_identifier(attempt_id):
                     raise WorkflowError("Malformed recorded Task attempt")
                 if selected is not None and attempt_id == selected["attempt"]:
-                    result.append(selected)
+                    yield selected
                     continue
                 attempt = self.read({"task": name, "attempt": attempt_id}, "attempt.json", "attempt")
                 if attempt is None or not valid_attempt(attempt):
                     raise WorkflowError("Missing or malformed recorded Task attempt")
-                result.append(attempt)
-        return result
+                yield attempt
 
     def validate_result_ownership(self, destinations, *, attempts=None):
         """Check a planning snapshot, or reread ownership at mutation boundaries."""

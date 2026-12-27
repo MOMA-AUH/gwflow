@@ -161,10 +161,11 @@ def observe(store, attempt, backend, name, *, check_admitting_local=False, allow
 
 
 @observation_cache.observation()
-def observe_submissions(store, attempt, backend, name, *, for_recovery=False):
+def observe_submissions(store, attempt, backend, name, *, for_recovery=False, intents=None):
     """Inspect all archived admissions, including superseded retry submissions."""
     observations = []
-    intents = recorded_intents(store, attempt)
+    if intents is None:
+        intents = recorded_intents(store, attempt)
     prepare_slurm_observations(store, attempt, intents, backend)
     for intent in intents:
         local = intent_local_name(attempt, intent)

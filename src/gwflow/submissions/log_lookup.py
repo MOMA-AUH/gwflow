@@ -3,6 +3,7 @@
 import os
 import shlex
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 
 import click
 from gwf.log_storage import get_log_paths
@@ -27,7 +28,7 @@ class _RecordedSubmission:
 class LogIndex:
     """Resolve all log selectors against one locked view of recorded attempts."""
 
-    def __init__(self, store, workflow, scheduler_dir):
+    def __init__(self, store, workflow, scheduler_dir, *, history_selectors=None):
         self.store = store
         self.scheduler_dir = scheduler_dir
         self.attempts = {attempt["task"]: attempt for attempt in store.recorded_tasks()}
@@ -35,11 +36,18 @@ class LogIndex:
         self.declared = workflow._job_owners
         self.recorded = {}
         self.submissions = {}
-        for attempt in store.recorded_attempts():
+        # All names participate in ambiguity checks, but only requested Task
+        # histories need the full attempts and intents for job observations.
+        self.history = {name: [] for name in self.attempts if history_selectors is not None
+                        and (not history_selectors or any(fnmatchcase(name, s) for s in history_selectors))}
+        for attempt in store.iter_recorded_attempts(current=self.attempts):
             owner = attempt["task"]
             for local in lifecycle_jobs(attempt["structure"]["targets"]):
                 self.recorded.setdefault(public_job_name(owner, local), set()).add(owner)
-            for intent in submission_records.recorded_intents(store, attempt):
+            intents = submission_records.recorded_intents(store, attempt)
+            if owner in self.history:
+                self.history[owner].append((attempt, intents))
+            for intent in intents:
                 public = submission_records.intent_public_name(intent)
                 directory = submission_log_directory(intent, scheduler_dir)
                 item = _RecordedSubmission(owner, public, intent["submission"], directory)
