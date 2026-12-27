@@ -1,0 +1,258 @@
+{
+  "date": "2026-12-27",
+  "issue": "https://github.com/MOMA-AUH/gwflow/issues/637",
+  "baseline_source": "ed2f21adb1c5f4631d1019ceab5de7baa6b29618",
+  "candidate_source": "52537e5b5ab2a6b400b653300cd794e96b3d0991",
+  "commands": [
+    "python -m pip install --quiet --no-build-isolation --no-deps . tests/fixtures/packaged_tasks/packages/summary-task tests/fixtures/packaged_tasks/packages/report-task",
+    "python -m pip check",
+    "python -m compileall -q src tests example",
+    "python tests/benchmark_cleanup_inventory.py"
+  ],
+  "scope": [
+    "Use the candidate test harness against each source installation in a separate Linux environment. Local workers running with gwflow workers -n 2 completed independent Tasks with one computation target each. The single-Task workflow ran once. The 16-Task workflow ran three times with gwflow run --force, accumulating zero, one and two previous attempts per Task.",
+    "Each command key gives the arguments to gwflow in execution order. Each generation used a selected preview and a full preview, checking the counts of eligible and superseded attempts. Setup and worker execution were outside the measurements.",
+    "Counts cover all frontend phases of the installed command, including eligibility checks. Selection and state reads count Python stream reads of current.json and record-state.json. Lock opens count attempted os.open calls for records.lock. No filesystem faults were injected.",
+    "Seconds are three separate uninstrumented command times per case on the same completed workflow as the probe. Other tests ran on this shared host. There is no timing threshold. Local observations do not measure live cluster or shared filesystem performance."
+  ],
+  "baseline": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.2",
+    "sha256": {
+      "gwflow.attempts.store": "2dc680edc24de04ae20ae566eacc18ceaaaf8413b32a3c644c9857274ddb5f54",
+      "gwflow.cli.clean": "c0e11a98f6e5dc67106d699da2fb2b8169fd2415dcbbd68c27d693bb8b0f14be",
+      "gwflow.execution.cleanup_eligibility": "d79279a33d509592cc0edccc6efd07cb87fdb1ce7a03b6e60500a9f2e67b7bcd",
+      "gwflow.execution.output_eligibility": "a744d30ca0f260f482ae2e96d1f377336d4994805f454477c740b2cc9df1151f",
+      "gwflow.planning.execution_scope": "e15927264b0a65fbca8158faa34384c0201c3106a38f8a001a7baa820c6e2eec"
+    },
+    "runs": [
+      {
+        "tasks": 1,
+        "previous_per_task": 0,
+        "commands": {
+          "clean task0": {
+            "selection_reads": 3,
+            "state_reads": 4,
+            "lock_opens": 12,
+            "seconds": [
+              0.24623262500000465,
+              0.2531859580000173,
+              0.2748944589999951
+            ]
+          },
+          "clean": {
+            "selection_reads": 3,
+            "state_reads": 4,
+            "lock_opens": 12,
+            "seconds": [
+              0.23385849999999664,
+              0.3166877090000071,
+              0.24017804199996817
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 0,
+        "commands": {
+          "clean task0": {
+            "selection_reads": 33,
+            "state_reads": 49,
+            "lock_opens": 57,
+            "seconds": [
+              0.7784879590000173,
+              0.7321422919999918,
+              0.35532187500001555
+            ]
+          },
+          "clean": {
+            "selection_reads": 48,
+            "state_reads": 64,
+            "lock_opens": 192,
+            "seconds": [
+              0.7834047919999989,
+              0.49498424999995905,
+              0.3792894169999954
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 1,
+        "commands": {
+          "clean task0": {
+            "selection_reads": 33,
+            "state_reads": 66,
+            "lock_opens": 75,
+            "seconds": [
+              0.32693870899998956,
+              0.32772366699998656,
+              0.3002029589999893
+            ]
+          },
+          "clean": {
+            "selection_reads": 48,
+            "state_reads": 96,
+            "lock_opens": 240,
+            "seconds": [
+              0.4349442500000009,
+              0.4822460009999645,
+              0.37833562499997697
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 2,
+        "commands": {
+          "clean task0": {
+            "selection_reads": 33,
+            "state_reads": 83,
+            "lock_opens": 93,
+            "seconds": [
+              0.2947609589999729,
+              0.2817212499999755,
+              0.2809163750000607
+            ]
+          },
+          "clean": {
+            "selection_reads": 48,
+            "state_reads": 128,
+            "lock_opens": 288,
+            "seconds": [
+              0.3988763329999756,
+              0.39688291700002765,
+              0.3848046250000152
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "candidate": {
+    "python": "3.12.16",
+    "platform": "Linux",
+    "machine": "aarch64",
+    "gwf": "3.0.0",
+    "gwflow": "1.2.2",
+    "sha256": {
+      "gwflow.attempts.store": "69e9e37e9966caf23f71a4411e0a454486d26eb591f97dc48a5588442799a6e1",
+      "gwflow.cli.clean": "71d5df98571e0b0783818b2fdac6559648f8f819b3c49871491284931407bb83",
+      "gwflow.execution.cleanup_eligibility": "313c5e9d536e2b0cad2e7b6cbb3e3a57d76aac699026d323766d66e1c3f62fe2",
+      "gwflow.execution.output_eligibility": "5912aef0e83b21407e370040efaebf2fe17744a782cb5ea352b8838b1f4b6ae3",
+      "gwflow.planning.execution_scope": "1d2c5ab54274119c3455294cd73f4fdbd2d97f6617aeca618538b9bb97c3ba1b"
+    },
+    "runs": [
+      {
+        "tasks": 1,
+        "previous_per_task": 0,
+        "commands": {
+          "clean task0": {
+            "selection_reads": 1,
+            "state_reads": 2,
+            "lock_opens": 9,
+            "seconds": [
+              0.238863416000072,
+              0.23261570800002573,
+              0.23826283400001103
+            ]
+          },
+          "clean": {
+            "selection_reads": 1,
+            "state_reads": 2,
+            "lock_opens": 9,
+            "seconds": [
+              0.24090020900007403,
+              0.23414216699995904,
+              0.2319206250000434
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 0,
+        "commands": {
+          "clean task0": {
+            "selection_reads": 16,
+            "state_reads": 17,
+            "lock_opens": 24,
+            "seconds": [
+              0.25368187499998385,
+              0.2699994170000082,
+              0.2477431259999321
+            ]
+          },
+          "clean": {
+            "selection_reads": 16,
+            "state_reads": 32,
+            "lock_opens": 144,
+            "seconds": [
+              0.3169575839999652,
+              0.298677084000019,
+              0.31504808399995454
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 1,
+        "commands": {
+          "clean task0": {
+            "selection_reads": 16,
+            "state_reads": 34,
+            "lock_opens": 41,
+            "seconds": [
+              0.2576310829999784,
+              0.2652440829999705,
+              0.25232645899995987
+            ]
+          },
+          "clean": {
+            "selection_reads": 16,
+            "state_reads": 64,
+            "lock_opens": 176,
+            "seconds": [
+              0.3142590829999108,
+              0.35086933299999146,
+              0.32276370800002496
+            ]
+          }
+        }
+      },
+      {
+        "tasks": 16,
+        "previous_per_task": 2,
+        "commands": {
+          "clean task0": {
+            "selection_reads": 16,
+            "state_reads": 51,
+            "lock_opens": 58,
+            "seconds": [
+              0.32164258400007384,
+              0.2891670000000204,
+              0.27477495900006943
+            ]
+          },
+          "clean": {
+            "selection_reads": 16,
+            "state_reads": 96,
+            "lock_opens": 208,
+            "seconds": [
+              0.40155474999994567,
+              0.35019458399995074,
+              0.3517212499999687
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

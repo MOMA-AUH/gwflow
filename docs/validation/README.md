@@ -422,6 +422,17 @@ to 83 for deletion. Run `python tests/benchmark_cleanup_ownership.py`
 against each installed version from the same test checkout. Each case
 includes three separate uninstrumented timings on fresh workflows.
 
+The [cleanup inventory measurements](cleanup-inventory-637.json) compare
+selected and full previews with one or 16 completed Tasks. With 16 Tasks
+and no previous attempts, `clean task0` read 16 selections and 17 attempt
+state documents, down from 33 and 49. A full preview read 16 and 32,
+down from 48 and 64. Lock opens fell from 57 to 24 and from 192 to 144,
+respectively. Both previews still read each selection once with two
+previous attempts per Task. Run `python tests/benchmark_cleanup_inventory.py`
+against each installed version from the same test checkout. The counts
+include eligibility checks. Separate uninstrumented timings on the shared
+host varied in both directions.
+
 ## Historical evidence index
 
 The [installed compatibility guide](compatibility/README.md) describes how
