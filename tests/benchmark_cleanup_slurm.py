@@ -21,18 +21,19 @@ def measure(unrelated, *, internal, instrument):
         if isinstance(case, SlurmCleanupTests):
             case.tasks = unrelated + 1
             case.setUp()
-            case.complete_workflow()
+            env, _ = case.complete_workflow()
             commands = [(("task0",), "1 eligible"), ((), f"{case.tasks} eligible"),
                         (("--delete",), f"{case.tasks} removed")]
         else:
             case.setUp()
-            case.complete_slurm_pair(unrelated)
-            commands = [(("Pair/Join", "--delete"), f"Output {case.diagnostics}: Removed")]
+            env, _ = case.complete_slurm_pair(unrelated)
+            commands = [(("Pair/Join", "--delete"), f"Output {case.diagnostics}: Removed"),
+                        (("Pair/Join",), f"Output {case.diagnostics}: Already removed")]
         results = {}
         for args, expected in commands:
             command = " ".join(("clean", *args))
             if instrument:
-                report, calls, batches = recorded_cleanup(case, case.environment, *args)
+                report, calls, batches = recorded_cleanup(case, env, *args)
                 results[command] = {
                     "squeue": calls.count("squeue"),
                     "sacct": len(batches),
@@ -41,7 +42,7 @@ def measure(unrelated, *, internal, instrument):
                 }
             else:
                 start = time.perf_counter()
-                report = case.cli("-b", "slurm", "clean", *args, env=case.environment)
+                report = case.cli("-b", "slurm", "clean", *args, env=env)
                 results[command] = time.perf_counter() - start
             case.assertIn(expected, report)
         return results

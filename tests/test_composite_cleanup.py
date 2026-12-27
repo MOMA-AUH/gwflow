@@ -374,22 +374,23 @@ for key in ("A", "B"):
             declaration.write("from library import Left\n")
             for i in range(unrelated):
                 declaration.write(f"gwf.task(Left('input.txt'), alias='Unrelated{i}')\n")
-        self.environment = self.slurm_environment()
-        self.cli("-b", "slurm", "run", env=self.environment)
-        self.finish()
-        return self.submissions()
+        return test_slurm_identity.complete_slurm_workflow(self)
 
     def test_internal_output_rechecks_batch_the_boundary_and_exclude_independent_tasks(self):
-        jobs = self.complete_slurm_pair(1)
+        env, jobs = self.complete_slurm_pair(1)
         boundary = sorted(job["id"] for job in jobs if not job["name"].startswith("Unrelated"))
         owner = sorted(job["id"] for job in jobs if "Join__" in job["name"])
         self.assertEqual((len(boundary), len(owner)), (13, 3))
         receipt, calls, batches = test_slurm_identity.recorded_cleanup(
-            self, self.environment, "Pair/Join", "--delete", backend="local")
+            self, env, "Pair/Join", "--delete", backend="local")
         self.assertIn(f"Output {self.diagnostics}: Removed", receipt)
         # Preview, output intent, detachment, then the three work checks.
         self.assertEqual(calls, ["squeue", "sacct"] * 6)
         self.assertEqual(batches, [boundary] * 3 + [owner] * 3)
+        repeated, calls, batches = test_slurm_identity.recorded_cleanup(self, env, "Pair/Join")
+        self.assertIn(f"Output {self.diagnostics}: Already removed", repeated)
+        self.assertEqual(calls, ["squeue", "sacct"])
+        self.assertEqual(batches, [owner])
 
     def test_only_left_is_cleaned_after_both_readers_settle_even_with_a_late_job(self):
         source = self.library.read_text().split("    inner = task.task(")[0]

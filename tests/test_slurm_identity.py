@@ -27,6 +27,13 @@ class CleanupFiles(NamedTuple):
     result: Path
 
 
+def complete_slurm_workflow(case):
+    env = case.slurm_environment()
+    case.cli("-b", "slurm", "run", env=env)
+    case.finish()
+    return env, list(map(json.loads, (case.work / "slurm-submitted.jsonl").read_text().splitlines()))
+
+
 def recorded_cleanup(case, env, *args, backend="slurm"):
     log = case.work / "slurm-queries.jsonl"
     log.write_text("")
@@ -38,43 +45,37 @@ def recorded_cleanup(case, env, *args, backend="slurm"):
 
 class SlurmCleanupTests(test_planning_directories.SubmissionFixture):
     slurm_environment = test_graphs.TaskGraphTests.slurm_environment
-    slurm_records = test_slurm_admission.SlurmAdmissionTests.slurm_records
+    complete_workflow = complete_slurm_workflow
     tasks = 4
 
     def configure_workflow(self):
         self.write_workflow("printf done > value")
 
-    def complete_workflow(self):
-        self.environment = self.slurm_environment()
-        self.cli("-b", "slurm", "run", env=self.environment)
-        self.finish()
-        return self.slurm_records("submitted")
-
     def test_selected_preview_batches_only_selected_jobs(self):
-        jobs = self.complete_workflow()
+        env, jobs = self.complete_workflow()
         selected = sorted(job["id"] for job in jobs if job["name"].startswith("task0__"))
         self.assertEqual(len(selected), 3)
         for backend in ("slurm", "local"):
             with self.subTest(backend=backend):
-                output, calls, batches = recorded_cleanup(self, self.environment, "task0", backend=backend)
+                output, calls, batches = recorded_cleanup(self, env, "task0", backend=backend)
                 self.assertIn("1 eligible", output)
                 self.assertEqual(calls, ["squeue", "sacct"])
                 self.assertEqual(batches, [selected])
 
     def test_full_preview_batches_all_selected_jobs_even_without_tracking(self):
-        jobs = self.complete_workflow()
+        env, jobs = self.complete_workflow()
         expected = sorted(job["id"] for job in jobs)
         (self.work / ".gwf/slurm-backend-tracked.json").unlink()
         for backend in ("slurm", "local"):
             with self.subTest(backend=backend):
-                output, calls, batches = recorded_cleanup(self, self.environment, backend=backend)
+                output, calls, batches = recorded_cleanup(self, env, backend=backend)
                 self.assertIn("4 eligible", output)
                 self.assertEqual(calls, ["squeue", "sacct"])
                 self.assertEqual(batches, [expected])
 
     def test_work_deletion_refreshes_only_the_attempt_being_removed(self):
-        jobs = self.complete_workflow()
-        output, calls, batches = recorded_cleanup(self, self.environment, "--delete")
+        env, jobs = self.complete_workflow()
+        output, calls, batches = recorded_cleanup(self, env, "--delete")
         self.assertIn("4 removed", output)
         # Preview, then each attempt before intent, workspace and staging.
         self.assertEqual(calls, ["squeue", "sacct"] * 13)

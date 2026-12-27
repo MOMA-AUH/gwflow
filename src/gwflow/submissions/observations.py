@@ -1,9 +1,11 @@
 """Observe recorded submissions against their admitting schedulers."""
 
 import json
+from collections.abc import Callable
 from contextlib import closing, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from gwf import Target
@@ -43,19 +45,32 @@ from gwflow.display.diagnostics import report_error
 from gwflow.inspection import observation_cache
 from gwflow.inspection.errors import InspectionBlocker
 
+
+@dataclass(frozen=True)
+class CleanupJobs:
+    """Activity needs the archive. Completion inspects the current admissions."""
+
+    attempt: dict
+    include_history: bool
+
+
 _wait_scheduler_errors = ContextVar("gwflow_wait_scheduler_errors", default=None)
-_cleanup_attempts: ContextVar[tuple[tuple[dict, bool], ...] | None] = ContextVar("gwflow_cleanup_attempts", default=None)
+_cleanup_jobs: ContextVar[Callable[[], tuple[CleanupJobs, ...]] | None] = ContextVar("gwflow_cleanup_jobs", default=None)
 
 
 @contextmanager
-def cleanup_scheduler(ctx, attempts):
+def cleanup_scheduler(ctx, jobs):
     """Keep live activity and accounting within one cleanup decision."""
-    token = _cleanup_attempts.set(tuple(attempts))
+    @cache
+    def batch():
+        return tuple(jobs)
+
+    token = _cleanup_jobs.set(batch)
     try:
         with observation_cache.planning_pass(), create_backend(ctx.backend, ctx.working_dir, ctx.config) as backend:
             yield backend
     finally:
-        _cleanup_attempts.reset(token)
+        _cleanup_jobs.reset(token)
 
 
 @contextmanager
@@ -305,16 +320,17 @@ def prepare_slurm_observations(store, attempt, intents, backend):
     ops = getattr(backend, "ops", None)
     if not isinstance(ops, ManagedSlurmOps):
         return
-    attempts = _cleanup_attempts.get()
-    if attempts is not None and ops.queue is None and ops.query_error is None:
+    batch = _cleanup_jobs.get()
+    if batch is not None and ops.queue is None and ops.query_error is None:
         # Defer this until we encounter the admitting scheduler. Local-only
         # cleanup needs neither Slurm access nor another pass over records.
         ops.tracked_ids.clear()
         job_ids = []
-        for selected, history in attempts:
+        for scope in batch():
+            selected = scope.attempt
             try:
                 with store.records(selected).access():
-                    recorded = (recorded_intents(store, selected) if history else
+                    recorded = (recorded_intents(store, selected) if scope.include_history else
                                 (read_intent(store, selected, job) for job in lifecycle_jobs(selected["executions"])))
                     job_ids.extend(_slurm_ids(store, selected, recorded, tracking=backend))
             except (WorkflowError, OSError):
