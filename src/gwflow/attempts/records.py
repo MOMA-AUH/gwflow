@@ -221,6 +221,9 @@ class AttemptRecords:
                 # still covered by a previously observed revision.
                 owned_files.publish(self._root / _STATE, updated, parent_directory=state.parent(_STATE))
                 state.document = updated
+                # The revision is durable. A displaced attempt must not
+                # receive a loose record through the still-open descriptor.
+                self._verify_access(state)
                 owned_files.publish(self._root / name, record, replace=replace,
                                parent_directory=state.parent(name, create=True))
                 self._verify_access(state)

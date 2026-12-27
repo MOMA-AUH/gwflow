@@ -162,6 +162,7 @@ class SubmissionDirectoryTests(SubmissionFixture):
                           for key in ("directory_opens", "directory_checks", "directory_fstats",
                                       "ancestry_stats", "openat2_success", "openat2_unavailable")}
                 counts["peak_descriptors"] = report["peak_opened_descriptors"]
+                counts["path_depth"] = report["path_depth"]
             else:
                 start = time.perf_counter()
                 output = self.cli("run", "--details")
@@ -191,14 +192,15 @@ class SubmissionDirectoryTests(SubmissionFixture):
                 self.assertLessEqual(counts["peak_descriptors"], 67)
                 # Bootstrap and creation still walk components. Retry also
                 # inspects every prior job during ordinary planning.
+                depth = max(0, counts["path_depth"] - 2)
                 if (counts["openat2_unavailable"] or sys.platform != "linux" or sys.maxsize < 2**32
                         or os.uname().machine not in ("aarch64", "x86_64")):
-                    opens = (2100 + 300 * self.depth) * self.tasks
+                    opens = (2100 + 300 * depth) * self.tasks
                 else:
                     self.assertGreater(counts["openat2_success"], 0)
-                    opens = 120 + 470 * self.tasks + (30 + 8 * self.tasks) * self.depth
+                    opens = 120 + 470 * self.tasks + (30 + 8 * self.tasks) * depth
                 self.assertLessEqual(counts["directory_opens"], opens)
-                checks = 210 + 5 * self.depth if phase == "fresh" else 1100 + 40 * self.depth
+                checks = 210 + 5 * depth if phase == "fresh" else 1100 + 40 * depth
                 self.assertLessEqual(counts["directory_checks"], checks * self.tasks)
 
 
@@ -244,10 +246,26 @@ class SubmissionDirectoryFaultTests(SubmissionFixture):
     def test_substituting_a_parent_even_with_the_original_leaf_refuses_admission(self):
         self.refuse(replace_parent=[str(self.work / ".gwf/gwflow/owners")])
 
+    def test_replacing_the_submission_lock_parent_with_the_same_records_refuses_admission(self):
+        self.refuse(replace_parent=[str(self.work / ".gwf")], restore=["gwflow"])
+
+    def test_displaced_attempt_cannot_receive_an_intent_after_the_revision_changes(self):
+        root = self.work / ".gwf/gwflow/owners"
+        saved = self.work / "saved"
+        self.refuse("ready:record-state.json", rename={str(root): str(saved)})
+        self.assertFalse(list(saved.rglob("intent.json")))
+
     def test_missing_work_root_stays_missing_after_selection(self):
         work = self.work / "work"
         self.refuse("current.json", rename={str(work): str(self.work / "saved")})
         self.assertFalse(work.exists())
+
+    def test_successful_submission_closes_directories(self):
+        (self.work / "retry").touch()
+        result, = self.scenario([["run"]], [])
+        self.assertEqual(result["exit_code"], 0, result)
+        self.assertEqual(result["directories_before"], result["directories_after"])
+        self.finish()
 
     def test_interrupted_publication_closes_directories(self):
         self.refuse(interrupt=True)

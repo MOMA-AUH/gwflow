@@ -28,7 +28,7 @@ def submit_plan(plan, workflow, ctx, *, dry_run, strict_admission, outcomes, pro
     has_pending = any(task.pending for task in plan.tasks)
     if has_pending:
         plan.store.check_scheduler_directory(ctx.working_dir, claim=True)
-    with plan.store.preserve_roots(), owned_files.submission_directories(plan.store.root):
+    with plan.store.preserve_roots(), owned_files.submission_directories(plan.store.locations["book"]):
         needed_roots, finish_without_workspace = _recheck_storage(plan, ctx, has_pending)
         selected = _select_attempts(plan, workflow, ctx)
         if selected:

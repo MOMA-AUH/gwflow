@@ -76,6 +76,15 @@ def sync_directory(fd):
             raise
 
 
+def _open_component(part, parent, path):
+    try:
+        return os.open(part, _DIRECTORY_FLAGS, dir_fd=parent)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise WorkflowError(f"Managed directory contains a symlink or non-directory: {path}") from exc
+        raise
+
+
 @contextmanager
 def directory(path, *, create=False):
     """Open every component without following links, including the final one."""
@@ -112,12 +121,7 @@ def directory(path, *, create=False):
                     sync_directory(fd)
                 except FileExistsError:
                     pass
-            try:
-                child = os.open(part, _DIRECTORY_FLAGS, dir_fd=fd)
-            except OSError as exc:
-                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
-                    raise WorkflowError(f"Managed directory contains a symlink or non-directory: {path}") from exc
-                raise
+            child = _open_component(part, fd, path)
             os.close(fd)
             fd = child
         yield fd
@@ -194,12 +198,7 @@ class _ReadDirectories:
                     with directory(current) as opened:
                         fd = os.dup(opened)
                 else:
-                    try:
-                        fd = os.open(part, _DIRECTORY_FLAGS, dir_fd=parent)
-                    except OSError as exc:
-                        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
-                            raise WorkflowError(f"Managed directory contains a symlink or non-directory: {path}") from exc
-                        raise
+                    fd = _open_component(part, parent, path)
                 self._retain(current, fd)
             parent = fd
         assert parent is not None

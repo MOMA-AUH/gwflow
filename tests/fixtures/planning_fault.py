@@ -81,7 +81,8 @@ def apply_actions(boundary, frame=None):
             path.rename(saved)
             path.mkdir()
             for child in saved.iterdir():
-                child.rename(path / child.name)
+                if "restore" not in action or child.name in action["restore"]:
+                    child.rename(path / child.name)
         for path, target in action.get("symlink", {}).items():
             Path(path).symlink_to(target)
         if action.get("interrupt"):
@@ -96,6 +97,10 @@ original_replace = os.replace
 def replace(source, destination, **kwargs):
     original_replace(source, destination, **kwargs)
     apply_actions("published:" + str(destination))
+    if destination == "record-state.json" and "dst_dir_fd" in kwargs:
+        root = Path(os.readlink(f"/proc/self/fd/{kwargs['dst_dir_fd']}"))
+        if (root / "ready.json").is_file():
+            apply_actions("published:ready:record-state.json")
 
 
 os.replace = replace
