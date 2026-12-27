@@ -1,18 +1,21 @@
 """Preview the lifetime of each child-owned Retained output."""
 
 from collections import defaultdict
-from functools import cache
+from functools import cache, cached_property
 
 from gwf.backends.exceptions import BackendError
 from gwf.exceptions import WorkflowError
 
 from gwflow.attempts import output_cleanup
+from gwflow.attempts.validation import definition_fingerprint
 from gwflow.authoring.dependency_graph import is_composite
-from gwflow.execution.cleanup_eligibility import OutputObservation, observe
+from gwflow.execution.cleanup_eligibility import CleanupObservation, OutputObservation, observe
+from gwflow.inspection import observation_cache
 from gwflow.planning.next_action import definition_change
 from gwflow.storage import owned_files
 from gwflow.submissions import activity_checks
 from gwflow.submissions.observations import CleanupJobs, cleanup_scheduler, observe_for_plan
+from gwflow.supervision.inspection_client import InspectionProcess
 
 
 def _boundary(tasks, owner, output):
@@ -121,26 +124,102 @@ def _scheduler_jobs(store, inventory, observations, outputs, readers):
             yield CleanupJobs(task.attempt, include_history=False)
 
 
-def preview(store, inventory, observations, ctx, *, target=None):
-    """Inspect selected work and its outputs together, or recheck one installation."""
-    owners = {(item.attempt["task"], item.attempt["attempt"]): index for index, item in enumerate(observations)
-              if not item.explicit and "/" in item.attempt["task"] and not is_composite(item.attempt["structure"])}
-    outputs = {}
-    for key, index in owners.items():
-        attempt = observations[index].attempt
-        for output, retained in attempt["structure"]["retained"].items():
-            path = store.result_dir(attempt) / retained["path"]
-            if target is None or path == target:
-                outputs[key, output, path] = index
-    readers = _readers(store, inventory.history, set(owners)) if owners else {}
-    jobs = _scheduler_jobs(store, inventory, observations, outputs, readers)
-    with cleanup_scheduler(ctx, jobs) as backend:
-        if target is None:
+def _check_declarations(ctx, store, checks):
+    """Mappings may depend on imported modules or external configuration."""
+    inspection = InspectionProcess((ctx.inspection_options(), ()), module="gwflow.cleanup_snapshot",
+                                   command="clean-snapshot")
+    try:
+        inspection.process.wait()
+        snapshot, failure, _ = inspection.outcome()
+        if failure or snapshot is None:
+            raise WorkflowError(f"Cannot recheck cleanup declarations: {failure}")
+        if (snapshot["owner"] != store.owner or snapshot["destinations"] != checks.destinations
+                or snapshot["definitions"] != checks.definitions):
+            raise WorkflowError("Workflow declarations changed during cleanup, repeat the preview")
+    finally:
+        inspection.close()
+
+
+class OutputChecks:
+    """Discover reader bindings once under the submission guard.
+
+    Only a submitting frontend can add attempts, replace selections, change
+    bindings or assign destinations. Workers can still publish job outcomes
+    and installations. Never share those observations across decisions.
+    """
+
+    def __init__(self, store, inventory, observations, destinations):
+        self.destinations = destinations
+        self.inventory = inventory
+        self.outputs = {}
+        owners = set()
+        for index, item in enumerate(observations):
+            attempt = item.attempt
+            if item.explicit or "/" not in attempt["task"] or is_composite(attempt["structure"]):
+                continue
+            key = attempt["task"], attempt["attempt"]
+            owners.add(key)
+            for output, retained in attempt["structure"]["retained"].items():
+                path = store.result_dir(attempt) / retained["path"]
+                self.outputs[key, output, path] = index
+        self.readers = _readers(store, inventory.history, owners) if owners else {}
+
+    @cached_property
+    def definitions(self):
+        return {name: definition_fingerprint(task.structure, task.commands, True)
+                for name, task in self.inventory.tasks.items()}
+
+    def preview(self, store, observations, ctx):
+        jobs = _scheduler_jobs(store, self.inventory, observations, self.outputs, self.readers)
+        with cleanup_scheduler(ctx, jobs) as backend:
             for index, item in enumerate(observations):
                 observations[index] = observe(store, item.attempt, backend, ctx,
-                                              explicit=item.explicit, inventory=inventory)
-        if outputs:
-            _preview_outputs(store, inventory, observations, outputs, readers, backend, ctx)
+                                              explicit=item.explicit, inventory=self.inventory)
+            if self.outputs:
+                _preview_outputs(store, self.inventory, observations, self.outputs, self.readers, backend, ctx)
+
+    def recheck(self, store, attempt, path, ctx):
+        key = attempt["task"], attempt["attempt"]
+        output = next(name for name, retained in attempt["structure"]["retained"].items()
+                      if store.result_dir(attempt) / retained["path"] == path)
+        outputs = {(key, output, path): 0}
+        checked = CleanupObservation(attempt, "keep", "")
+        jobs = _scheduler_jobs(store, self.inventory, [checked], outputs, self.readers)
+        with cleanup_scheduler(ctx, jobs) as backend:
+            versions = {identity: store.records(self.inventory.history[identity]).version()
+                        for identity in self._involved_attempts(key, output)}
+            _preview_outputs(store, self.inventory, [checked], outputs, self.readers, backend, ctx)
+        # A scheduler query can block while the author changes a public mapping.
+        _check_declarations(ctx, store, self)
+        decision = checked.outputs[0]
+        if decision.action == "eligible" or decision.resume == "remove":
+            self._verify_attempts(store, versions)
+        return decision
+
+    def _involved_attempts(self, key, output):
+        owner, identifier = key
+        involved = self.readers[owner, identifier, output] | {key}
+        boundary = _boundary(self.inventory.tasks, owner, output)
+        if boundary is not None:
+            for name, task in _completion_tasks(self.inventory.tasks, [boundary]):
+                if task is not None and task.attempt is not None:
+                    involved.add((name, task.attempt["attempt"]))
+        return involved
+
+    @observation_cache.observation()
+    def _verify_attempts(self, store, versions):
+        # Recheck the selected graph after scheduler and declaration waits.
+        # A worker publication invalidates that decision, even if the same
+        # attempt remains selected. Omitted readers can have older attempts.
+        for name in {name for name, _ in versions}:
+            if store.recorded_current(name) != self.inventory.current[name]:
+                raise WorkflowError(f"Task attempt changed during output cleanup: {name}")
+        for key, version in versions.items():
+            attempt = self.inventory.history[key]
+            records = store.records(attempt)
+            with records.access(verify_attempt_files=True):
+                if records.version() != version or store.read(attempt, "attempt.json", "attempt") != attempt:
+                    raise WorkflowError(f"Task evidence changed during output cleanup: {key[0]}")
 
 
 def _preview_outputs(store, inventory, observations, outputs, readers, backend, ctx):

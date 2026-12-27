@@ -17,6 +17,7 @@ import test_exposed_outputs
 import test_managed_recovery
 import test_planning_io
 import test_slurm_identity
+from record_fixtures import read_record, record_path, write_record
 from support import FIXTURES, LocalBackendTestCase
 
 
@@ -63,6 +64,87 @@ gwf.task(Inner("input.txt"), result_dir="Pair/Right")
         before = self.snapshot()
         self.assertIn("ownership conflict", self.cli(*selection, "--delete", success=False))
         self.assertEqual(self.snapshot(), before)
+
+    def prepare_output_cleanup(self, unrelated, files):
+        if files == 1:
+            self.library.write_text(self.library.read_text().replace(
+                '    task.retain("report",', '''    task.retain("first", source=inner.outputs["value"])
+    task.retain("second", source=right.outputs["text"])
+    task.retain("report",'''))
+        with self.workflow.open("a") as declaration:
+            declaration.write("from library import Left\n")
+            for i in range(unrelated):
+                declaration.write(f"gwf.task(Left('input.txt'), alias='Unrelated{i}')\n")
+        self.run_complete()
+        previous = self.task_attempts()
+        self.run_complete("--force")
+        self.assertEqual(len(previous), 5 + unrelated)
+        return previous
+
+    def measure_output_cleanup(self, previous, files, *, instrument) -> dict:
+        directory = self.make_workdir()
+        env = os.environ.copy()
+        if instrument:
+            # Run the same filesystem probe in the installed command and
+            # each fresh declaration interpreter, excluding the supervisor.
+            shutil.copy(FIXTURES / "planning_probe.py", directory)
+            (directory / "sitecustomize.py").write_text("""
+import atexit, json, os, sys
+from pathlib import Path
+from planning_probe import Probe
+
+if "gwflow.supervision.inspection" not in sys.orig_argv:
+    probe = Probe()
+    probe.__enter__()
+    @atexit.register
+    def save():
+        probe.__exit__()
+        name = f"declaration-{os.getpid()}" if "clean-snapshot" in sys.argv else "frontend"
+        Path(__file__).with_name(name + ".json").write_text(json.dumps(probe.report()))
+""")
+            env["PYTHONPATH"] = str(directory) + os.pathsep + env.get("PYTHONPATH", "")
+        start = time.perf_counter()
+        receipt = self.cli("clean", "Pair", "--delete", env=env)
+        elapsed = time.perf_counter() - start
+        self.assertIn(f"Output {self.summary}: Kept", receipt)
+        for path in self.left, self.right, self.diagnostics:
+            remove = files == 3 or path == self.diagnostics
+            self.assertIn(f"Output {path}: {'Removed' if remove else 'Kept'}", receipt)
+            self.assertEqual(path.exists(), not remove)
+        if not instrument:
+            return {"seconds": elapsed}
+
+        def counts(paths):
+            reports = [json.loads(path.read_text()) for path in paths]
+
+            def total(operation, suffix):
+                return sum(test_planning_io.path_operations(report, operation, suffix) for report in reports)
+
+            return {
+                "processes": len(reports),
+                "task_visits": total("listdir", "/tasks") * len(previous),
+                "history_listings": total("listdir", "/attempts"),
+                "selection_reads": total("read", "/current.json"),
+                "state_reads": total("read", "/record-state.json"),
+                "previous_state_reads": sum(total("read", f"/{identifier}/record-state.json")
+                                            for identifier in previous.values()),
+            }
+
+        return {"frontend": counts([directory / "frontend.json"]),
+                "declarations": counts(directory.glob("declaration-*.json"))}
+
+    def test_deleting_three_internal_outputs_discovers_attempt_history_once(self):
+        previous = self.prepare_output_cleanup(unrelated=2, files=3)
+        counts = self.measure_output_cleanup(previous, 3, instrument=True)
+        with self.subTest(counts=counts):
+            self.assertEqual(counts["frontend"]["task_visits"], len(previous))
+            self.assertEqual(counts["frontend"]["history_listings"], len(previous))
+            # Each old attempt gets an inventory read. Only selected older
+            # attempts also need staging evidence for their work receipts.
+            self.assertEqual(counts["frontend"]["previous_state_reads"], len(previous) + 5)
+            self.assertEqual(counts["declarations"]["processes"], 6)
+            for name in ("task_visits", "history_listings", "selection_reads", "state_reads"):
+                self.assertEqual(counts["declarations"][name], 0)
 
     def test_pair_preview_identifies_each_owned_file_without_changing_work_or_results(self):
         self.run_complete()
@@ -320,25 +402,77 @@ for key in ("A", "B"):
         mapping.write_text("summary")
         self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete"))
 
-    def test_edited_mapping_during_last_slurm_query_preserves_detached_bytes(self):
-        mapping = self.public_mapping()
-        env = self.slurm_environment()
-        self.cli("-b", "slurm", "run", env=env)
-        self.finish()
+    def test_enclosing_attempt_change_after_intent_keeps_the_installed_file(self):
+        self.run_complete()
+        current, = self.work.glob(".gwf/gwflow/owners/*/tasks/Pair/current.json")
+        previous = current.read_text()
+        self.run_complete("--force")
+        selected = current.read_text()
+        self.assertNotEqual(previous, selected)
+        code, receipt = self.during_cleanup(lambda: current.write_text(previous))
+        self.assertNotEqual(code, 0, receipt)
+        self.assertIn(f"Output {self.diagnostics}: Uncertain", receipt)
+        self.assertEqual(self.diagnostics.read_text(), "12 summary\n")
+        current.write_text(selected)
+        self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete"))
+
+    def test_damage_to_omitted_historical_reader_after_intent_stops_detachment(self):
+        original = self.workflow.read_text()
+        self.workflow.write_text(original.replace("gwf.task(", "pair = gwf.task(") + """
+from library import Left
+gwf.task(Left(pair.outputs["report"]), alias="Outside")
+""")
+        self.run_complete()
+        older = record_path(self.work, "Outside", "attempt.json")
+        evidence = read_record(older)
+        self.run_complete("Outside", "--force")
+        self.assertNotEqual(older, record_path(self.work, "Outside", "attempt.json"))
+        self.workflow.write_text(original)
+        self.library.write_text(self.library.read_text().replace(
+            'source=join.outputs["summary"]', 'source=join.outputs["diagnostics"]'))
+        self.run_complete("Pair")
+        code, receipt = self.during_cleanup(lambda: write_record(older, {}))
+        self.assertNotEqual(code, 0, receipt)
+        self.assertIn(f"Output {self.summary}: Uncertain", receipt)
+        self.assertEqual(self.summary.read_text(), "hello\nextra\n")
+        write_record(older, evidence)
+        self.assertIn(f"Output {self.summary}: Removed", self.cli("clean", "Pair/Join", "--delete"))
+
+    def change_during_detached_accounting(self, env, change):
         wrapper = self.work / "accounting" / "sacct"
         wrapper.parent.mkdir()
-        original = shlex.quote(shutil.which("sacct", path=env["PATH"]))
+        original = shutil.which("sacct", path=env["PATH"])
+        assert original is not None
         wrapper.write_text(f'#!/bin/sh\ncd {shlex.quote(str(self.work))} || exit 1\n'
-                           'if ! test -f results/Pair/Join/diagnostics.txt; then printf diagnostics > published.txt; fi\n'
-                           f'exec {original} "$@"\n')
+                           f'if ! test -f results/Pair/Join/diagnostics.txt; then {change}; fi\n'
+                           f'exec {shlex.quote(original)} "$@"\n')
         wrapper.chmod(0o700)
-        env["PATH"] = str(wrapper.parent) + os.pathsep + env["PATH"]
-        receipt = self.cli("clean", "Pair/Join", "--delete", env=env, success=False)
+        changed = {**env, "PATH": str(wrapper.parent) + os.pathsep + env["PATH"]}
+        return self.cli("clean", "Pair/Join", "--delete", env=changed, success=False)
+
+    def test_edited_mapping_during_last_slurm_query_preserves_detached_bytes(self):
+        mapping = self.public_mapping()
+        env, _ = self.complete_slurm_pair(0)
+        receipt = self.change_during_detached_accounting(env, "printf diagnostics > published.txt")
         self.assertIn("declarations changed", receipt)
         self.assertEqual(mapping.read_text(), "diagnostics")
         self.assertEqual(self.detached_diagnostics().read_text(), "12 summary\n")
-        wrapper.unlink()
         mapping.write_text("summary")
+        self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete", env=env))
+
+    def test_changed_child_bindings_in_completion_during_final_accounting_stop_unlink(self):
+        env, _ = self.complete_slurm_pair(0)
+        completion = record_path(self.work, "Pair", "operations/*/completion.json")
+        original = read_record(completion)
+        state = completion.parents[2] / "record-state.json"
+        changed = json.loads(state.read_text())
+        changed["records"][str(completion.relative_to(state.parent))]["producers"] = {}
+        (self.work / "changed.json").write_text(json.dumps(changed))
+        receipt = self.change_during_detached_accounting(env, f"cp changed.json {shlex.quote(str(state))}")
+        self.assertIn(f"Output {self.diagnostics}: Uncertain", receipt)
+        self.assertEqual(read_record(completion)["producers"], {})
+        self.assertEqual(self.detached_diagnostics().read_text(), "12 summary\n")
+        write_record(completion, original)
         self.assertIn(f"Output {self.diagnostics}: Removed", self.cli("clean", "Pair/Join", "--delete", env=env))
 
     def test_slurm_activity_after_intent_or_detachment_protects_the_bytes(self):
