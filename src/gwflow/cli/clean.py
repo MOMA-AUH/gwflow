@@ -4,14 +4,12 @@ import click
 from gwf.core import pass_context
 from gwf.exceptions import WorkflowError
 
-from gwflow.attempts.store import Store
 from gwflow.backends.factory import create_backend
-from gwflow.cli.workflow_loading import load_workflow
+from gwflow.cli.workflow_loading import guarded_store, load_workflow
 from gwflow.display.activity import activity
 from gwflow.execution import cleanup_eligibility, output_eligibility, remove_outputs, work_cleanup
 from gwflow.inspection import observation_cache
 from gwflow.reports.operation_receipts import OperationReceipts
-from gwflow.storage.submission_lock import submission_guard
 
 
 @click.command("clean")
@@ -31,8 +29,7 @@ def clean_work(ctx, selectors, delete, attempt_ids, plain):
     if selectors and attempt_ids:
         raise WorkflowError("Cannot combine Task selectors and --attempt")
     workflow = load_workflow(ctx)
-    with submission_guard(ctx.working_dir, workflow.working_dir):
-        store = Store.for_workflow(workflow)
+    with guarded_store(ctx, workflow) as store:
         inventory = cleanup_eligibility.CleanupInventory.for_workflow(workflow, store)
         selected_names, selected = inventory.select(selectors, attempt_ids)
         observations = [cleanup_eligibility.CleanupObservation(attempt, "unassessed", "inspection did not complete",

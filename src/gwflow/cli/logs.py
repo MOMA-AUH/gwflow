@@ -7,16 +7,14 @@ from contextlib import ExitStack, nullcontext
 import click
 from gwf.core import pass_context
 
-from gwflow.attempts.store import Store
 from gwflow.backends.factory import create_backend
 from gwflow.backends.observation_deadline import observation_deadline
 from gwflow.cli.options import command_hints
-from gwflow.cli.workflow_loading import load_workflow
+from gwflow.cli.workflow_loading import guarded_store, load_workflow
 from gwflow.display.activity import activity
 from gwflow.display.diagnostics import diagnostics_on_stderr, report_error
 from gwflow.planning.selection import task_selection
 from gwflow.reports.log_index import display_index
-from gwflow.storage.submission_lock import submission_guard
 from gwflow.submissions import observations as job_observations
 from gwflow.submissions.log_lookup import LogIndex
 
@@ -40,8 +38,7 @@ def logs(ctx, selectors, stderr, no_pager, history, details):
     with diagnostics_on_stderr() if no_pager else nullcontext():
         workflow = load_workflow(ctx)
     try:
-        with submission_guard(ctx.working_dir, workflow.working_dir):
-            store = Store.for_workflow(workflow)
+        with guarded_store(ctx, workflow) as store:
             scheduler_dir = store.recorded_scheduler_directory(default=ctx.working_dir)
             index = LogIndex(store, workflow, scheduler_dir)
             if len(selectors) != 1 or selectors[0] not in index.jobs or selectors[0] in index.tasks:

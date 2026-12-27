@@ -8,8 +8,20 @@ from pathlib import Path
 from gwf import Workflow as GwfWorkflow
 from gwf.exceptions import WorkflowError
 
+from gwflow.attempts.store import Store
 from gwflow.authoring.workflow import Workflow
 from gwflow.display.activity import activity
+from gwflow.storage.owned_files import submission_directories
+from gwflow.storage.submission_lock import submission_guard
+
+
+@contextmanager
+def guarded_store(ctx, workflow):
+    """Scope managed traversal to the guard protecting the selected store."""
+    with submission_guard(ctx.working_dir, workflow.working_dir):
+        store = Store.for_workflow(workflow)
+        with submission_directories(store.locations["book"]):
+            yield store
 
 
 @contextmanager
