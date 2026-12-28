@@ -5,6 +5,8 @@ import json
 import shlex
 import shutil
 
+from gwflow.attempts.store import Store
+
 from record_fixtures import read_record, record_path, write_record
 
 from support import TASK_FACTORY, FIXTURES, LocalBackendTestCase
@@ -54,6 +56,25 @@ class TaskDependencyTests(LocalBackendTestCase):
         self.assertEqual(self.cli("run", "--dry-run").count("Reuse"), 3)
         self.cli("run")
         self.assertEqual(Counter((self.work / "trace").read_text().splitlines()), {"producer": 2, "consumer": 1})
+
+    def test_completion_retries_empty_target_of_another_producer_reader(self):
+        self.run_complete("a", "b")
+        shutil.copy(FIXTURES / "job_fault.py", self.work)
+        store = Store(self.work, results_root="retained data")
+        with store.records(store.recorded_current("a")).access() as reader:
+            peer = reader.marker.name
+            (self.work / "job-fault.json").write_text(json.dumps({"empty_reader": peer}))
+            self.cli("-b", "recovery_fixture", "run", env=self.inject(job_fault="c__gwflow_complete"))
+            self.settle()
+            self.assertEqual((self.work / "empty-reader").read_text(), peer)
+        result = self.work / "retained data/c/result.txt"
+        self.assertTrue(result.exists(), self.cli("logs", "c__gwflow_complete", "--stderr", "--no-pager"))
+        self.assertEqual(result.read_text(), "datadata")
+        reuse = self.cli("run")
+        self.assertNoSubmissions(reuse)
+        self.assertEqual(reuse.count("Reuse"), 3)
+        self.assertCountEqual((self.work / "trace").read_text().splitlines(), ["producer", "producer", "consumer"])
+        self.assertFalse(list(self.work.rglob(".record-access-*")))
 
     def test_slurm_preparation_waits_for_complete_independent_producers(self):
         release = self.work / "release-producers"

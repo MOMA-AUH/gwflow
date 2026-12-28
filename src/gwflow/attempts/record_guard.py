@@ -71,20 +71,38 @@ def reserved(name):
     return name.startswith(_PREFIX)
 
 
-def _retry_busy(operation, name, attempt):
+class _EmptyOwner(Exception):
+    pass
+
+
+def _read_owner(directory, name):
+    owner = os.readlink(name, dir_fd=directory)
+    if not owner:
+        # On BeeGFS another host can see the symlink before its target.
+        raise _EmptyOwner("empty symlink target")
+    return owner
+
+
+def _retry_marker(operation, name, attempt):
     # Retry only the individual marker operation, never the record session.
     delays = iter((0.002, 0.004, 0.008, 0.016, 0.032))
     while True:
         try:
             return attempt()
-        except OSError as error:
-            if error.errno != errno.EBUSY:
-                raise
-            delay = next(delays, None)
+        except (FileNotFoundError, FileExistsError):
+            raise  # The caller distinguishes withdrawal from lost or uncertain ownership.
+        except (OSError, _EmptyOwner) as error:
+            retryable = isinstance(error, _EmptyOwner) or error.errno == errno.EBUSY
+            delay = next(delays, None) if retryable else None
             if delay is None:
-                raise WorkflowError(f"Cannot {operation} attempt record access marker {name}: {error}. "
-                                    "Retry after contention clears.") from error
+                advice = "Retry after contention clears." if retryable else "Check the filesystem before retrying."
+                raise WorkflowError(f"Cannot {operation} attempt record access marker {name}: {error}. {advice}") from error
             time.sleep(delay)
+
+
+def _marker_error(name, reason):
+    return WorkflowError(f"Attempt record access marker {reason}: {name}. "
+                         "Check for concurrent changes before retrying.")
 
 
 class _Marker(NamedTuple):
@@ -92,23 +110,23 @@ class _Marker(NamedTuple):
     owner: str
     inode: int
 
-    def verify(self, directory):
-        def check():
-            # We already know the expected inode. Check it last so that a
-            # same-owner replacement during readlink cannot authorize removal.
-            owner = os.readlink(self.name, dir_fd=directory)
-            info = _marker_stat(directory, self.name)
-            if info.st_ino != self.inode or owner != self.owner:
-                raise WorkflowError(f"Attempt record access marker changed: {self.name}")
+    def _check(self, directory):
+        # Check the inode last so a same-owner replacement during readlink
+        # cannot authorize removal.
+        owner = _read_owner(directory, self.name)
+        info = _marker_stat(directory, self.name)
+        if info.st_ino != self.inode or owner != self.owner:
+            raise _marker_error(self.name, "changed")
 
-        _retry_busy("verify", self.name, check)
+    def verify(self, directory):
+        _retry_marker("verify", self.name, lambda: self._check(directory))
 
     def remove(self, directory):
         def remove_verified():
-            self.verify(directory)
+            self._check(directory)
             os.remove(self.name, dir_fd=directory)
 
-        _retry_busy("remove", self.name, remove_verified)
+        _retry_marker("remove", self.name, remove_verified)
 
 
 def _inspect(directory, name):
@@ -117,17 +135,20 @@ def _inspect(directory, name):
 
     def inspect():
         nonlocal inode
-        info = _marker_stat(directory, name)
-        # Keep the first observation if reading the symlink target was busy.
-        if inode is not None and inode != info.st_ino:
-            raise WorkflowError(f"Attempt record access marker changed: {name}")
-        inode = info.st_ino
-        owner = os.readlink(name, dir_fd=directory)
+        # Pin the first observation. On a retry, check the inode after the
+        # read so that even a same-owner replacement during it is rejected.
+        retry = inode is not None
+        if inode is None:
+            inode = _marker_stat(directory, name).st_ino
+        owner = _read_owner(directory, name)
+        if retry and _marker_stat(directory, name).st_ino != inode:
+            raise _marker_error(name, "changed")
         if not _OWNER.fullmatch(owner):
-            raise WorkflowError(f"Malformed attempt record access owner: {name}")
+            raise WorkflowError(f"Malformed attempt record access owner: {name}. "
+                                "Confirm owner inactivity before recovery.")
         return _Marker(name, owner, inode)
 
-    return _retry_busy("inspect", name, inspect)
+    return _retry_marker("inspect", name, inspect)
 
 
 def _marker_stat(directory, name):
@@ -138,7 +159,8 @@ def _marker_stat(directory, name):
         raise FileNotFoundError(name)
     if (not _MARKER.fullmatch(name) or not stat.S_ISLNK(info.st_mode)
             or info.st_uid != os.getuid() or info.st_nlink != 1):
-        raise WorkflowError(f"Unsafe attempt record access marker: {name}")
+        raise WorkflowError(f"Unsafe attempt record access marker: {name}. "
+                            "Confirm owner inactivity before recovery.")
     return info
 
 
@@ -156,7 +178,7 @@ def transient(directory, name):
 def _conflict(directory, mine, write):
     names = os.listdir(directory)
     if mine not in names:
-        raise WorkflowError("Attempt record access marker disappeared")
+        raise _marker_error(mine, "disappeared")
     for name in names:
         if name == mine or not reserved(name):
             continue
@@ -177,18 +199,20 @@ def guard(directory, root, *, write):
     delay = 0.002
     while True:
         name = _PREFIX + ("w-" if write else "r-") + uuid4().hex
-        # A symlink publishes the entire owner atomically. Its target is
-        # diagnostic data, never resolved as a path.
+        # The target identifies the owner and is never resolved as a path.
         # Repeat exclusive creation at the same name. An ambiguous success
         # must fail closed on EEXIST, even if the target matches this process.
         try:
-            _retry_busy("create", name, lambda: os.symlink(owner, name, dir_fd=directory))
+            _retry_marker("create", name, lambda: os.symlink(owner, name, dir_fd=directory))
         except FileExistsError as error:
             raise WorkflowError(f"Attempt record access marker already exists: {root / name}. "
                                 "Confirm owner inactivity before recovery.") from error
-        marker = _inspect(directory, name)
+        try:
+            marker = _inspect(directory, name)
+        except FileNotFoundError as error:
+            raise _marker_error(root / name, "disappeared") from error
         if marker.owner != owner:
-            raise WorkflowError(f"Attempt record access marker changed: {root / name}")
+            raise _marker_error(root / name, "changed")
         try:
             peer = _conflict(directory, name, write)
             if peer is None:
@@ -198,8 +222,7 @@ def guard(directory, root, *, write):
             try:
                 marker.remove(directory)
             except FileNotFoundError as error:
-                raise WorkflowError(f"Attempt record access marker disappeared: {root / name}. "
-                                    "Check for concurrent changes before retrying.") from error
+                raise _marker_error(root / name, "disappeared") from error
 
         # Withdraw before waiting or checking a remote job. Time alone
         # cannot establish inactivity, even for an apparently stuck writer.
