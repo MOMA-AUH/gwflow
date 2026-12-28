@@ -7,10 +7,9 @@ import shutil
 
 from gwflow.attempts.store import Store
 
-from record_fixtures import read_record, record_path, write_record
+from record_fixtures import read_record, record_path, selected_attempt_directory, write_record
 
 from support import TASK_FACTORY, FIXTURES, LocalBackendTestCase
-import test_managed
 import test_managed_recovery
 
 
@@ -18,7 +17,6 @@ class TaskDependencyTests(LocalBackendTestCase):
     workers = 4
     slurm_environment = test_managed_recovery.ManagedCoordinationTests.slurm_environment
     inject = test_managed_recovery.ManagedCoordinationTests.inject
-    settle = test_managed.ManagedCliTests.settle
 
     def configure_workflow(self, *, consumer=True):
         trace = shlex.quote(str(self.work / "trace"))
@@ -76,6 +74,65 @@ class TaskDependencyTests(LocalBackendTestCase):
         self.assertEqual(reuse.count("Reuse"), 3)
         self.assertCountEqual((self.work / "trace").read_text().splitlines(), ["producer", "producer", "consumer"])
         self.assertFalse(list(self.work.rglob(".record-access-*")))
+
+    def test_completion_can_finish_after_direct_producer_inspection_fails(self):
+        self.check_completion_after_inspection_failure("a")
+
+    def test_completion_can_finish_after_transitive_producer_inspection_fails(self):
+        # A transitive producer is checked after the consumer's own Input
+        # baseline has been read and its direct producer paths resolved.
+        workflow = self.work / "workflow.py"
+        workflow.write_text(workflow.read_text().replace("producer = empty_task(inputs=[])",
+            "source = empty_task(inputs=[])\n"
+            "target = source.target('seed', inputs=[], outputs=['seed.txt'])\n"
+            "target << 'touch seed.txt'\n"
+            "source.retain('seed', source=target.output('seed.txt'), path='seed.txt')\n"
+            "root = gwf.task(source, alias='root')\n"
+            "producer = empty_task(inputs=[root.outputs['seed']])"))
+        self.check_completion_after_inspection_failure("root")
+
+    def check_completion_after_inspection_failure(self, producer):
+        self.run_with_fault("gwflow_complete", gate_before_preparation=True)
+        self.wait_for(lambda: (self.work / "preparation-held").exists())
+        try:
+            attempts = self.task_attempts()
+            marker = selected_attempt_directory(self.work, producer) / (".record-access-r-" + "0" * 32)
+            marker.symlink_to("malformed")
+        finally:
+            (self.work / "preparation-release").touch()
+        self.settle()
+        self.assertFalse((self.work / "retained data/c").exists())
+        cause = f"Malformed attempt record access owner: {marker.name}"
+        blocked = self.cli("run", "--dry-run", success=False)
+        self.assertIn(cause, blocked)
+        self.assertNotRegex(blocked, r"Task c\s+Reuse\s+")
+        self.assertNotIn("Would submit c__gwflow_complete", blocked)
+        marker.unlink()
+
+        log = self.cli("logs", "c__gwflow_complete", "--stderr", "--no-pager")
+        self.assertIn(cause, log)
+        self.assertNotIn("fresh attempt", log)
+        self.assertNotIn("inputs changed", log)
+        self.assertIn("Cannot check External inputs after preparation", log)
+        self.assertIn("Resolve the cause", log)
+        self.assertIn("gwflow run --dry-run", log)
+
+        preview = self.cli("run", "--dry-run", "--details")
+        self.assertRegex(preview, r"Task c\s+Finish\s+")
+        self.assertIn("Attempt: " + attempts["c"], preview)
+        self.assertIn("Would submit c__gwflow_complete", preview)
+        row, = json.loads(self.cli_result("status", "c", "--json").stdout)["tasks"]
+        self.assertEqual((row["next_action"], row["reason"]["code"]), ("finish", "completion_pending"))
+        retry = self.cli("run", "--details")
+        self.assertIn("Submitted 1 job across 1 Task", retry)
+        self.assertIn("c__gwflow_complete: confirmed submitted", retry)
+        self.settle()
+        self.assertEqual((self.work / "retained data/c/result.txt").read_text(), "datadata")
+        self.assertEqual(self.task_attempts(), attempts)
+        reuse = self.cli("run")
+        self.assertNoSubmissions(reuse)
+        self.assertEqual(reuse.count("Reuse"), len(attempts))
+        self.assertCountEqual((self.work / "trace").read_text().splitlines(), ["producer", "producer", "consumer"])
 
     def test_slurm_preparation_waits_for_complete_independent_producers(self):
         release = self.work / "release-producers"

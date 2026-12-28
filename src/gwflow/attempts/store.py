@@ -619,13 +619,23 @@ class Store:
         self._check_inputs(attempt, check_producers=True, include_logical=include_logical, allow_cleaned=allow_cleaned)
 
     def _check_inputs(self, attempt, *, check_producers, include_logical=True, allow_cleaned=False):
-        baseline = self.input_baseline(attempt)
+        baseline = None
         try:
+            baseline = self.input_baseline(attempt)
             if check_producers:
                 self.require_producers(attempt)
             observed = self._input_metadata(attempt, include_logical=include_logical, allow_cleaned=allow_cleaned)
         except WorkflowError as error:
-            raise InspectionBlocker("input_unavailable", f"External inputs unavailable after preparation; a fresh attempt is required: {error}") from error
+            problem = "Cannot check External inputs"
+            if isinstance(error, InspectionBlocker) and error.code == "input_unavailable":
+                problem = "External inputs unavailable"
+            message = f"{problem} after preparation for Task {attempt['task']}.\n{error}"
+            if check_producers:
+                message += "\nResolve the cause, then preview the plan with gwflow run --dry-run --details."
+            if baseline is None:
+                # Keep an unreadable baseline a validation failure in status.
+                raise WorkflowError(message) from error
+            raise InspectionBlocker("input_unavailable", message) from error
         if any(baseline["inputs"][path] != value for path, value in observed.items()):
             raise WorkflowError("External inputs changed after preparation; a fresh attempt is required")
         return observed
