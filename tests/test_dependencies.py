@@ -57,19 +57,20 @@ class TaskDependencyTests(LocalBackendTestCase):
         self.cli("run")
         self.assertEqual(Counter((self.work / "trace").read_text().splitlines()), {"producer": 2, "consumer": 1})
 
+    def run_with_fault(self, job, **options):
+        shutil.copy(FIXTURES / "job_fault.py", self.work)
+        (self.work / "job-fault.json").write_text(json.dumps(options))
+        self.cli("-b", "recovery_fixture", "run", env=self.inject(job_fault="c__" + job))
+
     def test_completion_retries_empty_target_of_another_producer_reader(self):
         self.run_complete("a", "b")
-        shutil.copy(FIXTURES / "job_fault.py", self.work)
         store = Store(self.work, results_root="retained data")
         with store.records(store.recorded_current("a")).access() as reader:
             peer = reader.marker.name
-            (self.work / "job-fault.json").write_text(json.dumps({"empty_reader": peer}))
-            self.cli("-b", "recovery_fixture", "run", env=self.inject(job_fault="c__gwflow_complete"))
-            self.settle()
+            self.run_with_fault("gwflow_complete", empty_reader=peer)
+            self.finish()
             self.assertEqual((self.work / "empty-reader").read_text(), peer)
-        result = self.work / "retained data/c/result.txt"
-        self.assertTrue(result.exists(), self.cli("logs", "c__gwflow_complete", "--stderr", "--no-pager"))
-        self.assertEqual(result.read_text(), "datadata")
+        self.assertEqual((self.work / "retained data/c/result.txt").read_text(), "datadata")
         reuse = self.cli("run")
         self.assertNoSubmissions(reuse)
         self.assertEqual(reuse.count("Reuse"), 3)
@@ -144,9 +145,7 @@ class TaskDependencyTests(LocalBackendTestCase):
         self.assertNotIn("Active consumer c:", self.cli("run", "a", "--force", "--dry-run", "--details"))
 
     def wrong_generation_before(self, job):
-        shutil.copy(FIXTURES / "job_fault.py", self.work)
-        (self.work / "job-fault.json").write_text(json.dumps({"gate_before_preparation": True}))
-        self.cli("-b", "recovery_fixture", "run", env=self.inject(job_fault="c__" + job))
+        self.run_with_fault(job, gate_before_preparation=True)
         self.wait_for(lambda: (self.work / "preparation-held").exists())
         record = record_path(self.work, "a", "operations/*/completion.json")
         saved = read_record(record)
@@ -171,9 +170,7 @@ class TaskDependencyTests(LocalBackendTestCase):
         self.wrong_generation_before("combine")
 
     def test_consumer_finishing_still_protects_bound_producers(self):
-        shutil.copy(FIXTURES / "job_fault.py", self.work)
-        (self.work / "job-fault.json").write_text(json.dumps({"gate_after_manifest": True}))
-        self.cli("-b", "recovery_fixture", "run", env=self.inject(job_fault="c__gwflow_complete"))
+        self.run_with_fault("gwflow_complete", gate_after_manifest=True)
         self.wait_for(lambda: (self.work / "manifest-held").exists())
         try:
             self.assertIn("consumer", (self.work / "trace").read_text().splitlines())

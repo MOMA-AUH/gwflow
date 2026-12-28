@@ -113,9 +113,8 @@ class _Marker(NamedTuple):
     def _check(self, directory):
         # Check the inode last so a same-owner replacement during readlink
         # cannot authorize removal.
-        owner = _read_owner(directory, self.name)
-        info = _marker_stat(directory, self.name)
-        if info.st_ino != self.inode or owner != self.owner:
+        if (_read_owner(directory, self.name) != self.owner
+                or _marker_stat(directory, self.name).st_ino != self.inode):
             raise _marker_error(self.name, "changed")
 
     def verify(self, directory):
@@ -131,21 +130,22 @@ class _Marker(NamedTuple):
 
 def _inspect(directory, name):
     """Never follow a marker. Refuse unrelated entries in the reserved namespace."""
-    inode = None
+    inode = owner = None
 
     def inspect():
-        nonlocal inode
-        # Pin the first observation. On a retry, check the inode after the
-        # read so that even a same-owner replacement during it is rejected.
-        retry = inode is not None
+        nonlocal inode, owner
+        # Pin both observations across retries. A busy final stat must not
+        # discard an owner, and readlink can race a same-owner replacement.
         if inode is None:
             inode = _marker_stat(directory, name).st_ino
-        owner = _read_owner(directory, name)
-        if retry and _marker_stat(directory, name).st_ino != inode:
-            raise _marker_error(name, "changed")
-        if not _OWNER.fullmatch(owner):
+        observed = _read_owner(directory, name)
+        if not _OWNER.fullmatch(observed):
             raise WorkflowError(f"Malformed attempt record access owner: {name}. "
                                 "Confirm owner inactivity before recovery.")
+        if owner is None:
+            owner = observed
+        if owner != observed or _marker_stat(directory, name).st_ino != inode:
+            raise _marker_error(name, "changed")
         return _Marker(name, owner, inode)
 
     return _retry_marker("inspect", name, inspect)

@@ -2370,29 +2370,31 @@ Roots default to `work/` and `results/` beneath the workflow directory. A Task's
 results directory defaults to its name; `result_dir` supplies an optional relative
 grouping path, and the factory's retained mappings supply filenames inside it.
 
-The bookkeeping filesystem must support exclusive creation of symlink names,
-stable inode identities and coherent directory listings across hosts. A listing
-must include entries present for the entire scan, even if other entries come
-and go. Each attempt record reader or writer creates a unique temporary
-`.record-access-*` symlink before checking for other participants. This
-requires write access even for inspection.
+The bookkeeping filesystem must support atomic, exclusive creation of symlink
+names, stable inode identities and coherent directory listings across hosts.
+A listing must include entries present for the entire scan, even if other
+entries come and go. Each attempt record reader or writer creates a unique
+temporary `.record-access-*` symlink before checking for other participants.
+This requires write access even for inspection.
 Readers can share access. A writer needs exclusive access for the entire
 record update, compaction or restoration. Conflicting participants withdraw
 and retry. The marker is removed before computation or a scheduler wait.
 
 On some BeeGFS mounts a new symlink may briefly appear with an empty target.
-The complete owner must become readable on the same inode. An empty target
-and “device or resource busy” (`EBUSY`) share a limit of five retries per
-marker operation. Delays are 2, 4, 8, 16 and 32 milliseconds, for at most
+The complete owner must become readable on the same inode and remain
+unchanged until withdrawal. An empty target and “device or resource busy”
+(`EBUSY`) share a limit of five retries per marker operation.
+Delays are 2, 4, 8, 16 and 32 milliseconds, for at most
 62 milliseconds of added sleep even when the two conditions alternate.
 Only the affected operation repeats. These retries never repeat computation
 or a record update.
 
 Creation repeats exclusively at the same name. An existing entry leaves
 ownership uncertain and stops access. Inspection checks the symlink without
-following it and preserves the first observed inode across retries. Each
-removal attempt verifies the marker's identity and owner again. A peer can
-withdraw during inspection. An empty target alone does not establish
+following it. It keeps the first observed inode and owner across retries and
+rejects malformed nonempty owners immediately. Each removal attempt verifies
+the marker's identity and owner again. A peer can withdraw during
+inspection. An empty target alone does not establish
 withdrawal, and losing the caller's own marker is an error.
 
 If contention persists, retry the workflow after it clears. For a repeatedly

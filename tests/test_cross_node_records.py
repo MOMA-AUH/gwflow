@@ -47,6 +47,16 @@ class CrossNodeRecordTests(unittest.TestCase):
         records.initialize()
         return task, attempt, records
 
+    def records_with_root(self):
+        task, attempt, records = self.new_records()
+        return task / "attempts" / attempt["attempt"], records
+
+    def records_with_peer(self, mode):
+        root, records = self.records_with_root()
+        peer = root / (f".record-access-{mode}-" + "f" * 32)
+        peer.symlink_to("remote/boot/123")
+        return root, records, peer
+
     def overlap(self, phase, hook, *, same_name=False):
         task, attempt, records = self.new_records()
         path = task / "attempts" / attempt["attempt"] / "record-state.json"
@@ -160,8 +170,7 @@ class CrossNodeRecordTests(unittest.TestCase):
         self.assertEqual(records.read("a.json"), {"writer": "A"})
 
     def test_substituted_access_marker_cannot_authorize_publication(self):
-        task, attempt, records = self.new_records()
-        root = task / "attempts" / attempt["attempt"]
+        root, records = self.records_with_root()
         with self.assertRaises(WorkflowError), records.access(write=True):
             marker, = root.glob(".record-access-w-*")
             marker.unlink()
@@ -172,8 +181,7 @@ class CrossNodeRecordTests(unittest.TestCase):
         self.assertIsNone(records.read("a.json"))
 
     def test_empty_writer_target_after_publication_retries_only_verification(self):
-        task, attempt, records = self.new_records()
-        root = task / "attempts" / attempt["attempt"]
+        root, records = self.records_with_root()
         readlink = os.readlink
         empty = False
 
@@ -192,34 +200,40 @@ class CrossNodeRecordTests(unittest.TestCase):
         self.assertEqual(json.loads((root / "record-state.json").read_text())["revision"], 1)
         self.assertFalse(list(root.glob(".record-access-*")))
 
-    def test_substituted_reader_during_empty_target_retry_is_preserved(self):
-        task, attempt, records = self.new_records()
-        root = task / "attempts" / attempt["attempt"]
-        peer = root / (".record-access-r-" + "f" * 32)
-        peer.symlink_to("remote/boot/123")
-        readlink = os.readlink
-        empty = False
+    def test_substituted_reader_during_inspection_retry_is_preserved(self):
+        readlink, stat = os.readlink, os.stat
+        for fault in ("empty read", "busy stat"):
+            with self.subTest(fault=fault):
+                root, records, peer = self.records_with_peer("r")
+                pending = True
 
-        def substitute(path, **kwargs):
-            nonlocal empty
-            owner = readlink(path, **kwargs)
-            if path == peer.name:
-                if not empty:
-                    empty = True
-                    return ""
-                replacement = root / "replacement"
-                replacement.symlink_to(owner)
-                replacement.replace(peer)
-            return owner
+                def busy_stat(path, **kwargs):
+                    nonlocal pending
+                    if path == peer.name and pending and fault == "busy stat":
+                        pending = False
+                        raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), path)
+                    return stat(path, **kwargs)
 
-        with patch("os.readlink", substitute), self.assertRaisesRegex(WorkflowError, "marker changed"):
-            records.read("a.json")
-        self.assertEqual(list(root.glob(".record-access-*")), [peer])
-        self.assertEqual(os.readlink(peer), "remote/boot/123")
+                def substitute(path, **kwargs):
+                    nonlocal pending
+                    owner = readlink(path, **kwargs)
+                    if path == peer.name:
+                        if pending:
+                            pending = False
+                            return ""
+                        replacement = root / "replacement"
+                        replacement.symlink_to(owner)
+                        replacement.replace(peer)
+                    return owner
+
+                with (patch("os.readlink", substitute), patch("os.stat", busy_stat),
+                      self.assertRaisesRegex(WorkflowError, "marker changed")):
+                    records.read("a.json")
+                self.assertEqual(list(root.glob(".record-access-*")), [peer])
+                self.assertEqual(os.readlink(peer), "remote/boot/123")
 
     def test_empty_verification_and_busy_removal_share_one_retry_limit(self):
-        task, attempt, records = self.new_records()
-        root = task / "attempts" / attempt["attempt"]
+        root, records = self.records_with_root()
         readlink = os.readlink
         marker = None
         reads = 0
@@ -240,14 +254,11 @@ class CrossNodeRecordTests(unittest.TestCase):
               self.assertRaisesRegex(WorkflowError, "Cannot remove .*Retry")):
             with records.access() as reader:
                 marker = reader.marker.name
-        self.assertEqual(sleep.call_count, 5)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.002, 0.004, 0.008, 0.016, 0.032])
         self.assertEqual(list(root.glob(".record-access-*")), [root / marker])
 
     def test_unresolved_empty_peer_fails_closed_and_withdraws_only_our_marker(self):
-        task, attempt, records = self.new_records()
-        root = task / "attempts" / attempt["attempt"]
-        peer = root / (".record-access-r-" + "f" * 32)
-        peer.symlink_to("remote/boot/123")
+        root, records, peer = self.records_with_peer("r")
         readlink = os.readlink
         busy = OSError(errno.EBUSY, os.strerror(errno.EBUSY), peer.name)
         io_error = OSError(errno.EIO, os.strerror(errno.EIO), peer.name)
@@ -278,10 +289,7 @@ class CrossNodeRecordTests(unittest.TestCase):
                 self.assertEqual(os.readlink(peer), "remote/boot/123")
 
     def test_only_a_peer_can_withdraw_after_an_empty_read(self):
-        task, attempt, records = self.new_records()
-        root = task / "attempts" / attempt["attempt"]
-        peer = root / (".record-access-w-" + "f" * 32)
-        peer.symlink_to("remote/boot/123")
+        root, records, peer = self.records_with_peer("w")
         readlink = os.readlink
 
         def withdraw(path, **kwargs):
@@ -298,3 +306,38 @@ class CrossNodeRecordTests(unittest.TestCase):
                 records.publish("a.json", {"writer": "A"})
         self.assertIsNone(records.read("a.json"))
         self.assertFalse(list(root.glob(".record-access-*")))
+
+    def test_busy_metadata_cannot_hide_a_bad_owner_after_an_empty_read(self):
+        readlink, stat = os.readlink, os.stat
+        for participant, owner, reason in (
+            ("peer", "bad", "Malformed"),
+            ("peer", "other/boot/325", "marker changed"),
+            ("caller", "other/boot/325", "marker changed"),
+        ):
+            with self.subTest(participant=participant, owner=owner):
+                root, records, peer = self.records_with_peer("r")
+                marker = peer.name if participant == "peer" else None
+                replies = ["", owner]
+                busy = False
+
+                def bad_owner(path, **kwargs):
+                    nonlocal busy
+                    if path == marker and replies:
+                        reply = replies.pop(0)
+                        busy = bool(reply)
+                        return reply
+                    return readlink(path, **kwargs)
+
+                def busy_stat(path, **kwargs):
+                    nonlocal busy
+                    if path == marker and busy:
+                        busy = False
+                        raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), path)
+                    return stat(path, **kwargs)
+
+                with (patch("os.readlink", bad_owner), patch("os.stat", busy_stat),
+                      self.assertRaisesRegex(WorkflowError, reason)):
+                    with records.access() as reader:
+                        if marker is None:
+                            marker = reader.marker.name
+                self.assertEqual(set(root.glob(".record-access-*")), {peer, root / marker})
