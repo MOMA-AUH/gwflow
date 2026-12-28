@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from contextlib import contextmanager
 
 from gwf.backends.local import Client, get_socket_path
 
@@ -79,18 +80,37 @@ class ExternalInputTests(LocalBackendTestCase):
         self.assertEqual((self.work / "results/sample/result.txt").read_text(), "changed before preparation\n")
         self.assertIn("Reuse", self.cli("run", "--dry-run"))
 
-    def test_changed_input_immediately_before_installation_prevents_completion(self):
+    @contextmanager
+    def input_before_installation(self):
         env = self.fault(job="gwflow_complete", gate_after_manifest=True)
         self.cli("-b", "recovery_fixture", "run", env=env)
         self.wait_for(lambda: (self.work / "manifest-held").exists())
         try:
-            (self.work / "input.txt").write_text("changed after computation\n")
+            yield self.work / "input.txt"
         finally:
             (self.work / "manifest-release").touch()
         self.settle()
         self.assertFalse((self.work / "results/sample").exists())
+
+    def test_missing_input_before_installation_blocks_completion(self):
+        with self.input_before_installation() as source:
+            source.unlink()
+        log = self.cli("logs", "sample__gwflow_complete", "--stderr", "--no-pager")
+        self.assertIn("External inputs unavailable after preparation", log)
+        self.assertIn(f"Cannot observe external input {source}", log)
+        self.assertIn("[Errno 2]", log)
+        self.assertNotIn("fresh attempt", log)
+        self.assertIn("gwflow run --dry-run", log)
+        self.assertNextAction("sample", "blocked", "input_unavailable")
+
+    def test_changed_input_immediately_before_installation_prevents_completion(self):
+        with self.input_before_installation() as source:
+            source.write_text("changed after computation\n")
         self.assertIn("fresh attempt", self.cli("run", "--dry-run"))
-        self.assertIn("changed after preparation", self.cli("logs", "sample__gwflow_complete", "--stderr", "--no-pager"))
+        log = self.cli("logs", "sample__gwflow_complete", "--stderr", "--no-pager")
+        self.assertIn("changed after preparation", log)
+        self.assertIn("a fresh attempt is required", log)
+        self.assertNextAction("sample", "run", "inputs_changed")
 
     def test_interrupted_baseline_publication_can_restart_same_attempt(self):
         env = self.fault(crash_before_baseline=True)

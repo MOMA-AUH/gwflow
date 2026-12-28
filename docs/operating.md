@@ -566,6 +566,13 @@ preserves the logical evidence in one document and removes redundant metadata.
 Success leaves at most two metadata files in one directory per attempt. Logs and
 work, result, and staging data are outside this bound.
 
+If a worker cannot check External inputs after preparation, inspect the job's
+stderr for the cause. Resolve the file or producer record problem and preview
+again with `gwflow run --dry-run --details`. If the plan shows `Finish`, an
+ordinary `gwflow run` retries Completion on the same Task attempt and preserves
+valid computation. A confirmed change against the Input baseline requires a
+fresh attempt.
+
 A compaction error fails the completion job and blocks dependent work, even when
 retained outputs and Completion evidence are valid. Status reports
 `record compaction unfinished`. After resolving the storage error, use
