@@ -173,6 +173,18 @@ if mode := options.get("busy_remove"):
 
     os.remove = busy_remove
 
+if peer := options.get("empty_reader"):
+    original_readlink = os.readlink
+
+    def empty_once(path, **kwargs):
+        target = original_readlink(path, **kwargs)
+        if path == peer and not (work / "empty-reader").exists():
+            (work / "empty-reader").write_text(path)
+            return ""
+        return target
+
+    os.readlink = empty_once
+
 if options.get("gate_before_preparation"):
     gate("preparation")
 if "execution_path" in options:

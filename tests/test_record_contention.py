@@ -50,7 +50,9 @@ class RecordContentionTests(LocalBackendTestCase):
             name = args[1] if operation == "symlink" else args[0]
             if str(name).startswith(".record-access-"):
                 attempts.append(name)
-                fault(name, kwargs["dir_fd"], len(attempts))
+                result = fault(name, kwargs["dir_fd"], len(attempts))
+                if result is not None:
+                    return result
             return original(*args, **kwargs)
 
         with chdir(self.work), patch.object(os, operation, intercept):
@@ -147,20 +149,22 @@ class RecordContentionTests(LocalBackendTestCase):
                     self.assertIn("Retry", output)
                 self.assertEqual(list(self.work.rglob(".record-access-*")), [peer])
 
-    def test_elapsed_time_while_busy_never_resolves_a_remote_writer(self):
+    def test_elapsed_time_during_mixed_retries_never_resolves_a_remote_writer(self):
         peer = self.create_peer("w", "remote/boot/123")
         clock = time.monotonic
         elapsed = 0
 
-        def busy_once(name, directory, count):
+        def empty_then_busy(name, directory, count):
             nonlocal elapsed
             if name == peer.name:
                 elapsed += 120
                 if elapsed == 120:
+                    return ""
+                if elapsed == 240:
                     raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), name)
 
         with patch("time.monotonic", lambda: clock() + elapsed):
-            _, output = self.dry_run_with_marker_fault("readlink", busy_once, success=False)
+            _, output = self.dry_run_with_marker_fault("readlink", empty_then_busy, success=False)
         self.assertIn("still held by remote/boot/123", output)
         self.assertIn("Confirm owner inactivity", output)
         self.assertEqual(list(self.work.rglob(".record-access-*")), [peer])

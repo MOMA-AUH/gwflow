@@ -1,5 +1,6 @@
 """Concurrent sessions whose advisory locks are local to each worker."""
 
+import errno
 import fcntl
 import json
 import multiprocessing
@@ -45,6 +46,16 @@ class CrossNodeRecordTests(unittest.TestCase):
         records = AttemptRecords(task, attempt)
         records.initialize()
         return task, attempt, records
+
+    def records_with_root(self):
+        task, attempt, records = self.new_records()
+        return task / "attempts" / attempt["attempt"], records
+
+    def records_with_peer(self, mode):
+        root, records = self.records_with_root()
+        peer = root / (f".record-access-{mode}-" + "f" * 32)
+        peer.symlink_to("remote/boot/123")
+        return root, records, peer
 
     def overlap(self, phase, hook, *, same_name=False):
         task, attempt, records = self.new_records()
@@ -159,8 +170,7 @@ class CrossNodeRecordTests(unittest.TestCase):
         self.assertEqual(records.read("a.json"), {"writer": "A"})
 
     def test_substituted_access_marker_cannot_authorize_publication(self):
-        task, attempt, records = self.new_records()
-        root = task / "attempts" / attempt["attempt"]
+        root, records = self.records_with_root()
         with self.assertRaises(WorkflowError), records.access(write=True):
             marker, = root.glob(".record-access-w-*")
             marker.unlink()
@@ -169,3 +179,165 @@ class CrossNodeRecordTests(unittest.TestCase):
         self.assertEqual(marker.read_text(), "unowned")
         marker.unlink()
         self.assertIsNone(records.read("a.json"))
+
+    def test_empty_writer_target_after_publication_retries_only_verification(self):
+        root, records = self.records_with_root()
+        readlink = os.readlink
+        empty = False
+
+        def verify(path, **kwargs):
+            nonlocal empty
+            owner = readlink(path, **kwargs)
+            if str(path).startswith(".record-access-w-") and (root / "a.json").exists() and not empty:
+                empty = True
+                return ""
+            return owner
+
+        with patch("os.readlink", verify):
+            records.publish("a.json", {"writer": "A"}, replace=False)
+        self.assertTrue(empty)
+        self.assertEqual(records.read("a.json"), {"writer": "A"})
+        self.assertEqual(json.loads((root / "record-state.json").read_text())["revision"], 1)
+        self.assertFalse(list(root.glob(".record-access-*")))
+
+    def test_substituted_reader_during_inspection_retry_is_preserved(self):
+        readlink, stat = os.readlink, os.stat
+        for fault in ("empty read", "busy stat"):
+            with self.subTest(fault=fault):
+                root, records, peer = self.records_with_peer("r")
+                pending = True
+
+                def busy_stat(path, **kwargs):
+                    nonlocal pending
+                    if path == peer.name and pending and fault == "busy stat":
+                        pending = False
+                        raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), path)
+                    return stat(path, **kwargs)
+
+                def substitute(path, **kwargs):
+                    nonlocal pending
+                    owner = readlink(path, **kwargs)
+                    if path == peer.name:
+                        if pending:
+                            pending = False
+                            return ""
+                        replacement = root / "replacement"
+                        replacement.symlink_to(owner)
+                        replacement.replace(peer)
+                    return owner
+
+                with (patch("os.readlink", substitute), patch("os.stat", busy_stat),
+                      self.assertRaisesRegex(WorkflowError, "marker changed")):
+                    records.read("a.json")
+                self.assertEqual(list(root.glob(".record-access-*")), [peer])
+                self.assertEqual(os.readlink(peer), "remote/boot/123")
+
+    def test_empty_verification_and_busy_removal_share_one_retry_limit(self):
+        root, records = self.records_with_root()
+        readlink = os.readlink
+        marker = None
+        reads = 0
+
+        def alternating(path, **kwargs):
+            nonlocal reads
+            if path == marker:
+                reads += 1
+                if reads % 2:
+                    return ""
+            return readlink(path, **kwargs)
+
+        def busy(path, **kwargs):
+            self.assertEqual(path, marker)
+            raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), path)
+
+        with (patch("os.readlink", alternating), patch("os.remove", busy), patch("time.sleep") as sleep,
+              self.assertRaisesRegex(WorkflowError, "Cannot remove .*Retry")):
+            with records.access() as reader:
+                marker = reader.marker.name
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.002, 0.004, 0.008, 0.016, 0.032])
+        self.assertEqual(list(root.glob(".record-access-*")), [root / marker])
+
+    def test_unresolved_empty_peer_fails_closed_and_withdraws_only_our_marker(self):
+        root, records, peer = self.records_with_peer("r")
+        readlink = os.readlink
+        busy = OSError(errno.EBUSY, os.strerror(errno.EBUSY), peer.name)
+        io_error = OSError(errno.EIO, os.strerror(errno.EIO), peer.name)
+        for replies, reason in (
+            ([""] * 6, "empty symlink target"),
+            (["", busy] * 3, os.strerror(errno.EBUSY)),
+            (["", "unknown"], "Malformed"),
+            (["", io_error], os.strerror(errno.EIO)),
+        ):
+            with self.subTest(reason=reason):
+                def interrupted(path, **kwargs):
+                    if path != peer.name:
+                        return readlink(path, **kwargs)
+                    reply = replies.pop(0)
+                    if isinstance(reply, OSError):
+                        raise reply
+                    return reply
+
+                before = len(os.listdir("/proc/self/fd"))
+                with patch("os.readlink", interrupted), self.assertRaises(WorkflowError) as failure:
+                    records.read("a.json")
+                self.assertEqual(len(os.listdir("/proc/self/fd")), before)
+                self.assertFalse(replies)
+                self.assertIn(peer.name, str(failure.exception))
+                self.assertIn(reason, str(failure.exception))
+                self.assertRegex(str(failure.exception), "Retry|Check|Confirm")
+                self.assertEqual(list(root.glob(".record-access-*")), [peer])
+                self.assertEqual(os.readlink(peer), "remote/boot/123")
+
+    def test_only_a_peer_can_withdraw_after_an_empty_read(self):
+        root, records, peer = self.records_with_peer("w")
+        readlink = os.readlink
+
+        def withdraw(path, **kwargs):
+            owner = readlink(path, **kwargs)
+            if str(path).startswith(".record-access-w-"):
+                os.unlink(path, **kwargs)
+                return ""
+            return owner
+
+        with patch("os.readlink", withdraw):
+            self.assertIsNone(records.read("a.json"))
+            self.assertFalse(peer.is_symlink())
+            with self.assertRaisesRegex(WorkflowError, "marker disappeared"):
+                records.publish("a.json", {"writer": "A"})
+        self.assertIsNone(records.read("a.json"))
+        self.assertFalse(list(root.glob(".record-access-*")))
+
+    def test_busy_metadata_cannot_hide_a_bad_owner_after_an_empty_read(self):
+        readlink, stat = os.readlink, os.stat
+        for participant, owner, reason in (
+            ("peer", "bad", "Malformed"),
+            ("peer", "other/boot/325", "marker changed"),
+            ("caller", "other/boot/325", "marker changed"),
+        ):
+            with self.subTest(participant=participant, owner=owner):
+                root, records, peer = self.records_with_peer("r")
+                marker = peer.name if participant == "peer" else None
+                replies = ["", owner]
+                busy = False
+
+                def bad_owner(path, **kwargs):
+                    nonlocal busy
+                    if path == marker and replies:
+                        reply = replies.pop(0)
+                        busy = bool(reply)
+                        return reply
+                    return readlink(path, **kwargs)
+
+                def busy_stat(path, **kwargs):
+                    nonlocal busy
+                    if path == marker and busy:
+                        busy = False
+                        raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), path)
+                    return stat(path, **kwargs)
+
+                with (patch("os.readlink", bad_owner), patch("os.stat", busy_stat),
+                      self.assertRaisesRegex(WorkflowError, reason)):
+                    with records.access() as reader:
+                        if marker is None:
+                            marker = reader.marker.name
+                self.assertEqual(set(root.glob(".record-access-*")), {peer, root / marker})
