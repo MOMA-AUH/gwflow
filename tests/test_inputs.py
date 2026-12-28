@@ -101,8 +101,7 @@ class ExternalInputTests(LocalBackendTestCase):
         self.assertIn("[Errno 2]", log)
         self.assertNotIn("fresh attempt", log)
         self.assertIn("gwflow run --dry-run", log)
-        row, = json.loads(self.cli_result("status", "--json").stdout)["tasks"]
-        self.assertEqual((row["next_action"], row["reason"]["code"]), ("blocked", "input_unavailable"))
+        self.assertNextAction("sample", "blocked", "input_unavailable")
 
     def test_changed_input_immediately_before_installation_prevents_completion(self):
         with self.input_before_installation() as source:
@@ -111,8 +110,7 @@ class ExternalInputTests(LocalBackendTestCase):
         log = self.cli("logs", "sample__gwflow_complete", "--stderr", "--no-pager")
         self.assertIn("changed after preparation", log)
         self.assertIn("a fresh attempt is required", log)
-        row, = json.loads(self.cli_result("status", "--json").stdout)["tasks"]
-        self.assertEqual((row["next_action"], row["reason"]["code"]), ("run", "inputs_changed"))
+        self.assertNextAction("sample", "run", "inputs_changed")
 
     def test_interrupted_baseline_publication_can_restart_same_attempt(self):
         env = self.fault(crash_before_baseline=True)

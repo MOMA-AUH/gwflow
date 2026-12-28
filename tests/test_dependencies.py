@@ -78,6 +78,20 @@ class TaskDependencyTests(LocalBackendTestCase):
     def test_completion_can_finish_after_direct_producer_inspection_fails(self):
         self.check_completion_after_inspection_failure("a")
 
+    def test_completion_explains_unreadable_producer_directory(self):
+        self.run_with_fault("gwflow_complete", gate_before_preparation=True)
+        self.wait_for(lambda: (self.work / "preparation-held").exists())
+        producer = selected_attempt_directory(self.work, "a").parents[1]
+        mode = producer.stat().st_mode
+        try:
+            producer.chmod(0)
+            (self.work / "preparation-release").touch()
+            self.settle()
+        finally:
+            producer.chmod(mode)
+        self.assertFalse((self.work / "retained data/c").exists())
+        self.assert_inspection_failure("[Errno 13]")
+
     def test_completion_can_finish_after_transitive_producer_inspection_fails(self):
         # A transitive producer is checked after the consumer's own Input
         # baseline has been read and its direct producer paths resolved.
@@ -90,6 +104,16 @@ class TaskDependencyTests(LocalBackendTestCase):
             "root = gwf.task(source, alias='root')\n"
             "producer = empty_task(inputs=[root.outputs['seed']])"))
         self.check_completion_after_inspection_failure("root")
+
+    def assert_inspection_failure(self, cause):
+        log = self.cli("logs", "c__gwflow_complete", "--stderr", "--no-pager")
+        self.assertIn(cause, log)
+        self.assertNotIn("Traceback", log)
+        self.assertNotIn("fresh attempt", log)
+        self.assertNotIn("inputs changed", log)
+        self.assertIn("Cannot check External inputs after preparation", log)
+        self.assertIn("Resolve the cause", log)
+        self.assertIn("gwflow run --dry-run", log)
 
     def check_completion_after_inspection_failure(self, producer):
         self.run_with_fault("gwflow_complete", gate_before_preparation=True)
@@ -108,21 +132,13 @@ class TaskDependencyTests(LocalBackendTestCase):
         self.assertNotRegex(blocked, r"Task c\s+Reuse\s+")
         self.assertNotIn("Would submit c__gwflow_complete", blocked)
         marker.unlink()
-
-        log = self.cli("logs", "c__gwflow_complete", "--stderr", "--no-pager")
-        self.assertIn(cause, log)
-        self.assertNotIn("fresh attempt", log)
-        self.assertNotIn("inputs changed", log)
-        self.assertIn("Cannot check External inputs after preparation", log)
-        self.assertIn("Resolve the cause", log)
-        self.assertIn("gwflow run --dry-run", log)
+        self.assert_inspection_failure(cause)
 
         preview = self.cli("run", "--dry-run", "--details")
         self.assertRegex(preview, r"Task c\s+Finish\s+")
         self.assertIn("Attempt: " + attempts["c"], preview)
         self.assertIn("Would submit c__gwflow_complete", preview)
-        row, = json.loads(self.cli_result("status", "c", "--json").stdout)["tasks"]
-        self.assertEqual((row["next_action"], row["reason"]["code"]), ("finish", "completion_pending"))
+        self.assertNextAction("c", "finish", "completion_pending")
         retry = self.cli("run", "--details")
         self.assertIn("Submitted 1 job across 1 Task", retry)
         self.assertIn("c__gwflow_complete: confirmed submitted", retry)

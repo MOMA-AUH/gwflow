@@ -211,6 +211,10 @@ class LocalBackendTestCase(unittest.TestCase):
         # Cover both the installed bootstrap's gwf log and managed receipts.
         self.assertNotRegex(output, r"Submitted target|Submitted [1-9]\d* jobs? across|[1-9]\d* jobs? confirmed submitted")
 
+    def assertNextAction(self, task, action, reason_code):
+        row, = json.loads(self.cli_result("status", task, "--json").stdout)["tasks"]
+        self.assertEqual((row["next_action"], row["reason"]["code"]), (action, reason_code))
+
     def run_complete(self, *options):
         output = self.cli("run", *options)
         self.finish()
