@@ -91,7 +91,12 @@ class WaitTests(LocalBackendTestCase):
         result = self.terminal_cli(*options, 'wait', '[a]', success=False, merge_stderr=True, width=320)
         self.assertEqual(result.returncode, 1)
         hint = shlex.join(['gwflow', *options, 'run', '--dry-run', '--details', '[a]'])
-        self.assertIn(hint, rendered_lines(result.stdout))
+        display = rendered_lines(result.stdout)
+        self.assertIn(hint, display)
+        self.assertEqual(
+            display.strip().splitlines()[-1].strip(),
+            'Waiting cannot complete; another command is required. Submitted jobs may still be queued or running.',
+        )
 
     def start_wait(self, *args, env=None, cwd=None):
         output = (self.work / 'wait.stdout').open('w')

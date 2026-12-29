@@ -47,13 +47,18 @@ def wait(ctx, selectors, interval, timeout):
     options.extend(verbosity)
     report = WaitReport()
     report.message('Waiting for existing Task attempts.')
-    with report.live():
-        try:
-            _poll(report, options, selectors, verbosity, deadline, interval)
-        except (KeyboardInterrupt, _WaitTimeout) as error:
-            message = 'Waiting interrupted.' if isinstance(error, KeyboardInterrupt) else f'Waiting timed out after {timeout:g} seconds.'
-            report.message(message + ' Submitted jobs may still be queued or running.')
-            raise click.exceptions.Exit(130 if isinstance(error, KeyboardInterrupt) else 124)
+    try:
+        with report.live():
+            failure = _poll(report, options, selectors, verbosity, deadline, interval)
+    except KeyboardInterrupt:
+        failure = 130, 'Waiting interrupted.'
+    except _WaitTimeout:
+        failure = 124, f'Waiting timed out after {timeout:g} seconds.'
+    if failure is not None:
+        code, message = failure
+        # Closing the live display leaves its final table above the exit reason.
+        report.message(message + ' Submitted jobs may still be queued or running.')
+        raise click.exceptions.Exit(code)
 
 
 def _inspect(report, options, selectors, awaited, deadline):
@@ -93,9 +98,7 @@ def _poll(report, options, selectors, verbosity, deadline, interval):
         previous_output = captured
         _pause(deadline, 0)
         if failure:
-            report.message(failure)
-            report.message('Waiting failed. Submitted jobs may still be queued or running.')
-            raise click.exceptions.Exit(returncode if returncode == 2 else 1)
+            return (2 if returncode == 2 else 1), f'{failure}\nWaiting failed.'
         report.scheduler_status(snapshot['scheduler_errors'])
         if awaited is None:
             options = snapshot['inspection_options'] + verbosity
@@ -108,8 +111,7 @@ def _poll(report, options, selectors, verbosity, deadline, interval):
             report.finish()
             return
         if outcome == 'action_required':
-            report.message('Waiting cannot complete; another command is required. Submitted jobs may still be queued or running.')
-            raise click.exceptions.Exit(1)
+            return 1, 'Waiting cannot complete; another command is required.'
         _pause(deadline, interval)
 
 
