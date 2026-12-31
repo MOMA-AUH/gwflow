@@ -123,9 +123,25 @@ class _Marker(NamedTuple):
     def remove(self, directory):
         def remove_verified():
             self._check(directory)
-            os.remove(self.name, dir_fd=directory)
+            try:
+                os.remove(self.name, dir_fd=directory)
+            except OSError as error:
+                # BeeGFS can report EBUSY even though the name is gone.
+                # Only reconcile the unlink itself, never a failed _check.
+                if error.errno != errno.EBUSY or not _withdrawn(directory, self.name):
+                    raise
 
         _retry_marker("remove", self.name, remove_verified)
+
+
+def _withdrawn(directory, name):
+    """Confirm absence of a verified, single-use name after a busy unlink."""
+    try:
+        os.stat(name, dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        # A lookup alone can miss a still-present entry on shared storage.
+        return name not in os.listdir(directory)
+    return False
 
 
 def _inspect(directory, name):
@@ -178,7 +194,7 @@ def transient(directory, name):
 def _conflict(directory, mine, write):
     names = os.listdir(directory)
     if mine not in names:
-        raise _marker_error(mine, "disappeared")
+        raise _marker_error(mine, "disappeared from directory listing")
     for name in names:
         if name == mine or not reserved(name):
             continue
@@ -210,7 +226,7 @@ def guard(directory, root, *, write):
         try:
             marker = _inspect(directory, name)
         except FileNotFoundError as error:
-            raise _marker_error(root / name, "disappeared") from error
+            raise _marker_error(root / name, "disappeared during initial inspection") from error
         if marker.owner != owner:
             raise _marker_error(root / name, "changed")
         try:
@@ -222,7 +238,7 @@ def guard(directory, root, *, write):
             try:
                 marker.remove(directory)
             except FileNotFoundError as error:
-                raise _marker_error(root / name, "disappeared") from error
+                raise _marker_error(root / name, "disappeared during removal") from error
 
         # Withdraw before waiting or checking a remote job. Time alone
         # cannot establish inactivity, even for an apparently stuck writer.

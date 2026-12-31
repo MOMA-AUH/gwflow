@@ -2394,8 +2394,20 @@ ownership uncertain and stops access. Inspection checks the symlink without
 following it. It keeps the first observed inode and owner across retries and
 rejects malformed nonempty owners immediately. Each removal attempt verifies
 the marker's identity and owner again. A peer can withdraw during
-inspection. An empty target alone does not establish
-withdrawal, and losing the caller's own marker is an error.
+inspection. An empty target alone does not establish withdrawal.
+
+Losing the caller's marker before removal stops access. On BeeGFS the
+removal itself can report `EBUSY` after the name has disappeared. Only
+after verifying the owner and inode and attempting that removal does
+gwflow accept withdrawal when both a lookup without following symlinks
+and a fresh directory listing confirm the unique name is absent.
+If the name remains, the usual retry limit and identity checks apply.
+
+When opening `record-state.json` for reading after a successful `stat`,
+gwflow retries a missing-file error (`ENOENT`) on the open alone, using
+the same five delays. The opened file must match the original identity
+and metadata. A missing initial entry, a replacement or a persistent
+failure still stops access.
 
 If contention persists, retry the workflow after it clears. For a repeatedly
 empty target, a malformed nonempty owner, a changed marker or other I/O

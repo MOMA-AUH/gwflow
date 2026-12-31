@@ -288,6 +288,122 @@ class CrossNodeRecordTests(unittest.TestCase):
                 self.assertEqual(list(root.glob(".record-access-*")), [peer])
                 self.assertEqual(os.readlink(peer), "remote/boot/123")
 
+    def test_busy_unlink_on_last_try_does_not_repeat_publication(self):
+        root, records = self.records_with_root()
+        attempts = []
+
+        def busy(path, **kwargs):
+            attempts.append(path)
+            if len(attempts) == 6:
+                os.unlink(path, **kwargs)
+            raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), path)
+
+        with patch("os.remove", busy), patch("time.sleep"):
+            records.publish("a.json", {"writer": "A"}, replace=False)
+        self.assertEqual(len(attempts), 6)
+        self.assertEqual(len(set(attempts)), 1)
+        self.assertEqual(records.read("a.json"), {"writer": "A"})
+        self.assertEqual(json.loads((root / "record-state.json").read_text())["revision"], 1)
+        self.assertFalse(list(root.glob(".record-access-*")))
+
+    def test_busy_unlink_does_not_suppress_session_failure(self):
+        root, records = self.records_with_root()
+
+        def busy(path, **kwargs):
+            os.unlink(path, **kwargs)
+            raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), path)
+
+        with patch("os.remove", busy), self.assertRaisesRegex(RuntimeError, "reader failed"):
+            with records.access():
+                raise RuntimeError("reader failed")
+        self.assertFalse(list(root.glob(".record-access-*")))
+
+    def test_only_busy_unlink_can_be_reconciled(self):
+        for code in (errno.EIO, errno.ENOENT):
+            with self.subTest(code=code):
+                root, records = self.records_with_root()
+
+                def failed(path, **kwargs):
+                    os.unlink(path, **kwargs)
+                    raise OSError(code, os.strerror(code), path)
+
+                with patch("os.remove", failed), self.assertRaises(WorkflowError):
+                    records.read("a.json")
+                self.assertFalse(list(root.glob(".record-access-*")))
+
+    def test_busy_verification_then_missing_is_not_a_completed_unlink(self):
+        root, records = self.records_with_root()
+
+        def lose_marker(path, **kwargs):
+            os.unlink(path, **kwargs)
+            raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), path)
+
+        with self.assertRaisesRegex(WorkflowError, "marker disappeared during removal"):
+            with patch("os.readlink", wraps=os.readlink) as readlink, records.access():
+                readlink.side_effect = lose_marker
+        self.assertFalse(list(root.glob(".record-access-*")))
+
+    def test_busy_unlink_requires_both_lookup_and_listing_to_confirm_absence(self):
+        stat, listdir = os.stat, os.listdir
+        for missing in ("lookup", "listing"):
+            with self.subTest(missing=missing):
+                root, records = self.records_with_root()
+                busy = []
+
+                def refuse(path, **kwargs):
+                    busy.append(path)
+                    raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), path)
+
+                def lookup(path, *args, **kwargs):
+                    if missing == "lookup" and path in busy:
+                        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+                    return stat(path, *args, **kwargs)
+
+                def listing(directory):
+                    return [name for name in listdir(directory) if missing != "listing" or name not in busy]
+
+                with (patch("os.stat", lookup), patch("os.listdir", listing), patch("os.remove", refuse),
+                      patch("time.sleep"), self.assertRaises(WorkflowError)):
+                    records.read("a.json")
+                self.assertEqual(list(root.glob(".record-access-*")), [root / busy[0]])
+
+    def test_missing_state_open_retries_only_the_pinned_document(self):
+        original = os.open
+        for fault, count in (("transient", 2), ("replacement", 2), ("persistent", 6), ("permission", 1)):
+            with self.subTest(fault=fault):
+                root, records = self.records_with_root()
+                state = root / "record-state.json"
+                attempts = []
+
+                def intercept(path, *args, **kwargs):
+                    if path == state.name:
+                        attempts.append(kwargs["dir_fd"])
+                        if fault == "permission":
+                            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+                        if len(attempts) == 1 or fault == "persistent":
+                            if fault == "replacement":
+                                other = root / "replacement"
+                                other.write_bytes(state.read_bytes())
+                                other.replace(state)
+                            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+                    return original(path, *args, **kwargs)
+
+                with patch("os.open", intercept), patch("time.sleep"):
+                    if fault == "transient":
+                        self.assertIsNone(records.read("a.json"))
+                    else:
+                        reason = "changed" if fault == "replacement" else "Cannot open"
+                        with self.assertRaisesRegex(WorkflowError, reason):
+                            records.read("a.json")
+                self.assertEqual(attempts, [attempts[0]] * count)
+                self.assertFalse(list(root.glob(".record-access-*")))
+
+    def test_missing_own_marker_during_cleanup_fails_closed(self):
+        root, records = self.records_with_root()
+        with self.assertRaisesRegex(WorkflowError, "marker disappeared during removal"):
+            with records.access() as reader:
+                (root / reader.marker.name).unlink()
+
     def test_only_a_peer_can_withdraw_after_an_empty_read(self):
         root, records, peer = self.records_with_peer("w")
         readlink = os.readlink

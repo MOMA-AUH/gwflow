@@ -169,17 +169,17 @@ class RecordContentionTests(LocalBackendTestCase):
         self.assertIn("Confirm owner inactivity", output)
         self.assertEqual(list(self.work.rglob(".record-access-*")), [peer])
 
-    def test_missing_marker_after_busy_removal_is_not_assumed_successful(self):
+    def test_busy_removal_with_confirmed_absence_preserves_reuse(self):
         self.run_complete()
 
-        def uncertain(name, directory, count):
+        def removed_but_busy(name, directory, count):
             os.unlink(name, dir_fd=directory)
             raise OSError(errno.EBUSY, os.strerror(errno.EBUSY), name)
 
-        attempts, output = self.dry_run_with_marker_fault("remove", uncertain, success=False)
+        attempts, output = self.dry_run_with_marker_fault("remove", removed_but_busy)
         self.assertEqual(len(attempts), len(set(attempts)))
-        self.assertIn(attempts[0], output)
-        self.assertIn("disappeared", output)
+        self.assertIn("Reuse", output)
+        self.assertFalse(list(self.work.rglob(".record-access-*")))
 
     def test_cleanup_writer_withdraws_while_two_status_readers_are_busy(self):
         self.run_complete()
