@@ -118,9 +118,7 @@ class AttemptRecords:
             raise WorkflowError("Attempt record-state must be a regular, unlinked file")
 
         def decode():
-            with owned_files._regular_at(directory, self._root / _STATE) as fd:
-                if owned_files._signature(os.fstat(fd)) != owned_files._signature(info):
-                    raise WorkflowError("Attempt record-state changed while opening")
+            with owned_files._regular_at(directory, self._root / _STATE, expected=info) as fd:
                 with os.fdopen(fd, closefd=False) as stream:
                     state = json.load(stream)
             if (not isinstance(state, dict) or state.get("kind") != "gwflow.record-state"

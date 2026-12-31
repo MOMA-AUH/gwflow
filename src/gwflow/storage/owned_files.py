@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import sys
+import time
 from collections import OrderedDict
 from contextlib import ExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
@@ -275,16 +276,26 @@ def regular_file(root, relative, *, create=False):
 
 
 @contextmanager
-def _regular_at(parent, path, *, create=False):
+def _regular_at(parent, path, *, create=False, expected=None):
     flags = os.O_NOFOLLOW | os.O_CLOEXEC
     flags |= (os.O_WRONLY | os.O_CREAT | os.O_EXCL) if create else os.O_RDONLY | os.O_NONBLOCK
+    # BeeGFS can briefly miss an entry between stat and open. Only retry
+    # a read pinned to the original signature, never an exclusive create.
+    delays = iter((0.002, 0.004, 0.008, 0.016, 0.032)) if expected is not None and not create else iter(())
+    while True:
+        try:
+            fd = os.open(path.name, flags, 0o600, dir_fd=parent)
+            break
+        except OSError as exc:
+            delay = next(delays, None) if exc.errno == errno.ENOENT else None
+            if delay is None:
+                raise WorkflowError(f"Cannot open regular managed file {path}: {exc}") from exc
+            time.sleep(delay)
     try:
-        fd = os.open(path.name, flags, 0o600, dir_fd=parent)
-    except OSError as exc:
-        raise WorkflowError(f"Cannot open regular managed file {path}: {exc}") from exc
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
             raise WorkflowError(f"Managed output must be a regular file: {path}")
+        _unchanged(path, expected, info)
         yield fd
     finally:
         os.close(fd)
