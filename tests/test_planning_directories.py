@@ -28,36 +28,36 @@ class DirectoryLookupTests(unittest.TestCase):
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "managed directory"
         self.path.mkdir()
 
-    def test_native_openat2_outside_submission_or_walk_if_unavailable(self):
-        syscall = owned_files._syscall
+    def check_lookup(self, syscall):
         results = []
 
         def observed(*args):
             fd = syscall(*args)
             if fd < 0:
-                self.assertIn(ctypes.get_errno(), (errno.ENOSYS, errno.EPERM))
+                self.assertIn(ctypes.get_errno(), (errno.ENOSYS, errno.EPERM, errno.EINTR))
             results.append(fd)
             return fd
 
         with (patch.object(owned_files, "_syscall", observed if syscall is not None else None),
               patch("os.open", wraps=os.open) as walk, owned_files.directory(self.path) as opened):
             self.assertTrue(os.path.samestat(os.fstat(opened), self.path.stat()))
-            if syscall is None or results == [-1]:
+            if syscall is not None:
+                self.assertEqual(len(results), 1)
+            if not results or results[0] < 0:
                 self.assertEqual([call.args[0] for call in walk.call_args_list], list(self.path.parts))
             else:
-                self.assertEqual(results, [opened])
+                self.assertEqual(results[0], opened)
                 walk.assert_not_called()
+
+    def test_native_openat2_outside_submission_or_walk_if_unavailable(self):
+        self.check_lookup(owned_files._syscall)
 
     def test_interrupted_openat2_falls_back_after_one_call(self):
         def interrupted(*args):
             ctypes.set_errno(errno.EINTR)
             return -1
 
-        with (patch.object(owned_files, "_syscall", side_effect=interrupted) as lookup,
-              patch("os.open", wraps=os.open) as walk, owned_files.directory(self.path) as opened):
-            self.assertTrue(os.path.samestat(os.fstat(opened), self.path.stat()))
-        lookup.assert_called_once()
-        self.assertEqual([call.args[0] for call in walk.call_args_list], list(self.path.parts))
+        self.check_lookup(interrupted)
 
 
 class DirectoryObservationTests(LocalBackendTestCase):
