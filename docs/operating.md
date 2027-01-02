@@ -385,7 +385,9 @@ gwflow clean Pair/Left
 
 To browse the same workflow, run `gwflow status Pair`. Press Right to see
 Left, Right and Join. Enter opens the highlighted Task's own jobs. Use
-`gwflow status Pair --static` for a complete tree. The JSON command above
+`gwflow status Pair --static` for a complete tree. Pair shows the combined
+target counts for Left, Right and Join in both status and live wait.
+The JSON command above
 matches the children directly. `gwflow status Pair --json` reports Pair
 alone with its two Lifecycle jobs counted in progress.
 

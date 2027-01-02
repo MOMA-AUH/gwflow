@@ -43,14 +43,23 @@ violate dependency order. Show singletons directly. Distinguish groups from
 Tasks because only Tasks own jobs. The grouped overview compares instances
 across parents within the same selection.
 
-Show Subtree progress on Composite Task rows. Count each computation target
-and Lifecycle job once, including the parent's two jobs. Children at `100/100`
-and `0/2` with parent jobs at `1/2` give `101/104`. If a contribution is
-unknown, show `?/104` with the unknown indicator and explain the Qualified
-Task name and reason in details. Keep the Task's own progress in its details.
-For groups, distinguish reusable instances from job progress and count
-overlapping subtrees only once. Form groups and calculate totals before
-applying search and state filters.
+[Issue #661](https://github.com/MOMA-AUH/gwflow/issues/661) replaces the
+lifecycle-inclusive Subtree progress and the separate own-job fraction in
+human-readable status. Show **Targets completed** on Composite Task rows and
+in their details. Live wait uses the same counts. Preserve each Lifecycle
+job's state in status details and each Task's own job counts in JSON under
+[ADR 0016](0016-limit-initial-json-output-to-status.md).
+
+Count each current computation target once, following child membership at
+every depth. A nested branch at `2/3` and an ordinary child at `1/2` give
+`3/5`. If the child's progress is unknown, show `?/5` with the unknown
+indicator and give its Qualified Task name and reason in details. A branch
+without targets contributes zero and shows a dash without a bar. Keep Task
+state independent of these counts.
+
+Form groups and compute totals before search and state filters. Count
+overlapping selections and subtrees once. Keep the reusable instance fraction
+separate from the target fraction.
 
 ## Browsing and diagnosis
 

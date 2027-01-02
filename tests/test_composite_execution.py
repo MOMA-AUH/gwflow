@@ -69,8 +69,8 @@ gwf = Workflow()
         attempt = self.status(join)[join]["attempt_id"]
         session = TerminalSession([self.executable, "status", join, "--details"], cwd=self.work, size=(160, 40))
         self.addCleanup(session.close)
-        session.wait_for("3/3")
-        # Inspection can also show 3/3 before the Task list accepts keys.
+        session.wait_for("1/1")
+        # Inspection can also show 1/1 before the Task list accepts keys.
         session.wait_for("Enter Open")
         checkpoint = session.send("jj\r")
         session.wait_for("Observed state:", after=checkpoint)

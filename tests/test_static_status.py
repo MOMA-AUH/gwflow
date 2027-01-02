@@ -21,7 +21,16 @@ class StaticStatusTests(LocalBackendTestCase):
                 self.assertNotRegex(terminal, r"\x1b\[|[❯›]")
                 self.assertEqual("Reusable" in terminal, not view)
                 self.assertEqual(terminal.count("[preparation]"), 4 if "--details" in view else 0)
-                self.assertIn("0/3", terminal)
+                self.assertIn("0/1" if view else "0/3", terminal)
+
+    def test_narrow_reports_keep_target_fractions_with_their_bars(self):
+        for width in (24, 32):
+            for view in ((), ("--details",), ("--tree",), ("--grouped",)):
+                with self.subTest(width=width, view=view):
+                    output = self.terminal_cli("status", "mapping__A", *view, "--static",
+                                               width=width, no_color=True).stdout
+                    gap = " " if width == 32 else r"\n +"
+                    self.assertRegex(output, rf"Targets completed:{gap}0/1 \[›+\]")
 
     def test_bars_preserve_counts_unknown_reasons_and_terminal_fallbacks(self):
         for width in (24, 40, 80, 120):
@@ -29,7 +38,7 @@ class StaticStatusTests(LocalBackendTestCase):
                 with self.subTest(width=width, view=view):
                     output = self.terminal_cli("status", *view, "--static", width=width).stdout
                     output = re.sub(r"\x1b\[[0-9;]*m", "", output)
-                    self.assertRegex(output, r"0/3\s+\[›+\]")
+                    self.assertRegex(output, r"0/1\s+\[›+\]" if view else r"0/3\s+\[›+\]")
         workflow = self.work / "workflow.py"
         workflow.write_text(workflow.read_text().replace(
             "a = gwf.task(mapping(), key='A')",
@@ -37,14 +46,14 @@ class StaticStatusTests(LocalBackendTestCase):
             "a = gwf.task(definition, key='A')"))
         output = self.terminal_cli("status", "mapping__A", "--static", width=40).stdout
         output = re.sub(r"\x1b\[[0-9;]*m", "", output)
-        self.assertRegex(output, r"\?/3\s+\[/+\]")
+        self.assertRegex(output, r"\?/1\s+\[/+\]")
         self.assertIn("image unavailable", output)
         self.assertIn("progress not assessed", " ".join(output.split()))
         for options, environment in ((("--plain",), {}), ((), {"TERM": "dumb"}),
                                      ((), {"PYTHONIOENCODING": "ascii"})):
             output = self.terminal_cli("status", "mapping__A", "--static", *options, env=environment).stdout
             self.assertNotRegex(output, r"\x1b\[|[❯›]|\[/+\]")
-            self.assertIn("?/3", output)
+            self.assertIn("?/1", output)
             self.assertIn("image unavailable", output)
 
     def test_filtered_groups_keep_selected_membership_and_separate_match_counts(self):
@@ -72,9 +81,9 @@ class StaticStatusTests(LocalBackendTestCase):
             self.assertIn("Showing 6 of 24 selected Tasks", output)
         output = self.terminal_cli("-b", "recovery_fixture", "status", "*", "--static", env=environment).stdout
         output = re.sub(r"\x1b\[[0-9;]*m", "", output)
-        self.assertRegex(output, r"reusable\s+3/3 \[❯+\]")
-        self.assertRegex(output, r"running\s+2/3 \[❯+›+\]")
-        self.assertRegex(output, r"failed\s+1/3 \[❯+›+\]")
+        self.assertRegex(output, r"reusable\s+1/1 \[❯+\]")
+        self.assertRegex(output, r"running\s+0/1 \[›+\]")
+        self.assertRegex(output, r"failed\s+0/1 \[›+\]")
 
     def test_group_discovery_offers_only_exact_patterns_and_keeps_context(self):
         overview = self.cli("status", "--static")

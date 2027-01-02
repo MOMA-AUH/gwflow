@@ -29,7 +29,7 @@ class StatusLogTerminalTests(LocalBackendTestCase):
         # Older Slurm records have neither a per-Submission nor a store directory.
         (self.work / 'store/.gwf/gwflow/scheduler.json').unlink()
         session = self.terminal('status', 'sample', '--details', env=env, size=(240, 40))
-        session.wait_for('5/5')
+        session.wait_for('3/3')
         checkpoint = session.send('jjl')
         session.wait_for('Choose log stream', after=checkpoint)
         checkpoint = session.send('\r')
@@ -58,9 +58,9 @@ class StatusLogTerminalTests(LocalBackendTestCase):
         current = re.search(r'sample__left: complete; submission ([^\s;]+)', index).group(1)
         first = re.search(r'sample__left: failed \(historical\); submission ([^\s;]+)', index).group(1)
         session = self.terminal('--file', alternate, 'status', 'sample', env=env, size=(240, 40))
-        session.wait_for('5/5')
+        session.wait_for('3/3')
         checkpoint = session.send('\r')
-        session.wait_for('Jobs completed:', after=checkpoint)
+        session.wait_for('Targets completed:', after=checkpoint)
         checkpoint = session.send('j\r')
         session.wait_for('Observed state:', after=checkpoint)
 
@@ -117,7 +117,7 @@ class StatusLogTerminalTests(LocalBackendTestCase):
                             "\nwith open('tty-log-imports', 'a') as stream: stream.write('import\\n')\n")
         session = self.terminal('-b', 'recovery_fixture', 'status', 'sample', '--details',
                                 env=self.inject(record_status=True), size=(120, 40))
-        session.wait_for('5/5')
+        session.wait_for('3/3')
         observations = (self.work / 'backend-observations.jsonl').read_bytes()
         checkpoint = session.send('\x1b[B' * 2 + 'l')
         session.wait_for('Choose log stream', after=checkpoint)
@@ -154,7 +154,7 @@ class StatusLogTerminalTests(LocalBackendTestCase):
         self.run_complete()
         session = self.terminal('status', size=(120, 40))
         session.wait_for('sample')
-        for expected in ('Instance', 'Jobs completed:'):
+        for expected in ('Instance', 'Targets completed:'):
             checkpoint = session.send('\r')
             session.wait_for(expected, after=checkpoint)
         checkpoint = session.send('\x1b[Bl')
@@ -193,7 +193,7 @@ class StatusLogTerminalTests(LocalBackendTestCase):
             'GWFLOW_LOG_READ_PATH': str(path), 'GWFLOW_LOG_READ_GATE': str(gate),
             'GWFLOW_LOG_READ_STARTED': str(started),
         })
-        session.wait_for('5/5')
+        session.wait_for('3/3')
         checkpoint = session.send('\x1b[B' * 2 + 'l')
         session.wait_for('Choose log stream', after=checkpoint)
         checkpoint = session.send('\r')

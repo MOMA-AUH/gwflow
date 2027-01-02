@@ -52,7 +52,7 @@ def captured_tree_snapshot(samples_per_basket=1024):
                      requires_repetition=False, submission=None, backend_id=None, logs={})
                 for local, status in zip(locals_, states)]
         tasks.append(dict(name=name, instance_key=key, in_composition=True, composite=composite,
-                          state=state, cause=cause, completed=states.count("completed"), total=len(jobs),
+                          state=state, cause=cause, completed=int(not composite and name != failed), total=int(not composite),
                           detail=f"Task {cause} failed" if cause else "", jobs=jobs,
                           next_action="Reuse" if state == "reusable" else "Retry", reason="captured workload"))
 

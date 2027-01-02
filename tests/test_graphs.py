@@ -91,17 +91,22 @@ class TaskGraphTests(LocalBackendTestCase):
             "task.retain('right', source=right.output('same.txt'), path='result.txt')\n" +
             "gwf.task(task, alias='sample')\n")
         self.cli("run")
-        self.wait_for(held.exists)
-        def right_failed():
+
+        def ready_for_retry():
             with Client.connect(get_socket_path(self.work)) as client:
-                return LocalStatus.FAILED in client.status().values()
-        self.wait_for(right_failed)
-        self.wait_for(lambda: "done" in (self.work / "trace").read_text().splitlines())
+                states = Counter(client.status().values())
+            # Wait for preparation and done to finish. The trace only records starts.
+            return states[LocalStatus.FAILED] == 1 and states[LocalStatus.COMPLETED] == 2
+
         try:
+            self.wait_for(held.exists)
+            self.wait_for(ready_for_retry)
             for command in (("status", "*",), ("run", "--dry-run")):
                 output = self.cli_result(*command, "--details").stdout
                 if command[0] == "status":
-                    self.assertRegex(output, r"(?m)^sample\s+failed\s+\d+/5")
+                    self.assertRegex(output, r"(?m)^sample\s+failed\s+1/3\b")
+                    self.assertRegex(output, r"sample__done\s+completed")
+                    self.assertRegex(output, r"sample__right\s+failed")
                     self.assertIn("retry available", output)
                 else:
                     self.assertIn("State: failed; Jobs completed:", output)
@@ -198,7 +203,7 @@ class TaskGraphTests(LocalBackendTestCase):
         output = next(line.removeprefix("SOURCE=") for line in logs.splitlines() if line.startswith("SOURCE="))
         Path(output).write_text("damaged source")
         failing.unlink()
-        self.assertRegex(self.cli("status", "*"), r"(?m)^sample\s+failed\s+1/6")
+        self.assertRegex(self.cli("status", "*"), r"(?m)^sample\s+failed\s+0/4")
         self.cli("run")
         self.settle()
         self.assertEqual((self.work / "results/sample/result.txt").read_text(), "leftright")

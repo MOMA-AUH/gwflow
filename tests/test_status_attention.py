@@ -111,7 +111,7 @@ class StatusAttentionTests(LocalBackendTestCase):
             expected = [f"{state}__{index}" for index in range(6)]
             if state == "blocked":
                 expected.append("blocked__image")
-                self.assertRegex(expanded, r"(?m)^blocked__0\s+blocked\s+0/5")
+                self.assertRegex(expanded, r"(?m)^blocked__0\s+blocked\s+0/3")
             self.assertEqual(self.names(expanded), expected)
             self.assertNotIn("Needs attention", expanded)
             self.assertEqual(record.read_text().splitlines(), baseline)
@@ -218,7 +218,7 @@ class StatusAttentionTests(LocalBackendTestCase):
         command = self.commands(output)["blocked"]
         self.assertEqual(command, ["gwflow", "status", "*", "--status", "blocked"])
         expanded = self.cli(*command[1:])
-        self.assertRegex(expanded, r"(?m)^mapping__A\s+blocked\s+\?/6")
+        self.assertRegex(expanded, r"(?m)^mapping__A\s+blocked\s+\?/4")
         for options in ((), ("--plain",)):
             output = self.terminal_cli("status", *options, width=40, no_color=True).stdout
             command = self.commands(output)["blocked"]

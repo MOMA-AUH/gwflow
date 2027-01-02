@@ -157,7 +157,7 @@ class ConsolidatedRecordTests(LocalBackendTestCase):
         checkpoint = session.send("\r")
         session.wait_for("Instance", after=checkpoint)
         checkpoint = session.send("\r")
-        session.wait_for("Jobs completed: 5/5", after=checkpoint)
+        session.wait_for("Targets completed: 3/3", after=checkpoint)
         checkpoint = session.send("\r")
         session.wait_for("Public job:     sample__gwflow_prepare", after=checkpoint)
         session.send("q")

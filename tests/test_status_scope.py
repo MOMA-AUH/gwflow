@@ -119,7 +119,7 @@ class StatusImageScopeTests(test_registry_images.RegistryTestCase):
         before = self.snapshot()
         output = self.cli("status", "consumer")
         self.assertEqual(self.names(output), ["consumer"])
-        self.assertRegex(output, r"(?m)^consumer\s+reusable\s+3/3")
+        self.assertRegex(output, r"(?m)^consumer\s+reusable\s+1/1")
         self.assertEqual(len(self.calls("pull")), 2)
         self.cli("status", "consumer", "--details")
         self.assertEqual(len(self.calls("pull")), 2)

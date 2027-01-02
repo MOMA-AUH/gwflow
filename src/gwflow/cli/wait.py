@@ -25,6 +25,8 @@ def wait(ctx, selectors, interval, timeout):
     """Observe existing Tasks selected by exact names or quoted patterns.
 
     Include descendants of selected composites and required upstream Tasks.
+    Live rows count completed computation targets across each Task's subtree.
+    The header counts complete Tasks. A full bar alone cannot end the wait.
     Keep the initial Task attempts fixed. Submit, retry, and cancel no work.
     Inspect immediately, then pause between checks. Messages use stderr;
     stdout stays empty. Exit 0 on completion, 1 on failure or required action,

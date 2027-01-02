@@ -105,6 +105,10 @@ class JsonJobTests(LocalBackendTestCase):
         self.assertIsNone(prepare["backend_id"])
         self.assertEqual((prepare["state"], prepare["observed_state"]), ("unknown", "unknown"))
         self.assertEqual(row["progress"], {"completed": None, "total": 3})
+        text = self.cli("status", "a", "--details")
+        self.assertRegex(text, r"(?m)^a\s+blocked\s+0/1")
+        self.assertRegex(text, r"\[preparation\]\s+unknown")
+        self.assertNotIn("progress unavailable", text)
         filtered = self.report("a", "--details", "--status", "reusable")
         self.assertEqual(filtered["tasks"], [])
         self.assertEqual(filtered["notices"], document["notices"])
@@ -158,6 +162,7 @@ class JsonJobTests(LocalBackendTestCase):
         jobs = {job["name"]: job for job in row["jobs"]}
         self.assertEqual(row["next_action"], "retry")
         self.assertEqual(row["progress"], {"completed": 2, "total": 5})
+        self.assertRegex(self.cli("status", "sample"), r"failed\s+1/3")
         failed = jobs["sample__right"]
         self.assertEqual((failed["state"], failed["observed_state"]), ("failed", "failed"))
         self.assertEqual(jobs["sample__left"]["state"], "completed")
@@ -174,6 +179,7 @@ class JsonJobTests(LocalBackendTestCase):
         self.assertEqual(retried["attempt_id"], row["attempt_id"])
         self.assertEqual(retried["state"], "reusable")
         self.assertEqual(retried["progress"], {"completed": 5, "total": 5})
+        self.assertRegex(self.cli("status", "sample"), r"reusable\s+3/3")
         self.assertEqual(current["sample__left"], jobs["sample__left"])
         self.assertEqual(current["sample__right"]["state"], "completed")
         self.assertNotEqual(current["sample__right"]["submission_name"], failed["submission_name"])
@@ -246,6 +252,7 @@ class JsonJobTests(LocalBackendTestCase):
         self.assertEqual(row["progress"], {"completed": 0, "total": 3})
         self.assertEqual([job["name"] for job in row["jobs"]],
                          ["a__gwflow_prepare", "a__compute", "a__gwflow_complete"])
+        self.assertRegex(self.cli("status", "a"), r"pending\s+0/1")
         self.run_complete("a")
         refreshed = self.report("a", "--details", env=self.inject(running_prefix="a__removed"))["tasks"][0]
         self.assertNotEqual(refreshed["attempt_id"], before["attempt_id"])

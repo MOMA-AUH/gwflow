@@ -16,6 +16,13 @@ def progress_bar(completed, total, width=14):
     return bar
 
 
+def target_display(completed, total, width=14, *, fraction_width=0):
+    """A branch without computation targets has no meaningful fraction or bar."""
+    if not total:
+        return Text("—")
+    return progress_display(completed, total, width, fraction_width=fraction_width)
+
+
 def progress_display(completed, total, width=14, *, fraction_width=0):
     fraction = f"{'?' if completed is None else completed}/{total}"
     text = Text(fraction.rjust(fraction_width) + " ", style="default not dim not bold")

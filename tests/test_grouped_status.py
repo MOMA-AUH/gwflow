@@ -41,7 +41,7 @@ class GroupedStatusTests(LocalBackendTestCase):
         self.assertRegex(output, r"(?m)^mapping\s+0/3\s+3 pending$")
         self.assertRegex(output, r"(?m)^remapping\s+0/1\s+1 pending$")
         self.assertNotIn("mapping__A", output)
-        self.assertNotIn("Jobs completed", output)
+        self.assertNotIn("Targets completed", output)
 
     def test_tree_keeps_distinct_implementations_in_dependency_order(self):
         (self.work / "second.py").write_text((self.work / "library.py").read_text())
@@ -79,12 +79,12 @@ class GroupedStatusTests(LocalBackendTestCase):
             "gwf.task(mapping(), alias='independent', key='B')\n")
         tree = self.cli("status", "--tree")
         self.assertNotIn("[group] mapping", tree)
-        self.assertRegex(tree, r"\[group\] bridge\s+0/6\s+0/2 reusable")
+        self.assertRegex(tree, r"\[group\] bridge\s+0/2\s+0/2 reusable")
         self.assertLess(tree.index("mapping__first"), tree.index("[group] bridge"))
         self.assertLess(tree.index("bridge__B"), tree.index("mapping__last"))
-        self.assertRegex(tree, r"\[group\] independent\s+0/6\s+0/2 reusable")
+        self.assertRegex(tree, r"\[group\] independent\s+0/2\s+0/2 reusable")
         overview = self.cli("status", "--grouped")
-        self.assertRegex(overview, r"(?m)^mapping\s+0/2\s+2 pending.*0/6\b")
+        self.assertRegex(overview, r"(?m)^mapping\s+0/2\s+2 pending.*0/2\b")
 
     def test_selected_group_follows_its_producer_even_through_an_unselected_task(self):
         (self.work / "workflow.py").write_text(
@@ -124,7 +124,7 @@ class GroupedStatusTests(LocalBackendTestCase):
                 output = self.cli("status", *options)
                 self.assertIn("4 of 4 Tasks selected", output)
                 for name in ("mapping__A", "remapping__B", "mapping__C", "mapping"):
-                    self.assertRegex(output, rf"(?m)^{name}\s+pending\s+0/3")
+                    self.assertRegex(output, rf"(?m)^{name}\s+pending\s+0/1")
                 self.assertNotIn("Reusable", output)
                 self.assertEqual(output.count("[preparation]"), 4 if "--details" in options else 0)
         output = self.cli("status", "mapping__A")
@@ -170,7 +170,8 @@ class GroupedStatusTests(LocalBackendTestCase):
                     record.unlink(missing_ok=True)
                     output = self.cli("-b", "recovery_fixture", "status", *options, env=environment)
                     if "*" in options or "--details" in options:
-                        self.assertRegex(output, rf"(?m)^mapping__A\s+{state}\s+2/3")
+                        completed = 0 if local == "compute" else 1
+                        self.assertRegex(output, rf"(?m)^mapping__A\s+{state}\s+{completed}/1")
                         self.assertNotIn("1 active", output)
                     else:
                         self.assertIn("1 active", output)
@@ -256,7 +257,7 @@ class GroupedStatusTests(LocalBackendTestCase):
         self.assertRegex(output, r"(?m)^sample\s+0/1\s+1 blocked$")
         self.assertIn("Workflow blocked", output)
         output = self.cli("status", "*")
-        self.assertRegex(output, r"(?m)^sample\s+blocked\s+\?/5")
+        self.assertRegex(output, r"(?m)^sample\s+blocked\s+\?/3")
         # A separate rejected computation has no checked completion evidence.
         self.configure_workflow()
         self.cli("-b", "recovery_fixture", "run",
@@ -291,9 +292,9 @@ class GroupedStatusTests(LocalBackendTestCase):
                             "gwf.task(definition, alias='consumer')\n")
         output = self.cli("status", "mapping*", "--status", "pending")
         self.assertIn("3 of 5 Tasks selected", output)
-        self.assertIn("Jobs completed", output)
+        self.assertIn("Targets completed", output)
         self.assertNotIn("Reusable", output)
         output = self.cli("status", "consumer", "--status", "pending")
         self.assertIn("1 of 5 Tasks selected", output)
-        self.assertRegex(output, r"(?m)^consumer\s+pending\s+0/3")
+        self.assertRegex(output, r"(?m)^consumer\s+pending\s+0/1")
         self.assertNotRegex(output, r"(?m)^mapping__A\s")

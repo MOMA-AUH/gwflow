@@ -133,8 +133,10 @@ gwflow logs align__sample_a --history
 For workflows containing a Composite Task, `gwflow status` shows a tree by default.
 Press Right to explore children, Enter to inspect a Task's own jobs, and
 `g` to compare groups. Static reports expand every branch. Selecting a
-composite includes its descendants in text reports. `--json` returns only
-direct matches. See [status views and progress](docs/reference.md#status-views-and-progress).
+composite includes its descendants in text reports. Status and live wait
+count completed computation targets across each branch. `--json` returns
+only direct matches and counts each Task's own jobs, including preparation
+and completion. See [status views and progress](docs/reference.md#status-views-and-progress).
 
 A selected run includes required upstream Tasks and reuses valid results.
 `wait` observes existing work. It does not submit or retry jobs.

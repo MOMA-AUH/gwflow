@@ -93,9 +93,7 @@ def observe_task(task, hints):
                        task.reason_code in ('submission_unresolved', 'activity_conflict')
                        and (unknown or bool(task.superseded_submissions)))
     row = task_row(task, hints)
-    return {'name': task.name, 'attempt': task.attempt['attempt'] if task.attempt else None,
-            'state': row.state, 'reason': reason,
-            'completed': row.completed, 'total': row.total, 'detail': row.detail,
+    return {**row.snapshot_summary(), 'reason': reason,
             'routine': task.action in ('active', 'reuse') and not failures and not missing and row.completed is not None,
             'complete': task.action == 'reuse' and not failures,
             'pending': not failures and not missing and waiting_on_jobs}

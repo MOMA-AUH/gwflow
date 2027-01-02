@@ -30,7 +30,7 @@ class StatusRefreshInteractionTests(LocalBackendTestCase, unittest.IsolatedAsync
             text = await self.shown(app, pilot, 'Showing 31/31 selected')
             self.assertIn('sample_029_end', text)
             await pilot.press('enter')
-            text = await self.shown(app, pilot, 'Jobs completed:')
+            text = await self.shown(app, pilot, 'Targets completed:')
             self.assertIn('sample_029_end', text)
             await pilot.press('escape')
             await self.shown(app, pilot, 'sample_029_end')

@@ -17,7 +17,7 @@ from gwflow.planning.selection import task_selection
 from gwflow.reports.static_status import Report
 from gwflow.reports.status_json import status_document
 from gwflow.reports.task_status import (
-    STATES, selected_groups, selected_rows, show_group_jobs, status_view, subtree_selection, task_groups,
+    STATES, selected_groups, selected_rows, show_group_targets, status_view, subtree_selection, task_groups,
     task_order, tree_structure,
 )
 from gwflow.storage.submission_lock import submission_guard
@@ -65,9 +65,10 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
     Choose at most one override, --tree or --grouped. Neither works with --json.
 
     Text reports include descendants of selected Composite Tasks and count
-    all jobs in each subtree. Ancestors of selected children provide context
-    only. Task details show the Task's own jobs. JSON selects direct matches
-    only and reports each Task's own progress.
+    completed computation targets across each subtree. Ancestors
+    of selected children provide context only. Task details include
+    preparation and completion. JSON selects direct matches only and
+    counts each Task's own jobs, including preparation and completion.
 
     \b
     gwflow status Market            Browse Market and its descendants
@@ -84,7 +85,7 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
     and q to quit.
 
     The tree groups repeated siblings sharing a Task implementation and
-    name prefix. Groups show reusable instances and count each job once
+    name prefix. Groups show reusable instances and count each target once
     across members' subtrees. Select by Task name.
 
     Add --details to expand jobs and branches, with preparation before
@@ -123,7 +124,7 @@ def status(ctx, selectors, statuses, details, plain, tree, grouped, static_repor
                            tree=tree, grouped=grouped, details=details)
         if view == "groups":
             report.overview(selected_groups(workflow, plan, names), selected, total,
-                            show_jobs=show_group_jobs(grouped, (row.in_composition for row in selected)),
+                            show_targets=show_group_targets(grouped, (row.in_composition for row in selected)),
                             matching={row.task.name for row in rows} if statuses else None)
             scope = selectors or ("*",)
             command = inspection_command("status", *scope)

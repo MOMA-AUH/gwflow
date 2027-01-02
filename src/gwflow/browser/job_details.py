@@ -109,7 +109,7 @@ class JobDetailsView(BrowserView):
                 panel.border_title = "Job"
                 yield Static(Text.assemble((label, "bold"), " ", state))
                 if job["requires_repetition"]:
-                    yield Static("Requires repetition for Task progress.")
+                    yield Static("Requires repetition.")
                 for label, value in (("Public job:", job['name']),
                                      ("Submission:", job['submission'] or 'not submitted'),
                                      ("Backend job:", job['backend_id'] if job['backend_id'] is not None else 'unavailable')):

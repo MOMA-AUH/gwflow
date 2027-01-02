@@ -65,7 +65,7 @@ class PlainWorkflowTests(LocalBackendTestCase):
                 names = re.findall(r"^\S+ (\S+)\s+(?:completed|shouldrun) \(id: [^)]+\)$", output, re.MULTILINE)
                 self.assertEqual(set(names), expected)
                 self.assertNotIn("Task status", output)
-                self.assertNotIn("Jobs completed", output)
+                self.assertNotIn("Targets completed", output)
         summary = self.cli_result("status", "--format", "summary").stdout
         self.assertRegex(summary, r"completed\s+1")
         self.assertRegex(summary, r"shouldrun\s+2")

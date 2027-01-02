@@ -10,9 +10,10 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from gwflow.display.progress import progress_display
+from gwflow.display.progress import target_display
 from gwflow.display.states import STATE_STYLES
 from gwflow.display.terminal import supports_decoration
+from gwflow.reports.task_status import snapshot_progress
 
 
 class WaitReport:
@@ -40,7 +41,7 @@ class WaitReport:
         for name, state, completed, total, detail in self.rows:
             icon, style = STATE_STYLES[state]
             table.add_row(Text(name), Text(f"{icon} {state}", style=style),
-                          progress_display(completed, total, width=10), Text(detail))
+                          target_display(completed, total, width=10), Text(detail))
         return Group(Text(self.phase, style='dim'), table)
 
     def scheduler_status(self, errors):
@@ -55,8 +56,12 @@ class WaitReport:
     def update(self, tasks):
         if self.display:
             complete = sum(task['complete'] for task in tasks)
-            rows = [(task['name'], task['state'], task['completed'], task['total'],
-                     '' if task['routine'] else task['detail']) for task in tasks]
+            progress = snapshot_progress(tasks)
+            rows = []
+            for task in tasks:
+                counts = progress[task['name']]
+                rows.append((task['name'], task['state'], counts.completed, counts.total,
+                             '' if task['routine'] else task['detail']))
             self.show(f"Waiting · {complete}/{len(tasks)} Tasks complete", rows)
         for task in tasks:
             # Routine scheduler churn belongs in the live progress, not the log.

@@ -32,7 +32,7 @@ class TaskPresentationTests(LocalBackendTestCase):
                 self.assertNoSubmissions(result.stderr)
                 details = self.cli_result(*command, "--details", success=success).stdout
                 if command[0] == "status":
-                    self.assertRegex(details, r"(?m)^sample\s+blocked\s+\?/5")
+                    self.assertRegex(details, r"(?m)^sample\s+blocked\s+\?/3")
                     self.assertRegex(details, r"left\s+unknown")
                     self.assertNotIn("missing.sif", details)
                 else:
@@ -62,7 +62,7 @@ class TaskPresentationTests(LocalBackendTestCase):
                 detailed = self.cli_result(*command, "--details", success=success).stdout
                 if command[0] == "status":
                     self.assertNotIn(str(damaged), detailed)
-                    self.assertRegex(detailed, r"(?m)^sample\s+blocked\s+4/5")
+                    self.assertRegex(detailed, r"(?m)^sample\s+blocked\s+3/3")
                 else:
                     self.assertIn(str(damaged), detailed)
                     self.assertIn("State: blocked; Jobs completed: 4/5", detailed)
@@ -77,7 +77,7 @@ class TaskPresentationTests(LocalBackendTestCase):
                 result = self.cli_result(*command, "--details")
                 output = result.stdout
                 if command[0] == "status":
-                    self.assertRegex(output, r"(?m)^sample\s+reusable\s+5/5")
+                    self.assertRegex(output, r"(?m)^sample\s+reusable\s+3/3")
                 else:
                     self.assertIn("State: reusable; Jobs completed: 5/5", output)
                 jobs = ["[preparation]", "left", "right", "join", "[completion]"]
@@ -113,14 +113,14 @@ class TaskPresentationTests(LocalBackendTestCase):
         for command in (("status",), ("run", "--dry-run"), ("run",)):
             narrow = self.terminal_cli(*command, "--details", width=32, no_color=True).stdout
             self.assertIn("reusable", narrow)
-            self.assertIn("5/5", narrow)
+            self.assertIn("3/3" if command[0] == "status" else "5/5", narrow)
             if command[0] == "status":
-                self.assertRegex(narrow, r"5/5 \[❯+\]")
+                self.assertRegex(narrow, r"3/3 \[❯+\]")
             for environment in ({"TERM": "dumb"}, {"PYTHONIOENCODING": "ascii"}, {"PYTHONIOENCODING": "shift_jis"}):
                 with self.subTest(command=command, environment=environment):
                     output = self.terminal_cli(*command, "--details", width=40, env=environment, no_color=False).stdout
                     self.assertIn("reusable", output)
-                    self.assertIn("5/5", output)
+                    self.assertIn("3/3" if command[0] == "status" else "5/5", output)
                     self.assertNotRegex(output, "[╭○❯›\\x1b]")
 
     def test_removed_truncation_option_is_rejected_and_absent_from_help(self):
@@ -155,7 +155,7 @@ class TaskPresentationTests(LocalBackendTestCase):
                         self.assertIn("sample__" + local, compact)
                         self.assertEqual(output.count("X"), redirected.count("X"))
                         self.assertEqual(output.count("Q"), redirected.count("Q"))
-                        self.assertIn("?/5", compact)
+                        self.assertIn("?/3" if success else "?/5", compact)
                         self.assertIn("blocked", output)
                         if success:
                             self.assertNotIn(image, compact)
@@ -203,7 +203,7 @@ class TaskPresentationTests(LocalBackendTestCase):
         for command in (("status",), ("run", "--dry-run")):
             output = self.cli_result(*command, "--details").stdout
             if command[0] == "status":
-                self.assertRegex(output, r"(?m)^sample\s+pending\s+0/5")
+                self.assertRegex(output, r"(?m)^sample\s+pending\s+0/3")
                 self.assertNotIn("Attempt:", output)
             else:
                 self.assertIn("State: pending; Jobs completed: 0/5", output)
@@ -230,7 +230,7 @@ class TaskPresentationTests(LocalBackendTestCase):
             output = self.terminal_cli("status", "*", *options, width=32, no_color=True).stdout
             compact = re.sub(r"[\s│]", "", output)
             self.assertIn("Workflowblocked—nonewjobswillbesubmitted.BlockedTasks:" + name, compact)
-            self.assertIn("?/5", output)
+            self.assertIn("?/3", output)
             self.assertNotIn("❯", output)
 
     def test_required_deferral_reminder_is_not_truncated(self):

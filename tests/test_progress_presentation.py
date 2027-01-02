@@ -28,7 +28,8 @@ class ProgressPresentationTests(unittest.TestCase):
             report = Report(None, plain=plain)
             report.console.width = width
             task = dict(state="failed", completed=completed, total=4, detail="")
-            row = SimpleNamespace(**task, task=SimpleNamespace(name="sample"))
+            row = SimpleNamespace(**task, task=SimpleNamespace(name="sample"),
+                                  target_progress=SimpleNamespace(name="sample", **task))
             if source == "browser-task":
                 report.console.print(TaskPrompt(task, ProgressColumns(8, 3, state_width=8), "sample"))
             elif source == "browser-group":
