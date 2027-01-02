@@ -712,14 +712,14 @@ class Store:
             raise WorkflowError(f"Target {local!r} work metadata changed")
 
     @attempt_records.observing
-    def _target_records(self, attempt, targets):
+    def _target_output_metadata(self, attempt, targets):
         return {local: self.checked_target(attempt, local, check_files=False)["outputs"] for local in targets}
 
     @observation_cache.observation()
     def check_targets(self, attempt, targets):
         # Writers wait while the records are read, but not for the files, which can be many.
         if targets:
-            for local, outputs in self._target_records(attempt, targets).items():
+            for local, outputs in self._target_output_metadata(attempt, targets).items():
                 self._check_work(attempt, local, outputs)
 
     @attempt_records.observing

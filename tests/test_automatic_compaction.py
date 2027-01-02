@@ -19,6 +19,10 @@ import test_graphs
 import test_managed_recovery
 
 
+def count_record_loads():
+    return patch.object(AttemptRecords, '_load', autospec=True, side_effect=AttemptRecords._load)
+
+
 class AutomaticCompactionTests(LocalBackendTestCase):
     workers = 4
     configure_workflow = test_graphs.TaskGraphTests.configure_workflow
@@ -84,9 +88,9 @@ class AutomaticCompactionTests(LocalBackendTestCase):
                 with self.subTest(layout=layout, local=local):
                     intent = submission_records.read_intent(store, attempt, local)
                     self.assertEqual(len(intent['dependencies']), count)
-                    with patch.object(AttemptRecords, '_load', autospec=True, side_effect=AttemptRecords._load) as observed:
+                    with count_record_loads() as loads:
                         submission_records.require_dependencies(store, attempt, intent)
-                    self.assertEqual(observed.call_count, 1 if count else 0)
+                    self.assertEqual(loads.call_count, 1 if count else 0)
 
     def test_target_files_are_checked_after_releasing_the_records(self):
         self.run_complete()
@@ -99,10 +103,10 @@ class AutomaticCompactionTests(LocalBackendTestCase):
             self.assertEqual(list(root.glob('.record-access-*')), [], 'Writers would wait for the files')
             return metadata(*args, **kwargs)
 
-        with (patch.object(AttemptRecords, '_load', autospec=True, side_effect=AttemptRecords._load) as observed,
+        with (count_record_loads() as loads,
               patch.object(owned_files, 'metadata', side_effect=without_access) as checked):
             store.check_targets(attempt, ['left', 'right'])
-            self.assertEqual((observed.call_count, checked.call_count), (1, 2))
+            self.assertEqual((loads.call_count, checked.call_count), (1, 2))
         outputs = store.execution_dir(attempt, 'right') / 'committed'
         (outputs / 'same.txt').write_text('changed')
         with self.assertRaisesRegex(WorkflowError, "Target 'right' work metadata changed"):
