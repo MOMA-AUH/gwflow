@@ -153,7 +153,7 @@ Interactive list rows may abbreviate long names with an ellipsis. Detail views
 and copyable commands retain the full names, wrapping where necessary. At narrow
 widths, stack state and progress beneath the name and shorten the bar to fit,
 while keeping the bar, numeric fraction, and state visible. For example, a row
-can show `map_duplex_reads_...__sample_B` above `failed [######----] 3/5`, with the
+can show `map_duplex_reads_...__sample_B` above `failed [######----] 2/3`, with the
 complete Task name available by opening the item. This explicitly revises
 ADR 0007's no-truncation rule for interactive list rows only; static and
 redirected reports continue to preserve complete text.
@@ -275,7 +275,7 @@ selector to match remains in force. Navigation fallback after a successful
 refresh applies to items absent from the resulting view, not to invalid
 selections that would fail an ordinary invocation.
 
-A Task detail screen leads with its state, Jobs completed fraction, the
+A Task detail screen leads with its state, Targets completed fraction, the
 snapshot's Next action and reason, and its job list. On 2026-10-21, the maintainer
 requested removal of the entire "Attempt, paths, and diagnostics" section,
 superseding the earlier requirement for that expandable panel and leaving more
@@ -297,7 +297,7 @@ Esc restores focus to the selected stream.
 Disable `l` in Job details. Access history through the parent Task view, without an `h` shortcut.
 Use the existing bounded log reader without re-inspecting the workflow.
 
-For example, `mapping__B` can show state Failed, Jobs completed 3/5, Next action
+For example, `mapping__B` can show state Failed, Targets completed 2/3, Next action
 Retry, and the reason "The index job failed." Its job list shows preparation,
 align, and sort completed, index failed, and completion pending. Blockers,
 uncertain activity, and required recovery guidance remain visible in the main
@@ -488,25 +488,22 @@ visible. For example, a group with 14 reusable Tasks, 4 active Tasks, and 6 fail
 Tasks displays a 14/24 bar and fraction alongside the active and failed counts.
 The bar does not measure elapsed time or completed jobs.
 
-Task rows and Task detail screens retain a visible progress bar for every Task
-state, including blocked Tasks and Tasks whose completed-job count cannot be
-established. Do not omit the bar merely because the count is unknown. Task
-progress retains its glossary meaning: completed computation and lifecycle jobs
-after excluding steps known to require repetition. Blocked is a Task state, not
-a progress value: a blocked Task can have a known zero, partial, or full count,
-or an unknown count.
+[Issue #661](https://github.com/MOMA-AUH/gwflow/issues/661) revises the earlier
+human-readable fraction that included Lifecycle jobs. Label Task progress
+**Targets completed**. Count valid completed computation targets over the
+current total in status and live wait. Keep preparation and completion visible
+as jobs in details. Use [ADR 0023](0023-show-composite-tasks-as-a-status-tree.md)
+for branches and groups. Preserve the lifecycle-inclusive job counts in
+[JSON status](0016-limit-initial-json-output-to-status.md).
 
-When a Task's completed-job count cannot be established, use a stationary hatched
-bar alongside `?/N` and a concrete reason rather than only the word "unknown".
-For example, `[//////////] ?/5` can accompany "Image unavailable; progress not
-assessed". The bar remains visible and distinct from a known zero such as
-`[          ] 0/5`; it does not animate as if work or inspection were continuing.
-An unresolved submission is another possible reason for an unavailable count.
-These representations preserve uncertainty rather than inventing a completion
-fraction.
+For Tasks with targets, retain the bar in every state. A blocked Task may have
+zero, partial, full or unknown progress. Use a stationary hatched bar alongside
+`?/N` and explain the uncertainty in details, for example an unavailable image
+or unresolved target submission. A branch without targets shows `—` without a
+bar, or `-` in ASCII.
 
 Counted bars show reusable over selected Tasks in a group, completed over total
-jobs in a Task, confirmed backend acceptances over planned submissions during
+computation targets in a Task or subtree, confirmed backend acceptances over planned submissions during
 run, and inspected over in-scope Tasks during inspection. Individual jobs display
 their observed state, such as queued, running, or completed; current observations
 do not provide a within-job completion fraction.
@@ -518,7 +515,7 @@ image <image reference>… 32s" identifies the ongoing operation. Formatted
 terminal commands show activity while waiting. Plain and redirected output use
 concise phase messages on stderr without animation or repeated elapsed-time
 updates. Do not present estimated completion percentages or ETAs. Task bars
-remain present for every Task state as specified above; activity indicators do
+remain present in every Task state with computation targets; activity indicators do
 not change the meaning of a captured Task's progress.
 
 On 2026-10-21, the maintainer approved a counted Task-inspection phase, extending

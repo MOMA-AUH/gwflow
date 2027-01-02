@@ -35,6 +35,7 @@ class TaskRow:
     total: int
     detail: str
     jobs: dict[str, str]
+    completed_targets: int | None
     upstream: str = ""
     own_state: str = field(init=False)
     cause: str | None = None
@@ -45,6 +46,12 @@ class TaskRow:
     @property
     def progress(self):
         return f"{'?' if self.completed is None else self.completed}/{self.total}"
+
+    @property
+    def target_progress(self):
+        """Use current job states after applying retry and fresh-attempt rules."""
+        return TaskProgress(name=self.task.name, completed=self.completed_targets,
+                            total=len(self.task.structure["targets"]), detail=self.detail)
 
     @property
     def in_composition(self):
@@ -95,6 +102,13 @@ class SubtreeProgress:
             self.completed += child.completed
 
 
+def snapshot_progress(tasks):
+    """Combine the current computation target counts captured for each Task."""
+    return subtree_progress(
+        TaskProgress(name=task["name"], completed=task["completed"], total=task["total"], detail=task["detail"])
+        for task in tasks)
+
+
 def subtree_progress(observations):
     """Roll up each selected Task once, before filtering the visible rows."""
     progress = {}
@@ -132,7 +146,7 @@ def status_view(selectors, *, has_composites, tree, grouped, details) -> Literal
     return "tasks"
 
 
-def show_group_jobs(explicit, composition):
+def show_group_targets(explicit, composition):
     """Keep the compact default overview for ordinary-only workflows."""
     return explicit or any(composition)
 
@@ -255,12 +269,14 @@ def task_row(task, hints=CommandHints()):
     if task.action in ("retry", "prepare"):
         detail.append("retry available")
     detail.extend(job_diagnostics(counts, state))
-    if completed is None:
+    targets = [jobs[local] for local in task.structure["targets"]]
+    completed_targets = None if "unknown" in targets else targets.count("completed")
+    if completed_targets is None:
         if not task.observations_available:
             detail.append("progress not assessed: " + (blocking_reason(task.reason) or task.reason))
         else:
             detail.append("progress unavailable: unresolved submission")
-    return TaskRow(task, state, completed, len(jobs), "; ".join(detail), jobs)
+    return TaskRow(task, state, completed, len(jobs), "; ".join(detail), jobs, completed_targets)
 
 
 def format_reason(reason):
@@ -456,7 +472,7 @@ class GroupSummary:
     label: str
     reusable: int
     total: int
-    jobs: SubtreeProgress
+    targets: SubtreeProgress
 
     @property
     def reuse(self):
@@ -466,11 +482,11 @@ class GroupSummary:
 def group_progress(members, progress):
     """A member nested in another member is already counted in its ancestor's subtree."""
     names = set(members)
-    jobs = SubtreeProgress(0, 0)
+    targets = SubtreeProgress(0, 0)
     for name in members:
         if names.isdisjoint(ancestor_names([name])):
-            jobs.include(progress[name])
-    return jobs
+            targets.include(progress[name])
+    return targets
 
 
 def tree_structure(workflow, plan, names):

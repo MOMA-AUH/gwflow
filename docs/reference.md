@@ -696,7 +696,8 @@ they disappear from the array. The array does not enumerate earlier attempts
 or every historical submission.
 
 JSON progress counts only the Task's own current computation targets and
-lifecycle jobs. A Composite Task therefore has two jobs in its JSON total.
+Lifecycle jobs, with or without `--details`. A single-target Task has a JSON
+total of three. A Composite Task has a JSON total of two.
 It excludes removed jobs and work that must repeat. Unknown completion counts
 use null. Full counts can accompany blocked or deferred Tasks and do not prove
 Reuse. A Next action describes a plan. Scope blockers and later reassessment can
@@ -806,9 +807,9 @@ breaking ties.
 
 In the [fruit workflow](../tests/fixtures/fruit.py), Market contains Baskets
 and Count. Baskets contains A and B. Use Right on Market, then move to Baskets
-and press Right to see A and B. Once A finishes, Baskets shows `3/8` and
-Market shows `3/13`. Running Market reuses A, runs the remaining ten jobs and
-brings those totals to `8/8` and `13/13`. Press `r` to see the new observations.
+and press Right to see A and B. Once A finishes, Baskets shows `1/2` and
+Market shows `1/3`. Running Market reuses A, runs the remaining ten jobs and
+brings those totals to `2/2` and `3/3`. Press `r` to see the new observations.
 
 ```sh
 gwflow status Market              # browse the whole subtree
@@ -824,9 +825,9 @@ and effective name prefix. This includes repeated Composite Tasks. For example,
 can have its own `[group] Sort` branch. A single selected instance appears
 directly. Enter or Space toggles a group. Enter on a Task opens its details.
 
-Each group shows reusable instances and completed jobs across the members'
-subtrees. If one of two eight-job instances is reusable and the other has yet
-to start, the group shows `1/2 reusable` and `8/16` jobs. Filtering keeps the
+Each group shows reusable instances and completed targets across the members'
+subtrees. If one of two Baskets instances is reusable and the other has yet
+to start, the group shows `1/2 reusable` and `2/4` targets. Filtering keeps the
 selected membership and totals. If a reader must appear between two instances,
 the tree shows the conflicting instances directly to keep producers before
 readers. For example, `Sort__A` can feed `Check`, which feeds `Sort__B`.
@@ -863,7 +864,7 @@ ASCII connectors.
 Use `g` or `--grouped` to compare instances across parents within the selection,
 for example `gwflow status 'Pair/*' --grouped`. This overview combines even
 instances separated in the tree by dependencies. It shows reusable instances
-and completed jobs, counting each job once per group even when a member is
+and completed targets, counting each target once per group even when a member is
 nested inside another member. `--grouped --details` opens flat Task rows with
 expanded jobs. Choose at most one of `--tree` and `--grouped`. Both are
 incompatible with `--json`.
@@ -872,7 +873,7 @@ In the grouped overview, Enter opens the selected group's members on a
 full-width screen. In the tree, Enter expands or collapses a sibling group
 in place. In both views, Enter on a Task or job opens its details.
 Breadcrumbs show the current location. Task details lead with state,
-Jobs completed, Next action, and the concrete reason, followed by the Jobs table.
+Targets completed, Next action, and the concrete reason, followed by the Jobs table.
 Task details omit the former attempt, paths, and diagnostics panel.
 Job details retain the captured
 submission state and identity even when that work must repeat for Task progress.
@@ -954,7 +955,7 @@ with its panel title and the Jobs table's Name column.
 Tab moves between Jobs and History. Each panel scrolls independently.
 Use Up/Down or j/k to select an entry and Enter to open its Job and Logs panels.
 For Tasks in a composition, Tab also reaches the detail pane. Press Home
-there to see the Task's own progress, then use Up/Down or j/k to scroll.
+there to see the branch's target counts, then use Up/Down or j/k to scroll.
 Historical submissions use the same layout and stream controls as current jobs:
 Up/Down, j/k, or Tab selects stdout/stderr and Enter opens the log. Historical
 details show the recorded state and remain tied to the selected submission across
@@ -1112,26 +1113,29 @@ duplex_mapping        14/24  4 active, 6 failed
 mutect2_calling        18/20  2 queued
 ```
 
-Task rows and expanded jobs follow stable dependency order. **Jobs completed**
-counts preparation, computation, and completion steps, not elapsed time, effort,
-output correctness, or eligibility for Reuse. Fresh attempts start at zero.
-Retries retain valid steps and exclude invalidated dependents; Repair reopens
-completion. Reusable Tasks stay fully complete after work cleanup. Deferred
-Tasks may retain full prior progress while awaiting upstream result recovery.
+Task rows and expanded jobs follow stable dependency order. **Targets completed**
+counts valid completed computation targets over the current total. Preparation
+and completion appear in job details and do not contribute to the fraction.
+A single-target Task starts at `0/1` and can show `finishing 1/1` or `failed 1/1`
+after successful computation. Check the state to determine Reuse.
 
-Human-readable Composite Task rows show **Subtree progress**. Each job counts
-once, including the Task's own preparation and completion and all jobs of its
-descendants. A sibling that reads another child's outputs adds only its own
-jobs. Overlapping selectors and state filters leave these totals unchanged.
-For example, children at `100/100` and `0/2` with parent jobs at `1/2` give
-`101/104`. If a child's progress is unknown, the parent shows `?/104`.
-Open Task details or use static `--details` to see the parent's own progress
-and the Qualified Task name and reason for each unknown contribution.
+Fresh attempts start at zero. Retries keep valid completed targets and exclude
+work that must repeat. Repair that only reopens completion keeps the full count.
+Removed targets drop out. Reusable Tasks retain full counts after work cleanup.
 
-Every Task state retains a progress bar in formatted reports. Unknown completion
-appears as `?/N` with a stationary hatched bar and a concrete explanation, such
-as image unavailability or an unresolved submission. It is distinct from known
-zero progress; plain reports retain the fraction and reason without a bar.
+Composite Task rows and details show **Subtree progress** across all levels of
+children. Count each target once before search and state filters, even with
+overlapping selectors or dependencies between siblings. Upstream Tasks outside
+the branch contribute nothing. A nested branch at `2/3` and a child at `1/2`
+give `3/5`. A branch without targets contributes zero and shows `—` without
+a bar, or `-` in ASCII.
+
+If a target count is unknown, its subtree and group keep the full denominator.
+In the example above, an unknown child changes the parent to `?/5`. Formatted
+views show a stationary hatched bar. Open Task details or use static `--details`
+to see the Qualified Task name and reason, such as an unavailable image or an
+unresolved submission. Plain reports omit the bars.
+
 Interactive views, static reports, and submission progress share the same
 heavy chevrons in standard green, gray light chevrons for the remaining
 track, and yellow slashes for unknown counts. The terminal dim attribute is
@@ -1157,7 +1161,7 @@ reports its jobs in a separate row. A blocked, failed or canceled child can
 determine the composite's state in that priority order.
 The Next action and its reason code still describe the plan for the
 composite itself. For example, before the first run a missing child image
-can leave a 13-job Pair `blocked` at `?/13` with `0/2` own jobs complete.
+can leave a Pair with three computation targets `blocked` at `?/3`.
 In JSON, progress remains `0/2`, `next_action` remains `run` and `attempt_id`
 remains null. The reason names the child and the workflow notice identifies
 which Task prevents submission.
@@ -1312,7 +1316,11 @@ and unknown job outcomes do not reset the limit. Pauses stop when the remaining
 time expires. The timeout must be a finite number greater than zero.
 
 In a terminal, waiting shows the initial inspection phase, then a compact table
-with Task states and job progress. The display stays still between inspections
+with Task states and the same target counts as human-readable status. For
+example, a queued parent with one reusable single-target child and 23 other
+single-target children at zero shows `1/24`. The header counts complete Tasks.
+A failed completion job still fails the wait even if every target succeeded.
+The display stays still between inspections
 and updates when the phase, state, progress counts or visible details change.
 Redirected output reports state changes and a final result. Routine inspection
 phases and internal submission names stay hidden. Failures, required actions,

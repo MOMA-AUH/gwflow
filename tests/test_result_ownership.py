@@ -102,7 +102,7 @@ class OwnershipCommandScalingTests(LocalBackendTestCase):
         self.configure_workflow(800)
         output = self.cli("status", "--static", "task799")
         self.assertIn("1 of 800 Tasks selected", output)
-        self.assertRegex(output, r"(?m)^task799\s+pending\s+0/3\b")
+        self.assertRegex(output, r"(?m)^task799\s+pending\s+0/1\b")
         self.assertNotRegex(output, r"(?m)^task(?!799\b)\d+\s")
 
     def test_fresh_run_of_four_tasks(self):

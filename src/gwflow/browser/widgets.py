@@ -12,7 +12,7 @@ from textual.screen import Screen
 from textual.widgets import Collapsible, OptionList, SelectionList, Static
 from textual.widgets._collapsible import CollapsibleTitle
 
-from gwflow.display.progress import progress_display
+from gwflow.display.progress import progress_display, target_display
 from gwflow.display.states import STATE_STYLES
 
 
@@ -120,7 +120,8 @@ class ProgressColumns:
         if self.detail_width and self.state_width is not None and width >= 70:
             name = self.name_budget(width)
             available = width - name - self.state_width - self.fraction_width - 9 - min(self.detail_width, 20)
-            return max(6, min(14, available))
+            minimum = max(6, len(self.progress_label) - self.fraction_width - 3)
+            return max(minimum, min(14, available))
         return 14
 
     def inline_detail_width(self, width):
@@ -139,7 +140,10 @@ class ProgressColumns:
         return min(self.name_width, max(8, available)), progress
 
     def progress(self, completed, total, *, bar_width=14):
-        return progress_display(completed, total, bar_width, fraction_width=self.fraction_width)
+        text = target_display(completed, total, bar_width, fraction_width=self.fraction_width)
+        if not total:
+            text.pad_right(self.fraction_width + bar_width + 2)
+        return text
 
     def __rich_console__(self, console, options):
         if options.max_width < 70:
@@ -170,10 +174,10 @@ def job_state_text(job):
 
 
 class GroupPrompt:
-    def __init__(self, label, counts, total, matching, columns, jobs=None):
+    def __init__(self, label, counts, total, matching, columns, targets=None):
         self.label, self.counts, self.total, self.matching = label, counts, total, matching
         self.columns = columns
-        self.jobs = jobs
+        self.targets = targets
 
     def __rich_console__(self, console, options):
         states = Text()
@@ -184,11 +188,11 @@ class GroupPrompt:
                 states.append("  ")
             states.append_text(state_text(state))
             states.append(f" {count}")
-        if self.jobs:
+        if self.targets:
             if states:
                 states.append("  ")
-            completed = "?" if self.jobs.completed is None else self.jobs.completed
-            states.append(f"Jobs {completed}/{self.jobs.total}", style="bold")
+            states.append("Targets completed ", style="bold")
+            states.append_text(target_display(self.targets.completed, self.targets.total, width=8))
         name_width, progress_width = self.columns.widths(options.max_width)
         single_line = options.max_width >= 70 and name_width + progress_width + states.cell_len + 4 <= options.max_width
         if single_line:
@@ -302,7 +306,7 @@ class _ProgressPrompt:
             line = Text(self.prefix.fit(self.display_name, options.max_width) + "\n", style=self.style)
             line.append_text(state)
             line.append("  ")
-            line.append_text(progress_display(completed, total, width))
+            line.append_text(target_display(completed, total, width))
         if self.detail and not inline_detail:
             for detail_line in Text(self.detail).wrap(console, max(1, options.max_width - detail_indent)):
                 line.append("\n" + " " * detail_indent + detail_line.plain)
@@ -319,7 +323,7 @@ class TreeGroupPrompt(_ProgressPrompt):
     style = "bold cyan"
 
     def __init__(self, group, columns, prefix, *, detail=""):
-        super().__init__(group.label, group.jobs.completed, group.jobs.total, Text(group.reuse), columns,
+        super().__init__(group.label, group.targets.completed, group.targets.total, Text(group.reuse), columns,
                          prefix=prefix, detail=detail)
 
 

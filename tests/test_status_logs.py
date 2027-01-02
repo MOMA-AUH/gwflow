@@ -55,7 +55,7 @@ class StatusLogInteractionTests(LocalBackendTestCase, unittest.IsolatedAsyncioTe
                             f"\nwith open({str(self.work / 'log-imports')!r}, 'a') as stream: stream.write('import\\n')\n")
         app = self.browser(selectors=('sample',), details=True)
         async with app.run_test(size=(100, 30)) as pilot:
-            await self.shown(app, pilot, '5/5')
+            await self.shown(app, pilot, '3/3')
             inspected = app.snapshot['finished']
             await pilot.press('down', 'down', 'l')
             await self.shown(app, pilot, 'Choose log stream', timeout=3)
@@ -96,7 +96,7 @@ class StatusLogInteractionTests(LocalBackendTestCase, unittest.IsolatedAsyncioTe
         self.addCleanup(app.close_inspection)
         with patch.dict(os.environ, self.inject(record_status=True)):
             async with app.run_test(size=(120, 40)) as pilot:
-                await self.shown(app, pilot, '5/5')
+                await self.shown(app, pilot, '3/3')
                 observed = (self.work / 'backend-observations.jsonl').read_bytes()
                 inspected = app.snapshot['finished']
                 await pilot.press('enter')
@@ -223,7 +223,7 @@ class StatusLogInteractionTests(LocalBackendTestCase, unittest.IsolatedAsyncioTe
         app = self.browser(selectors=('sample',))
         children = Path(f'/proc/{os.getpid()}/task/{os.getpid()}/children')
         async with app.run_test(size=(80, 24)) as pilot:
-            await self.shown(app, pilot, '0/5')
+            await self.shown(app, pilot, '0/3')
             baseline = set(children.read_text().split())
             with (self.work / '.gwf/gwflow-submission.lock').open('a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -234,7 +234,7 @@ class StatusLogInteractionTests(LocalBackendTestCase, unittest.IsolatedAsyncioTe
                     await pilot.press(key)
                     await pilot.pause()
                     if key == 'escape':
-                        await self.shown(app, pilot, '0/5')
+                        await self.shown(app, pilot, '0/3')
                         self.assertEqual(set(children.read_text().split()), baseline)
         self.assertEqual(set(children.read_text().split()), baseline)
         self.assertEqual(app.return_value, 0)
@@ -249,7 +249,7 @@ class StatusLogInteractionTests(LocalBackendTestCase, unittest.IsolatedAsyncioTe
         self.finish()
         app = self.browser(selectors=('sample',))
         async with app.run_test(size=(100, 30)) as pilot:
-            await self.shown(app, pilot, '5/5')
+            await self.shown(app, pilot, '3/3')
             await pilot.press('enter')
             await self.history_loaded(app, pilot)
             table = app.screen.query_one('#history-jobs', DataTable)

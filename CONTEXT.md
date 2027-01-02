@@ -65,10 +65,10 @@ A job introduced by gwflow to prepare a Task for computation or bring it to Comp
 A request to stop a Task's admitted computation and lifecycle jobs, preserving valid completed work and retained outputs without imposing a persistent pause. The request alone does not establish job inactivity.
 
 **Task progress**:
-The count of completed computation targets and lifecycle jobs, relative to their total, after excluding steps known to require repetition; a required fresh attempt starts at zero, while retries and Repair retain valid completed steps. It measures completed steps rather than time, effort, or eligibility for Reuse; the count is unknown when completion cannot be established.
+In human-readable status and live wait, the number of valid completed computation targets relative to the current total. A fresh attempt starts at zero. Retries and Repair retain valid computation. Lifecycle jobs have individual states but do not count toward this fraction. JSON status retains its separate count of each Task's own current jobs, including Lifecycle jobs.
 
 **Subtree progress**:
-The sum of Task progress for a Task and every descendant, counting each computation target and lifecycle job once with equal weight. If any completed count is unknown, the combined completed count is unknown and the total still includes every job. Filtering keeps the full counts. Subtree progress does not establish Reuse.
+The sum of Task progress across a branch of the Task hierarchy. A Composite Task shows this sum for all its descendants. Count each computation target once before filtering. Any unknown contribution makes the completed count unknown while preserving the total. A branch without targets has no fraction. Progress does not establish Completion or Reuse.
 
 **Task state**:
 The primary condition of a Task, summarizing its lifecycle, blockers, and job observations. Blockage, failure, and cancellation take precedence in that order over ongoing work.

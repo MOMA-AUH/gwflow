@@ -41,7 +41,7 @@ class BrowserWorkloadTests(unittest.IsolatedAsyncioTestCase):
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.pause()
             tree = visible_text(app)
-            self.assertRegex(tree, r"▸ Market\s+6146/6150.*failed")
+            self.assertRegex(tree, r"▸ Market\s+2047/2048.*failed")
             self.assertIn("Descendants: 1 failed", tree)
             self.assertNotIn("[group]", tree)
             await pilot.press("right", "right", "right", "right", "right", "right")
@@ -54,13 +54,13 @@ class BrowserWorkloadTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIn("2051/2051 selected; workflow 2051", tree)
                     self.assertRegex(tree, r"(?:…3 | {6})▸ \[group\] Sort")
                     self.assertIn("1023/1024 reusable", tree)
-                    self.assertIn("3070/3072", tree)
+                    self.assertRegex(tree, r"1023/1024 \[❯+›\]")
                     self.assertIn("Descendants: 1 failed", tree)
                     self.assertNotIn("sample_0000", tree)
                     await pilot.press("left", "space")
                     tree = visible_text(app)
                     self.assertRegex(tree, r"▸ Baskets__west")
-                    self.assertIn("3071/3074", tree)
+                    self.assertRegex(tree, r"1023/1024 \[❯+›\]")
                     self.assertIn("Descendants: 1 failed", tree)
                     await pilot.press("right", "right")
             await pilot.press("c")
@@ -68,37 +68,60 @@ class BrowserWorkloadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(app.acquisitions, 1)
             await pilot.press("q")
 
-    async def test_subtree_progress_weights_jobs_and_explains_unknown_contributions(self):
+    async def test_queued_parent_counts_one_reusable_child_among_twenty_four(self):
+        def snapshot():
+            result = captured_tree_snapshot(samples_per_basket=12)
+            for index, task in enumerate(result["tasks"]):
+                task.update(state="queued" if index else "reusable", completed=0 if index else 1,
+                            cause=None, detail="", next_action="Wait" if index else "Reuse")
+                for job in task["jobs"]:
+                    state = "queued" if index else "completed"
+                    job.update(state=state, observed_state=state)
+            return result
+
+        app = CapturedBrowser(tree=True, snapshot_factory=snapshot)
+        async with app.run_test(size=(100, 24)) as pilot:
+            await pilot.pause()
+            self.assertRegex(visible_text(app), r"▸ Market\s+1/24 .*queued")
+            await pilot.press("enter")
+            self.assertIn("Targets completed: 1/24", visible_text(app))
+            await pilot.press("q")
+
+    async def test_nested_target_progress_and_unknown_contributions_in_details(self):
         unknown = False
 
         def snapshot():
-            def task(name, state, completed, total, detail=""):
-                names = ["gwflow_prepare", *(f"step_{i}" for i in range(total - 2)), "gwflow_complete"]
-                jobs = []
-                for i, local in enumerate(names):
-                    observed = "unknown" if completed is None else "completed" if i < completed else "pending"
-                    jobs.append(dict(local=local, name=f"{name}__{local}", state=observed,
-                                     observed_state=observed, requires_repetition=False))
-                return dict(name=name, state=state, completed=completed, total=total,
+            def task(name, completed=0, total=0):
+                names = ["gwflow_prepare", *(f"step_{i}" for i in range(total)), "gwflow_complete"]
+                states = ["completed"] + [
+                    "unknown" if completed is None else "completed" if i < completed else "pending"
+                    for i in range(total)
+                ] + ["pending"]
+                jobs = [dict(local=local, name=f"{name}__{local}", state=state,
+                             observed_state=state, requires_repetition=False)
+                        for local, state in zip(names, states)]
+                detail = "progress unavailable: unresolved submission" if completed is None else ""
+                return dict(name=name, state="blocked" if detail else "pending", completed=completed, total=total,
                             detail=detail, reason=detail or "captured workload", next_action="Inspect", jobs=jobs,
                             in_composition=True, explicit_match=name == "Batch")
 
-            tasks = [task("Batch/Align", "reusable", 100, 100),
-                     task("Batch/Index", "blocked", None, 2, "progress unavailable: unresolved submission")
-                     if unknown else task("Batch/Index", "pending", 0, 2),
-                     task("Batch", "blocked" if unknown else "pending", 1, 2)]
-            return dict(finished=time.time(), total=3, tasks=tasks)
+            tasks = [task("Batch/Nested/Align", 2, 3), task("Batch/Nested"),
+                     task("Batch/Index", None if unknown else 1, 2), task("Batch")]
+            return dict(finished=time.time(), total=4, tasks=tasks)
 
         app = CapturedBrowser(snapshot_factory=snapshot, selectors=("Batch",))
         async with app.run_test(size=(120, 32)) as pilot:
             await pilot.pause()
-            self.assertRegex(visible_text(app), r"Batch\s+101/104\b")
+            self.assertRegex(visible_text(app), r"Batch\s+3/5\b")
+            await pilot.press("enter")
+            self.assertRegex(visible_text(app), r"Targets completed: 3/5 \[❯+›+\]")
+            await pilot.press("escape")
             unknown = True
             await pilot.press("r")
-            self.assertRegex(visible_text(app), r"Batch\s+\?/104 \[/+\]")
+            self.assertRegex(visible_text(app), r"Batch\s+\?/5 \[/+\]")
             await pilot.press("enter")
             details = visible_text(app)
-            self.assertIn("Jobs completed: 1/2", details)
+            self.assertIn("Targets completed: ?/5", details)
             self.assertRegex(details, r"Batch/Index.*unresolved submission")
             self.assertEqual(app.acquisitions, 2)
             await pilot.press("q")
@@ -198,7 +221,7 @@ class BrowserWorkloadTests(unittest.IsolatedAsyncioTestCase):
                 row = rows.get(node.get('y'), '')
                 rows[node.get('y')] = row.ljust(column) + text
             rows = list(rows.values())
-            header = next(row for row in rows if 'Progress' in row)
+            header = next(row for row in rows if 'Targets completed' in row)
             task = next(row for row in rows if 'sample_000' in row)
             job = next(row for row in rows if 'job_00' in row)
             self.assertEqual(header.index('State'), task.index('✓ reusable'))
@@ -243,11 +266,11 @@ class BrowserWorkloadTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.resize_terminal(*size)
                 await pilot.pause()
                 rendered = rows(app)
-                header = next(row for row in rendered if 'Progress' in row)
+                header = next(row for row in rendered if 'Targets completed' in row)
                 task = next(row for row in rendered if 'sample_000' in row)
                 self.assertIn('10/10', task)
                 self.assertIn('✓ reusable', task)
-                self.assertEqual(header.index('Progress'), task.index('10/10'))
+                self.assertEqual(header.index('Targets completed'), task.index('10/10'))
                 self.assertEqual(header.index('State'), task.index('✓ reusable'))
             await pilot.press('down')
             selected = app.screen.query_one(OptionList).highlighted_option.id

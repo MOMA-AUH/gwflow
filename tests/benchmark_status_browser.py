@@ -59,7 +59,7 @@ async def measure(size, cycles, *, tree):
                 samples.setdefault(name, []).append(time.perf_counter() - start)
                 if name == 'select_sort_group':
                     text = visible_text(app)
-                    if not all(token in text for token in ('▸ [group] Sort', '1023/1024 reusable', '3070/3072')):
+                    if not all(token in text for token in ('▸ [group] Sort', '1023/1024 reusable', '1023/1024 [')):
                         raise RuntimeError(f'Collapsed Sort group missing at {size}: {text}')
                 if name == 'collapse_all' and '▸ Market' not in visible_text(app):
                     raise RuntimeError(f'Collapsed Market missing at {size}')
@@ -96,7 +96,7 @@ async def main():
         command += ' --tree'
         sources.extend([root / 'src/gwflow/reports/task_status.py', root / 'tests/test_browser_interaction.py'])
         snapshot = captured_tree_snapshot()
-        workload = dict(tasks=len(snapshot['tasks']), jobs=sum(task['total'] for task in snapshot['tasks']),
+        workload = dict(tasks=len(snapshot['tasks']), jobs=sum(len(task['jobs']) for task in snapshot['tasks']),
                         collapsed_sorts=2048, keys=dict(TREE_ACTIONS))
         del snapshot
     record = dict(command=f'{command} --cycles {args.cycles} --output {args.output}',

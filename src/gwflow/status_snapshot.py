@@ -55,6 +55,7 @@ def capture_snapshot(ctx, destination, selectors):
         tasks = []
         for row in rows:
             task = row.task
+            targets = row.target_progress
             jobs = []
             for local, state in row.jobs.items():
                 item = task.submissions.get(local)
@@ -69,8 +70,8 @@ def capture_snapshot(ctx, destination, selectors):
                           "explicit_match": bool(selectors) and task.name in matches,
                           "attempt": task.attempt['attempt'] if task.attempt else None,
                           "state": row.state, "own_state": row.own_state, "cause": row.cause,
-                          "composite": is_composite(task.structure), "completed": row.completed,
-                          "total": row.total, "detail": row.detail, "jobs": jobs,
+                          "composite": is_composite(task.structure), "completed": targets.completed,
+                          "total": targets.total, "detail": row.detail, "jobs": jobs,
                           "next_action": NEXT_ACTIONS[task.action], "reason": row.reason,
                           "reason_summary": row.reason_summary, "input_changes": task.input_changes,
                           "reason_details": row.reason_details,

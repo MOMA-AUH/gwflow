@@ -130,8 +130,8 @@ class StatusLayoutTests(LocalBackendTestCase):
             raw = self.terminal_cli("status", selector, *options, width=40, no_color=color == "--no-color").stdout
             output = uncolored(raw)
             self.assertIn("2 of 45 Tasks selected\n1 blocked, 1 failed", output)
-            self.assertIn("State: blocked\n  Jobs completed: ?/5", output)
-            self.assertIn("State: failed\n  Jobs completed: 2/5", output)
+            self.assertIn("State: blocked\n  Targets completed: ?/3", output)
+            self.assertIn("State: failed\n  Targets completed: 1/3", output)
             self.assertIn("progress not assessed", " ".join(output.split()))
             self.assertIn("1 job failed", output)
             self.assertNotIn("Needs attention", output)
@@ -151,5 +151,5 @@ class StatusLayoutTests(LocalBackendTestCase):
         self.assertIn("*", failed)
         expanded = self.cli(*failed[1:])
         self.assertIn("1 of 45 Tasks selected", expanded)
-        self.assertRegex(expanded, r"(?m)^duplex_mapping__sample_B\s+failed\s+2/5")
+        self.assertRegex(expanded, r"(?m)^duplex_mapping__sample_B\s+failed\s+1/3")
         self.assertEqual(self.snapshot(), before)

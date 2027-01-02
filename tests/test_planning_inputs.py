@@ -56,7 +56,7 @@ class SharedInputObservationTests(RegistryTestCase):
         )
         self.assertEqual(first["exit_code"], 0, first["output"])
         for index in range(4):
-            self.assertRegex(first["output"], rf"(?m)^sample{index}\s+blocked\s+0/3")
+            self.assertRegex(first["output"], rf"(?m)^sample{index}\s+blocked\s+0/1")
         self.assertEqual(second["exit_code"], 0, second["output"])
         self.assertNotIn("blocked", second["output"].lower())
         self.assertEqual(len(self.calls("pull")), 2)
@@ -100,7 +100,7 @@ class SharedInputObservationTests(RegistryTestCase):
         workflow.write_text(workflow.read_text().replace(repr(self.reference), repr(str(image)), 1))
         first, second = self.scenario([["status", "--details"], ["status", "--details"]], [])
         self.assertRegex(first["output"], r"(?m)^sample0\s+blocked")
-        self.assertRegex(first["output"], r"(?m)^sample1\s+pending\s+0/3")
+        self.assertRegex(first["output"], r"(?m)^sample1\s+pending\s+0/1")
         self.assertNotIn("Blocked", second["output"])
         self.assertEqual(len(self.calls("pull")), 2)
 

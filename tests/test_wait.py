@@ -43,7 +43,7 @@ class WaitTests(LocalBackendTestCase):
         display = rendered_lines(result.stdout)
         self.assertIn('All awaited Task attempts are complete.', display)
         self.assertIn('✓ reusable', display)
-        self.assertIn('3/3', display)
+        self.assertIn('1/1', display)
         self.assertNotIn('checked completion and retained metadata match', display)
         self.assertNotIn('Preparing Task inspection', display)
 
@@ -64,19 +64,19 @@ class WaitTests(LocalBackendTestCase):
             self.addCleanup(session.close)
             session.wait_for('Waiting for frontend')
             self.assertIn('Inspecting workflow...', session.text)
-        session.wait_for('1/4')
+        session.wait_for('0/2')
         self.assertIn('▶ running', session.text)
         # A third load proves that the second, unchanged inspection finished.
         self.wait_for(lambda: len(loads.read_text().splitlines()) >= 3)
         (self.work / 'release-extra').touch()
-        session.wait_for('2/4')
-        self.assertEqual(session.text.count('1/4'), 1, session.text)
+        session.wait_for('1/2')
+        self.assertEqual(session.text.count('0/2'), 1, session.text)
         (self.work / 'release').touch()
         self.assertEqual(session.finish(timeout=20), 0, session.text)
         display = rendered_lines(session.output.decode())
         self.assertIn('All awaited Task attempts are complete.', display)
         self.assertIn('✓ reusable', display)
-        self.assertIn('4/4', display)
+        self.assertIn('2/2', display)
 
     def test_terminal_wait_keeps_workflow_and_selection_in_blocked_preview(self):
         self.run_complete('a')
@@ -575,6 +575,7 @@ class WaitTests(LocalBackendTestCase):
         self.wait_for((self.work / 'a-compaction-held').exists)
         process = self.start_wait('wait', '--interval', '0.1', 'a')
         self.wait_for(lambda: 'a: finishing' in self.wait_messages())
+        self.assertRegex(self.cli('status', 'a'), r'finishing\s+1/1')
         self.assertIsNone(process.poll())
         (self.work / 'a-compaction-release').touch()
         self.assertEqual(process.wait(timeout=20), 0, self.wait_messages())
@@ -597,6 +598,9 @@ class WaitTests(LocalBackendTestCase):
         result = self.cli_result('wait', 'a', success=False)
         self.assertEqual(result.returncode, 1)
         self.assertIn('compaction', result.stderr)
+        terminal = self.terminal_cli('wait', 'a', success=False, merge_stderr=True, width=160)
+        self.assertEqual(terminal.returncode, 1)
+        self.assertRegex(rendered_lines(terminal.stdout), r'failed\s+1/1 \[❯+\]')
         self.assertEqual((self.work / 'trace').read_text(), 'a\n')
 
     def test_simulated_slurm_completion_uses_one_scheduler_snapshot(self):

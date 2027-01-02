@@ -398,5 +398,5 @@ class ManagedCliTests(LocalBackendTestCase):
         self.assertNoSubmissions(self.cli("run"))
         self.assertEqual(result.read_text(), "hello")
         self.assertFalse((self.work / "work").exists())
-        self.assertRegex(self.cli("status", "*"), r"(?m)^sample\s+reusable\s+3/3\s+work cleaned")
+        self.assertRegex(self.cli("status", "*"), r"(?m)^sample\s+reusable\s+1/1\s+work cleaned")
         self.assertIn("Reuse", self.cli("run", "--dry-run"))

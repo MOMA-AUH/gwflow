@@ -8,6 +8,7 @@ from gwf.backends.local import Client, get_socket_path
 
 import test_managed_recovery
 import test_wait
+from terminal_session import rendered_lines
 from support import FIXTURES, LocalBackendTestCase
 
 
@@ -55,6 +56,14 @@ gwf.task(Left(pair.outputs["report"]), alias="Outside")
         self.assertEqual(result.stdout, "")
         self.assertEqual(self.submissions(), before)
         return result.stderr
+
+    def test_live_wait_counts_child_targets_once_without_the_external_producer(self):
+        self.run_complete("Pair")
+        result = self.terminal_cli("wait", "Pair", "Pair/Inner", merge_stderr=True, width=160)
+        display = rendered_lines(result.stdout)
+        self.assertRegex(display, r"Pair\s+✓ reusable\s+3/3 \[❯+\]")
+        self.assertRegex(display, r"Pair/Inner\s+✓ reusable\s+1/1 \[❯+\]")
+        self.assertRegex(display, r"Common\s+✓ reusable\s+1/1 \[❯+\]")
 
     def test_completed_pair_and_nested_scope_exclude_unsubmitted_outside(self):
         self.run_complete("Pair")

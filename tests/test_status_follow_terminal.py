@@ -39,7 +39,7 @@ class StatusFollowTerminalTests(LocalBackendTestCase):
                                      'LD_PRELOAD': str(library) + ' ' + os.environ.get('LD_PRELOAD', ''),
                                      'GWFLOW_LOG_READ_PATH': str(path), 'GWFLOW_LOG_READ_GATE': str(gate),
                                      'GWFLOW_LOG_READ_STARTED': str(started)}, size=(100, 30))
-        session.wait_for('5/5')
+        session.wait_for('3/3')
         observed = (self.work / 'backend-observations.jsonl').read_bytes()
         checkpoint = session.send('\x1b[B' * 2 + 'l')
         session.wait_for('Choose log stream', after=checkpoint)
@@ -100,7 +100,7 @@ class StatusFollowTerminalTests(LocalBackendTestCase):
         path = get_log_paths(self.work, 'sample__left')[0].resolve()
         session = self.terminal('status', size=(100, 30))
         session.wait_for('sample')
-        for expected in ('Instance', 'Jobs completed:'):
+        for expected in ('Instance', 'Targets completed:'):
             checkpoint = session.send('\r')
             session.wait_for(expected, after=checkpoint)
         checkpoint = session.send('\x1b[Bl')

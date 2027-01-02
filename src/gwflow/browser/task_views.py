@@ -33,9 +33,9 @@ from gwflow.browser.widgets import (
     state_text,
     task_summary,
 )
-from gwflow.display.progress import progress_display
+from gwflow.display.progress import target_display
 from gwflow.reports.task_status import (
-    ACTIVE, ATTENTION, GroupSummary, StatusTree, ancestor_context, bracket_children, group_progress, show_group_jobs,
+    ACTIVE, ATTENTION, GroupSummary, StatusTree, ancestor_context, bracket_children, group_progress, show_group_targets,
 )
 
 if TYPE_CHECKING:
@@ -58,7 +58,7 @@ class GroupsView(BrowserView):
                                max((len(f"{len(group['members'])}/{len(group['members'])}")
                                     for group in self.snapshot['groups']), default=3))
         tasks = {task["name"]: task for task in self.snapshot["tasks"]}
-        show_jobs = show_group_jobs(self.explicit, (task.get("in_composition") for task in tasks.values()))
+        show_targets = show_group_targets(self.explicit, (task.get("in_composition") for task in tasks.values()))
         for group in self.snapshot["groups"]:
             members = [tasks[name] for name in group["members"]]
             matching = sum(self.app.matches(task) for task in members)
@@ -66,11 +66,11 @@ class GroupsView(BrowserView):
                 continue
             self.groups.append(group)
             counts = Counter("active" if task["state"] in ACTIVE else task["state"] for task in members)
-            jobs = group_progress(group["members"], self.snapshot["progress"]) if show_jobs else None
+            targets = group_progress(group["members"], self.snapshot["progress"]) if show_targets else None
             options.append(Option(GroupPrompt(group["label"], counts, len(members),
                                               matching if (self.app.statuses or
                                                            self.app.name_query) else None,
-                                              columns, jobs),
+                                              columns, targets),
                                   id="group:" + group["key"]))
         yield self.listing(options, columns, "Groups")
         yield self.footer()
@@ -167,11 +167,11 @@ class TasksView(BrowserView):
         for item in self.items:
             if item.group:
                 states.append(len(item.group.reuse))
-                progress.append(item.group.jobs)
+                progress.append(item.group.targets)
         columns = ProgressColumns(max((item.prefix.width + cell_len(item.label) for item in self.items), default=8),
                                   max((len(f"{counts.completed}/{counts.total}") for counts in progress), default=3),
                                   minimum_name_width=max((item.prefix.minimum_name_width for item in self.items), default=12),
-                                  progress_label="Progress", state_width=max(states, default=5),
+                                  progress_label="Targets completed", state_width=max(states, default=5),
                                   name_label="Instance" if show_keys else "Name",
                                   detail_width=max((cell_len(task_summary(item.detail)) for item in self.items), default=0))
         options = [item.option(columns, self.snapshot["progress"]) for item in self.items]
@@ -463,13 +463,13 @@ class TaskView(BrowserView):
         task = self.observation
         # A long qualified name can be abbreviated in both list and breadcrumb.
         name = task["name"] + "\n" if self.show_name else ""
+        counts = self.snapshot["progress"][task["name"]]
         summary = Text.assemble(
             (name, "bold"),
             ("State:", "bold"), " ", state_text(task["state"]),
-            ("\nJobs completed:", "bold"), " ", progress_display(task['completed'], task['total']),
+            ("\nTargets completed:", "bold"), " ", target_display(counts.completed, counts.total),
             ("\nNext action:", "bold"), f" {task['next_action']}",
         )
-        counts = self.snapshot["progress"][task["name"]]
         for explanation in counts.unknown_descendants(task["name"]):
             summary.append("\n" + explanation)
         return summary

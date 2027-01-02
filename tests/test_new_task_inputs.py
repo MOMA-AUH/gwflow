@@ -49,11 +49,11 @@ class NewTaskInputTests(LocalBackendTestCase):
         for mode in ("--static", "--plain"):
             with self.subTest(mode=mode):
                 output = self.cli("status", "*", mode)
-                self.assertRegex(output, r"(?m)^unavailable\s+blocked\s+0/3")
-                self.assertRegex(output, r"(?m)^healthy\s+pending\s+0/3")
+                self.assertRegex(output, r"(?m)^unavailable\s+blocked\s+0/1")
+                self.assertRegex(output, r"(?m)^healthy\s+pending\s+0/1")
                 self.assertIn("no new jobs will be submitted", output)
                 filtered = self.cli("status", "*", mode, "--status", "pending")
-                self.assertRegex(filtered, r"(?m)^healthy\s+pending\s+0/3")
+                self.assertRegex(filtered, r"(?m)^healthy\s+pending\s+0/1")
                 self.assertNotRegex(filtered, r"(?m)^unavailable\s+blocked")
                 self.assertIn("unavailable (outside selection)", filtered)
         for state, names in (("pending", ["healthy"]), ("reusable", [])):
@@ -66,7 +66,7 @@ class NewTaskInputTests(LocalBackendTestCase):
     def test_healthy_selection_can_inspect_and_run_without_the_unrelated_blocker(self):
         for mode in ("--static", "--plain"):
             output = self.cli("status", "healthy", mode)
-            self.assertRegex(output, r"(?m)^healthy\s+pending\s+0/3")
+            self.assertRegex(output, r"(?m)^healthy\s+pending\s+0/1")
             self.assertNotIn("unavailable", output)
             self.assertNotIn("Workflow notices", output)
         document = self.report("healthy", "--details")

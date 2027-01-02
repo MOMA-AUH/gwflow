@@ -39,7 +39,7 @@ class CompactionRetryTests(LocalBackendTestCase):
         self.failed_compaction()
         session = self.terminal('status', 'sample', '--details')
         session.wait_for('compaction unfinished')
-        session.wait_for('4/5')
+        session.wait_for('3/3')
         session.send('q')
         self.assertEqual(session.finish(), 0, session.text)
         details = self.cli('status', 'sample', '--plain', '--details')
@@ -76,7 +76,7 @@ class CompactionRetryTests(LocalBackendTestCase):
         for state, label in (('CANCELLED', 'canceled'), ('FAILED', 'failed')):
             env = self.inject(job_states={'sample__gwflow_complete': state})
             status = self.cli('-b', 'recovery_fixture', 'status', 'sample', '--plain', env=env)
-            self.assertRegex(status, rf'(?m)^sample\s+{label}\s+4/5')
+            self.assertRegex(status, rf'(?m)^sample\s+{label}\s+3/3')
             self.assertIn('compaction', status)
             self.assertNotIn('Reuse', self.cli('-b', 'recovery_fixture', 'run', '--dry-run', env=env))
         env = self.inject(job_states={'sample': 'UNKNOWN'})
