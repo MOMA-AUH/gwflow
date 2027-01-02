@@ -5,10 +5,12 @@ import json
 import shlex
 import shutil
 
+from gwf.exceptions import WorkflowError
+
+from gwflow.attempts import submission_records
 from gwflow.attempts.store import Store
 
-from record_fixtures import read_record, record_path, selected_attempt_directory, write_record
-
+from record_fixtures import read_record, record_path, remove_record, selected_attempt_directory, write_record
 from support import TASK_FACTORY, FIXTURES, LocalBackendTestCase
 import test_managed_recovery
 
@@ -59,6 +61,66 @@ class TaskDependencyTests(LocalBackendTestCase):
         shutil.copy(FIXTURES / "job_fault.py", self.work)
         (self.work / "job-fault.json").write_text(json.dumps(options))
         self.cli("-b", "recovery_fixture", "run", env=self.inject(job_fault="c__" + job))
+
+    def test_recovered_consumer_continues_from_a_preparation_without_outcome(self):
+        """Its Input baseline shows that it succeeded. To check this, the next job looks at both producers."""
+        self.run_complete("a", "b")
+        self.run_with_fault("gwflow_prepare", crash_after_baseline=True)
+        self.settle()
+        store = Store(self.work, results_root="retained data")
+        attempt = store.recorded_current("c")
+        intents = {local: submission_records.read_intent(store, attempt, local) for local in attempt["jobs"]}
+        preparation = intents["gwflow_prepare"]
+        self.assertFalse(store.exists(attempt, f"admissions/{preparation['admission']}/outcome.json"))
+        # Simulate the scheduler's history expiring before recovery.
+        env = self.inject(submission_states={intent["submission"]: "UNKNOWN" for intent in intents.values()})
+        self.cli("-b", "recovery_fixture", "recover", "c", env=env)
+        retry = self.cli("-b", "recovery_fixture", "run", "--details", env=env)
+        self.assertIn("c__combine: confirmed submitted", retry)
+        self.assertNotIn("c__gwflow_prepare: confirmed submitted", retry)
+        self.settle()
+        self.assertTrue(store.execution_ready(store.recorded_current("c")))
+        self.assertEqual((self.work / "retained data/c/result.txt").read_text(), "datadata")
+        self.assertCountEqual((self.work / "trace").read_text().splitlines(), ["producer", "producer", "consumer"])
+
+    def test_dependency_needs_matching_success_evidence(self):
+        self.run_complete()
+        store = Store(self.work, results_root="retained data")
+        attempt = store.recorded_current("c")
+        intent = submission_records.read_intent(store, attempt, "combine")
+        preparation, = intent["dependencies"]
+        replaced = {**preparation, "job": "other"}
+        with self.assertRaisesRegex(WorkflowError, "execution generation was replaced"):
+            submission_records.require_dependencies(store, attempt, {"dependencies": [replaced]})
+        admission = f"admissions/{preparation['admission']}/"
+        saved = {name: read_record(record_path(self.work, "c", name))
+                 for name in (admission + "intent.json", admission + "outcome.json", "inputs.json")}
+        submission, outcome, baseline = saved.values()
+        for title, changes, problem in (
+            ("recorded outcome", {"inputs.json": None}, None),
+            ("matching baseline", {admission + "outcome.json": None}, None),
+            ("no evidence", {admission + "outcome.json": None, "inputs.json": None}, "lacks checked success"),
+            ("failed outcome", {admission + "outcome.json": {**outcome, "state": "failed"}, "inputs.json": None},
+             "lacks checked success"),
+            ("baseline of another admission", {admission + "outcome.json": None,
+                                               "inputs.json": {**baseline, "admission": "0" * 32}}, "lacks checked success"),
+            ("baseline of other producers", {admission + "outcome.json": None,
+                                             "inputs.json": {**baseline, "producers": {}}}, "lacks checked success"),
+            ("another generation", {admission + "intent.json": {**submission, "submission": "other"}},
+             "generation does not match"),
+        ):
+            with self.subTest(title):
+                for name, record in {**saved, **changes}.items():
+                    path = selected_attempt_directory(self.work, "c") / name
+                    if record is not None:
+                        write_record(path, record)
+                    elif read_record(path) is not None:
+                        remove_record(path)
+                if problem is None:
+                    submission_records.require_dependencies(store, attempt, intent)
+                else:
+                    with self.assertRaisesRegex(WorkflowError, problem):
+                        submission_records.require_dependencies(store, attempt, intent)
 
     def test_completion_retries_empty_target_of_another_producer_reader(self):
         self.run_complete("a", "b")

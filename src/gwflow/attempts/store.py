@@ -699,9 +699,28 @@ class Store:
         if (record is None or not valid_metadata(record.get("outputs"), paths)
                 or record.get("dependencies") != self.execution(attempt, local)["dependencies"]):
             raise WorkflowError(f"Target {local!r} lacks checked success evidence")
-        if check_files and owned_files.metadata(self.execution_dir(attempt, local) / "committed", paths) != record["outputs"]:
-            raise WorkflowError(f"Target {local!r} work metadata changed")
+        if check_files:
+            self._check_work(attempt, local, record["outputs"])
         return record
+
+    def _check_work(self, attempt, local, outputs):
+        try:
+            current = owned_files.metadata(self.execution_dir(attempt, local) / "committed", outputs)
+        except OSError as error:
+            raise WorkflowError(f"Cannot check work for target {local!r}: {error}") from error
+        if current != outputs:
+            raise WorkflowError(f"Target {local!r} work metadata changed")
+
+    @attempt_records.observing
+    def _target_output_metadata(self, attempt, targets):
+        return {local: self.checked_target(attempt, local, check_files=False)["outputs"] for local in targets}
+
+    @observation_cache.observation()
+    def check_targets(self, attempt, targets):
+        # Writers wait while the records are read, but not for the files, which can be many.
+        if targets:
+            for local, outputs in self._target_output_metadata(attempt, targets).items():
+                self._check_work(attempt, local, outputs)
 
     @attempt_records.observing
     def source_evidence(self, attempt):
