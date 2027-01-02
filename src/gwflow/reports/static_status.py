@@ -38,6 +38,7 @@ from gwflow.reports.task_status import (
     summary,
 )
 
+_TARGET_LABEL = "  Targets completed:"
 _LIFECYCLE_NAMES = {"gwflow_prepare": "[preparation]", "gwflow_complete": "[completion]"}
 
 
@@ -77,8 +78,14 @@ class Report(ReportOutput):
         fraction = f"{'?' if completed is None else completed}/{total}"
         if self.plain:
             return Text(fraction)
-        width = max(3, min(18, self.console.width - len(fraction) - 22))
-        return progress_display(completed, total, width)
+        # Reserve the stacked label, both spaces and the bar's brackets.
+        available = self.console.width - len(_TARGET_LABEL) - len(fraction) - len("  []")
+        return progress_display(completed, total, max(3, min(18, available)))
+
+    def _stacked_targets(self, progress):
+        # If even the minimum bar cannot fit, move the whole count to the next line.
+        separator = " " if len(_TARGET_LABEL) + 1 + progress.cell_len <= self.console.width else "\n    "
+        return Text(_TARGET_LABEL + separator) + progress
 
     def _state_counts(self, counts):
         labels = []
@@ -155,7 +162,7 @@ class Report(ReportOutput):
                 self.status_line(label, style="bold")
                 render(Text("  Reusable: ") + fraction)
                 if show_targets:
-                    render(Text("  Targets completed: ") + targets)
+                    render(self._stacked_targets(targets))
                 if other.plain:
                     render(Text("  Other states: ") + other)
 
@@ -360,7 +367,7 @@ class Report(ReportOutput):
             identifier(entry.label, style=entry.style if entry.kind == "group" else "bold")
             if entry.kind != "group":
                 self.status_line("  State: " + entry.state, style=entry.style)
-            self.status_line(Text("  Targets completed: ") + entry.progress)
+            self.status_line(self._stacked_targets(entry.progress))
             if entry.detail:
                 self.status_line("  " + entry.detail)
 

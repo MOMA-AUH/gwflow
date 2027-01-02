@@ -23,6 +23,15 @@ class StaticStatusTests(LocalBackendTestCase):
                 self.assertEqual(terminal.count("[preparation]"), 4 if "--details" in view else 0)
                 self.assertIn("0/1" if view else "0/3", terminal)
 
+    def test_narrow_reports_keep_target_fractions_with_their_bars(self):
+        for width in (24, 32):
+            for view in ((), ("--details",), ("--tree",), ("--grouped",)):
+                with self.subTest(width=width, view=view):
+                    output = self.terminal_cli("status", "mapping__A", *view, "--static",
+                                               width=width, no_color=True).stdout
+                    gap = " " if width == 32 else r"\n +"
+                    self.assertRegex(output, rf"Targets completed:{gap}0/1 \[›+\]")
+
     def test_bars_preserve_counts_unknown_reasons_and_terminal_fallbacks(self):
         for width in (24, 40, 80, 120):
             for view in ((), ("*",), ("--details",)):
