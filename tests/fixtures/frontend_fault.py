@@ -20,7 +20,6 @@ original_link = os.link
 original_mkdir = os.mkdir
 original_open, original_fsync = os.open, os.fsync
 recovery_writes = 0
-bootstrap_opens = 0
 
 
 def directory(kwargs, key):
@@ -45,12 +44,7 @@ def bootstrap_fault(boundary):
 
 
 def open_file(path, flags, *args, **kwargs):
-    global bootstrap_opens
     parent = directory(kwargs, "dir_fd")
-    if str(path).startswith(".gwflow-bootstrap-") and flags & os.O_DIRECTORY:
-        bootstrap_opens += 1
-        if bootstrap_opens == 2 and phase == "bootstrap_private_gate":
-            gate("bootstrap")
     pending_owner = (parent is not None and parent.name.startswith(".gwflow-bootstrap-")
                      and str(path).startswith(".pending-"))
     if pending_owner:
@@ -292,6 +286,16 @@ os.replace, os.unlink, os.rename, os.rmdir = replace, unlink, rename, rmdir
 os.mkdir = mkdir
 os.open, os.fsync = open_file, fsync
 os.link = link
+if phase == "bootstrap_private_gate":
+    original_identity = owned_files.identity
+
+    def gate_allocation(path):
+        identity = original_identity(path)
+        if Path(path).name.startswith(".gwflow-bootstrap-"):
+            gate("bootstrap")
+        return identity
+
+    owned_files.identity = gate_allocation
 if phase.startswith("rename_error_"):
     error_name, _, phase = phase.removeprefix("rename_error_").partition(":")
     load = ctypes.CDLL

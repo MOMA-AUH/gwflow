@@ -1,20 +1,63 @@
 """Scoped managed reads through installed CLI and real filesystem faults."""
 
+import ctypes
+import errno
 import json
 import os
+from pathlib import Path
 import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import unittest
 from unittest.mock import patch
 
+from gwflow.storage import owned_files
 from record_fixtures import read_record, record_path, restore_individual, write_record
 from support import FIXTURES, TASK_FACTORY, LocalBackendTestCase
 import test_managed_recovery
 import test_planning_io
 import test_transfer
+
+
+class DirectoryLookupTests(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "managed directory"
+        self.path.mkdir()
+
+    def test_native_openat2_outside_submission_or_walk_if_unavailable(self):
+        syscall = owned_files._syscall
+        results = []
+
+        def observed(*args):
+            fd = syscall(*args)
+            if fd < 0:
+                self.assertIn(ctypes.get_errno(), (errno.ENOSYS, errno.EPERM))
+            results.append(fd)
+            return fd
+
+        with (patch.object(owned_files, "_syscall", observed if syscall is not None else None),
+              patch("os.open", wraps=os.open) as walk, owned_files.directory(self.path) as opened):
+            self.assertTrue(os.path.samestat(os.fstat(opened), self.path.stat()))
+            if syscall is None or results == [-1]:
+                self.assertEqual([call.args[0] for call in walk.call_args_list], list(self.path.parts))
+            else:
+                self.assertEqual(results, [opened])
+                walk.assert_not_called()
+
+    def test_interrupted_openat2_falls_back_after_one_call(self):
+        def interrupted(*args):
+            ctypes.set_errno(errno.EINTR)
+            return -1
+
+        with (patch.object(owned_files, "_syscall", side_effect=interrupted) as lookup,
+              patch("os.open", wraps=os.open) as walk, owned_files.directory(self.path) as opened):
+            self.assertTrue(os.path.samestat(os.fstat(opened), self.path.stat()))
+        lookup.assert_called_once()
+        self.assertEqual([call.args[0] for call in walk.call_args_list], list(self.path.parts))
 
 
 class DirectoryObservationTests(LocalBackendTestCase):
@@ -335,8 +378,7 @@ class CommandDirectoryTests(SubmissionFixture):
                 self.assertLessEqual(counts["peak_descriptors"], 67)
                 if self.openat2_platform and not counts["openat2_unavailable"]:
                     self.assertGreater(counts["openat2_success"], 0)
-                    # Initial store validation still walks components. Deletion
-                    # also revalidates ownership and publishes cleanup progress.
+                    # Deletion also revalidates ownership and publishes cleanup progress.
                     depth = max(0, counts["path_depth"] - 2)
                     limit = 500 + 12 * depth if "--delete" in command else 180 + 8 * depth
                     self.assertLessEqual(counts["directory_opens"], limit)
