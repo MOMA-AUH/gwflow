@@ -51,8 +51,9 @@ def _openat2(path, syscall):
     if fd >= 0:
         return fd
     error = ctypes.get_errno()
-    if error in (errno.ENOSYS, errno.EPERM, errno.ENAMETOOLONG):
-        # Older kernels, syscall filters and paths requiring relative walks.
+    if error in (errno.ENOSYS, errno.EPERM, errno.ENAMETOOLONG, errno.EINTR):
+        # Walk on older kernels, under syscall filters, or for long paths.
+        # After an interruption use os.open, which handles retries.
         return None
     if error in (errno.ELOOP, errno.ENOTDIR):
         raise WorkflowError(f"Managed directory contains a symlink or non-directory: {path}")
@@ -88,13 +89,13 @@ def _open_component(part, parent, path):
 
 @contextmanager
 def directory(path, *, create=False):
-    """Open every component without following links, including the final one."""
+    """Open a directory without following links in any component."""
     path = Path(path)
     if not path.is_absolute():
         raise WorkflowError(f"Managed location must be absolute: {path}")
     if ".." in path.parts or "\0" in str(path):
         raise WorkflowError(f"Invalid managed directory: {path}")
-    if _submission_root.get() is not None and _syscall is not None:
+    if _syscall is not None:
         try:
             opened = _openat2(path, _syscall)
         except FileNotFoundError:
