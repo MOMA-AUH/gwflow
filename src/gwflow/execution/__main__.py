@@ -21,8 +21,7 @@ def execute(store, attempt, local):
     store.validate_roots(required=("work",))
     store.check_inputs(attempt)
     store.require_current_execution(attempt, local)
-    for dependency in target_dependencies(attempt["structure"], local):
-        store.checked_target(attempt, dependency)
+    store.check_targets(attempt, target_dependencies(attempt["structure"], local))
     home = store.execution_dir(attempt, local)
     staging, temporary = home / "staging", home / "tmp"
     if owned_files.exists(home):

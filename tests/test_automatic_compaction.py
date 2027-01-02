@@ -3,10 +3,16 @@
 import json
 import shutil
 import subprocess
+from unittest.mock import patch
+
+from gwf.exceptions import WorkflowError
 
 from gwflow.attempts import submission_records
+from gwflow.attempts.records import AttemptRecords
 from gwflow.attempts.store import Store
+from gwflow.storage import owned_files
 
+from record_fixtures import restore_individual
 from support import FIXTURES, LocalBackendTestCase
 import test_compaction_retry
 import test_graphs
@@ -64,6 +70,46 @@ class AutomaticCompactionTests(LocalBackendTestCase):
         after = json.loads((root / 'record-state.json').read_text())['records']
         self.assertEqual({name: after[name] for name in before}, before)
         self.assert_footprint(store, attempt)
+
+    def test_job_checks_all_of_its_dependencies_in_one_observation(self):
+        """Each observation costs several operations on the shared filesystem."""
+        self.run_complete()
+        store = Store(self.work)
+        attempt = store.recorded_current('sample')
+        self.assert_footprint(store, attempt)
+        for layout in ('compacted', 'individual'):
+            if layout == 'individual':
+                restore_individual(self.work, 'sample')
+            for local, count in (('gwflow_prepare', 0), ('left', 1), ('join', 3), ('gwflow_complete', 3)):
+                with self.subTest(layout=layout, local=local):
+                    intent = submission_records.read_intent(store, attempt, local)
+                    self.assertEqual(len(intent['dependencies']), count)
+                    with patch.object(AttemptRecords, '_load', autospec=True, side_effect=AttemptRecords._load) as observed:
+                        submission_records.require_dependencies(store, attempt, intent)
+                    self.assertEqual(observed.call_count, 1 if count else 0)
+
+    def test_target_files_are_checked_after_releasing_the_records(self):
+        self.run_complete()
+        store = Store(self.work)
+        attempt = store.recorded_current('sample')
+        root = self.assert_footprint(store, attempt)
+        metadata = owned_files.metadata
+
+        def without_access(*args, **kwargs):
+            self.assertEqual(list(root.glob('.record-access-*')), [], 'Writers would wait for the files')
+            return metadata(*args, **kwargs)
+
+        with (patch.object(AttemptRecords, '_load', autospec=True, side_effect=AttemptRecords._load) as observed,
+              patch.object(owned_files, 'metadata', side_effect=without_access) as checked):
+            store.check_targets(attempt, ['left', 'right'])
+            self.assertEqual((observed.call_count, checked.call_count), (1, 2))
+        outputs = store.execution_dir(attempt, 'right') / 'committed'
+        (outputs / 'same.txt').write_text('changed')
+        with self.assertRaisesRegex(WorkflowError, "Target 'right' work metadata changed"):
+            store.check_targets(attempt, ['left', 'right'])
+        outputs.rename(outputs.with_name('displaced'))
+        with self.assertRaisesRegex(WorkflowError, "right"):
+            store.check_targets(attempt, ['left', 'right'])
 
     def test_simultaneous_completions_and_producer_reads_keep_independent_records(self):
         workflow = self.work / 'workflow.py'

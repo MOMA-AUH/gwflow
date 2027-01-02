@@ -142,31 +142,53 @@ def success_evidence(store, attempt, local, intent):
     return record is not None and record.get("admission") == token
 
 
-def succeeded(store, attempt, local, intent):
+def _recorded_success(store, attempt, local, intent):
     if local == "gwflow_complete":
         return store.compaction_succeeded(attempt, intent)
     outcome = store.read(attempt, f"admissions/{intent['admission']}/outcome.json", "job-outcome", **identity(intent))
-    if outcome is not None and outcome.get("state") == "complete":
-        return True
+    return outcome is not None and outcome.get("state") == "complete"
+
+
+def _fallback_success(store, attempt, local, intent):
+    if local == "gwflow_complete":
+        return False  # Completion always requires successful compaction.
     try:
         return success_evidence(store, attempt, local, intent)
     except (WorkflowError, OSError):
         return False
 
 
+def succeeded(store, attempt, local, intent):
+    return _recorded_success(store, attempt, local, intent) or _fallback_success(store, attempt, local, intent)
+
+
 def dependencies_current(attempt, intent):
     return all(item["job"] == attempt["jobs"][item["local"]] for item in intent["dependencies"])
+
+
+@attempt_records.observing
+def _without_recorded_success(store, attempt, dependencies):
+    remaining = []
+    for dependency in dependencies:
+        previous = store.read(attempt, f"admissions/{dependency['admission']}/intent.json", "submission-intent")
+        expected = {key: value for key, value in dependency.items() if key != "local"}
+        if previous is None or identity(previous) != expected:
+            raise WorkflowError("Scheduled dependency generation does not match")
+        local = dependency["local"]
+        if not _recorded_success(store, attempt, local, previous):
+            remaining.append((local, previous))
+    return remaining
 
 
 def require_dependencies(store, attempt, intent):
     if not dependencies_current(attempt, intent):
         raise WorkflowError("Scheduled dependency execution generation was replaced")
-    for dependency in intent["dependencies"]:
-        previous = store.read(attempt, f"admissions/{dependency['admission']}/intent.json", "submission-intent")
-        expected = {key: value for key, value in dependency.items() if key != "local"}
-        if previous is None or identity(previous) != expected:
-            raise WorkflowError("Scheduled dependency generation does not match")
-        if not succeeded(store, attempt, dependency["local"], previous):
+    if not intent["dependencies"]:
+        return
+    # One observation covers all recorded outcomes. Other evidence of a
+    # preparation can involve producers, so it must wait until that ends.
+    for local, previous in _without_recorded_success(store, attempt, intent["dependencies"]):
+        if not _fallback_success(store, attempt, local, previous):
             raise WorkflowError("Scheduled dependency lacks checked success evidence")
 
 
