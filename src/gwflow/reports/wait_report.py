@@ -38,10 +38,13 @@ class WaitReport:
 
     def __rich__(self):
         table = Table.grid(padding=(0, 2))
+        largest_total = max((total for _, _, _, total, _ in self.rows), default=0)
+        fraction_width = len(f"{largest_total}/{largest_total}")
         for name, state, completed, total, detail in self.rows:
             icon, style = STATE_STYLES[state]
             table.add_row(Text(name), Text(f"{icon} {state}", style=style),
-                          target_display(completed, total, width=10), Text(detail))
+                          target_display(completed, total, width=10, fraction_width=fraction_width),
+                          Text(detail))
         return Group(Text(self.phase, style='dim'), table)
 
     def scheduler_status(self, errors):

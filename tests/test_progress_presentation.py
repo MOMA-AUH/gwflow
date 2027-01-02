@@ -1,17 +1,20 @@
-"""Shared progress styling at browser, static-report, and submission boundaries."""
+"""Shared progress styling at browser, static-report, wait, and submission boundaries."""
 
 from collections import Counter
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from io import StringIO
 import os
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from rich.cells import cell_len
 from rich.text import Text
 
 from gwflow.browser.widgets import GroupPrompt, ProgressColumns, TaskPrompt
 from gwflow.reports.static_status import Report
+from gwflow.reports.wait_report import WaitReport
+from terminal_session import rendered_lines
 
 
 class TerminalBuffer(StringIO):
@@ -53,6 +56,29 @@ class ProgressPresentationTests(unittest.TestCase):
                     with report.submission_progress(outcomes):
                         pass
         return report.console, stream.getvalue()
+
+    def test_live_wait_bar_columns_align_across_tasks_and_refreshes(self):
+        stream = TerminalBuffer(newline="\r\n")
+        columns = set()
+        with redirect_stderr(stream), patch.dict(os.environ, {"TERM": "xterm", "COLUMNS": "100", "LINES": "24"}):
+            report = WaitReport()
+            with report.live():
+                for completed in (7, 9, 10):
+                    report.show("Waiting", [
+                        ("map_v0120__normal", "reusable", 8, 8, ""),
+                        ("map_v0120__tumor", "running", completed, 10, ""),
+                        ("other", "unknown", None, 10, "unresolved"),
+                        ("empty", "pending", 0, 0, ""),
+                    ])
+                    _, normal, tumor, unknown, empty = rendered_lines(stream.getvalue()).splitlines()
+                    self.assertIn("8/8 [❯❯❯❯❯❯❯❯❯❯]", normal)
+                    self.assertIn(f"{completed}/10 [", tumor)
+                    self.assertIn("?/10 [//////////]", unknown)
+                    self.assertIn("unresolved", unknown)
+                    self.assertTrue(empty.rstrip().endswith("—"))
+                    for row in (normal, tumor, unknown):
+                        columns.add((cell_len(row[:row.index("[")]), cell_len(row[:row.index("]")])))
+        self.assertEqual(len(columns), 1, columns)
 
     def test_fill_is_standard_green_without_dimming_in_every_view(self):
         for source in ("browser-task", "browser-group", "static-task", "static-group", "submission"):
