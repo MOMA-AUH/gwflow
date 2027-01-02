@@ -53,6 +53,12 @@ class TaskRow:
         return TaskProgress(name=self.task.name, completed=self.completed_targets,
                             total=len(self.task.structure["targets"]), detail=self.detail)
 
+    def snapshot_summary(self):
+        """Share Task identity, state and target counts between status and wait."""
+        targets = self.target_progress
+        return {"name": targets.name, "attempt": self.task.attempt["attempt"] if self.task.attempt else None,
+                "state": self.state, "completed": targets.completed, "total": targets.total, "detail": targets.detail}
+
     @property
     def in_composition(self):
         return is_composite(self.task.structure) or is_child_name(self.task.name)
